@@ -85,7 +85,8 @@ public extension Multicam {
         let off = refOffset + info.angles[angle].syncOffset
         guard off >= -1e-6 else { return (c, .noFootage) }
         let target = info.angles[angle].clip
-        if let sd = target.srcDuration, off + c.duration > sd + 1e-6 { return (c, .noFootage) }
+        // 使う素材の量は duration ではなく duration × 速度(逆再生でも範囲は [offset, offset + 素材量] で同じ)
+        if let sd = target.srcDuration, off + ClipTiming.sourceSpan(c) > sd + 1e-6 { return (c, .noFootage) }
         var x = c
         x.src = target.src
         x.srcDuration = target.srcDuration
@@ -163,16 +164,31 @@ public extension Multicam {
         return p == project ? nil : p
     }
 
+    /// クリップが参照する素材のパスすべて(先頭は `c.src`、続いてマルチカムの各アングルの素材。重複・空は除く)。
+    /// 「`clip.src` だけを見る」処理(欠落検出・パッケージ化・未使用判定・プロキシ収集)が、使っていないアングルの素材を見落とさないための共通の列挙。
+    static func allSources(of c: Clip) -> [String] {
+        var out: [String] = []
+        if let s = c.src, !s.isEmpty { out.append(s) }
+        if c.extra["multicam"] != nil, let info = c.multicam {   // 多くのクリップは multicam なし: JSON の読み書きを避ける
+            for a in info.angles { if let s = a.clip.src, !s.isEmpty, !out.contains(s) { out.append(s) } }
+        }
+        return out
+    }
+
     /// 音の経路用: 音声アングルが有効アングルと別なら、src / offset / srcDuration を音声アングルのものにしたクリップ。そうでなければ `c` のまま。
-    /// 音声アングルの素材がその区間にないとき(頭より前)は offset を 0 に丸める。
-    static func audioResolved(_ c: Clip) -> Clip {
+    /// 音声アングルの素材がクリップの頭より前から足りないとき(素材時刻が負)は nil(そのクリップの音は出さない)。
+    /// 0 に丸めると、足りない区間だけでなくクリップ全体の音がずれて鳴り、映像との同期が崩れる。`Clip` は offset を負にできず、
+    /// 頭だけ無音にする表現もないので、解決できない扱いにする。
+    static func audioResolved(_ c: Clip) -> Clip? {
         guard let info = c.multicam, info.audioAngle != info.activeAngle,
               info.angles.indices.contains(info.audioAngle), info.angles.indices.contains(info.activeAngle) else { return c }
         let a = info.angles[info.audioAngle]
         var x = c
         x.src = a.clip.src
         x.srcDuration = a.clip.srcDuration
-        x.offset = max(0, c.offset - info.angles[info.activeAngle].syncOffset + a.syncOffset)
+        let off = c.offset - info.angles[info.activeAngle].syncOffset + a.syncOffset
+        guard off >= -1e-6 else { return nil }
+        x.offset = max(0, off)   // 浮動小数の誤差(-1e-6 以内)だけ 0 に寄せる
         return x
     }
 }

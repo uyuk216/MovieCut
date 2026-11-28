@@ -49,7 +49,9 @@ struct AudioCacheKey: Hashable {
         var topIds = Set<String>()
         for (i, tr) in project.tracks.enumerated() {
             var items: [String] = []
-            for c in tr.clips where c.type == .audio || c.type == .voice || c.type == .video {
+            for raw in tr.clips where raw.type == .audio || raw.type == .voice || raw.type == .video {
+                // マルチカムクリップは、ミキサーと同じく音声アングルの素材に差し替えて鍵を作る(解決できなければ鳴らないので鍵にも入れない)
+                guard let c = Multicam.audioResolved(raw) else { continue }
                 // ミキサーが読み飛ばすもの(src なし・長さ 0 以下)は音に関係しない
                 guard let src = c.src, !src.isEmpty, c.duration > 0, !c.isFreeze else { continue }   // フリーズフレームは無音
                 if c.isMuted { continue }   // クリップ単位の消音は、無いのと同じ(鍵は消音の切り替えで変わる)

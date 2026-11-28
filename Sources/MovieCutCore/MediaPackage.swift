@@ -45,27 +45,39 @@ public enum MediaPackage {
             return rel
         }
 
+        /// 1 つの参照をコピー対象に加え、パッケージ内のパスを返す。元が無い(コピーできない)ときは nil(`skipped` に入れる)。
+        func packaged(_ src: String) -> String? {
+            guard exists(src) else {
+                if !skipped.contains(src) { skipped.append(src) }
+                return nil
+            }
+            let rel = destination(for: src)
+            if mapping[src] == rel, !copies.contains(where: { $0.from == src }) {
+                copies.append(Plan.Copy(from: src, to: rel))
+                hints[src] = MediaHint(relative: rel, size: size(src))
+                // 生成プロキシもプロジェクト資産として同梱する(`proxies/`)。原本が無くて同梱しない素材には付けない
+                if let px = proxyFile(src), exists(px.path) {
+                    let prel = "\(ProxyAssets.folderName)/\(px.lastPathComponent)"
+                    if !copies.contains(where: { $0.to == prel }) { copies.append(Plan.Copy(from: px.path, to: prel)) }
+                    assets[rel] = ProxyAsset(file: prel, sourceSize: size(src))
+                }
+            }
+            return rel
+        }
+
         // 最上位だけでなく、複合の内側・シーン定義の中の素材も集める(漏れると、開いた先で素材が欠ける)
         func walk(_ tracks: inout [Track]) {
             for ti in tracks.indices {
                 for ci in tracks[ti].clips.indices {
-                    if let src = tracks[ti].clips[ci].src, !src.isEmpty {
-                        if !exists(src) {
-                            if !skipped.contains(src) { skipped.append(src) }
-                        } else {
-                            let rel = destination(for: src)
-                            if mapping[src] == rel, !copies.contains(where: { $0.from == src }) {
-                                copies.append(Plan.Copy(from: src, to: rel))
-                                hints[src] = MediaHint(relative: rel, size: size(src))
-                                // 生成プロキシもプロジェクト資産として同梱する(`proxies/`)。原本が無くて同梱しない素材には付けない
-                                if let px = proxyFile(src), exists(px.path) {
-                                    let prel = "\(ProxyAssets.folderName)/\(px.lastPathComponent)"
-                                    if !copies.contains(where: { $0.to == prel }) { copies.append(Plan.Copy(from: px.path, to: prel)) }
-                                    assets[rel] = ProxyAsset(file: prel, sourceSize: size(src))
-                                }
-                            }
-                            tracks[ti].clips[ci].src = rel
+                    if let src = tracks[ti].clips[ci].src, !src.isEmpty, let rel = packaged(src) {
+                        tracks[ti].clips[ci].src = rel
+                    }
+                    // マルチカムクリップの、使っていないアングルの素材も同梱する(切り替えたとき開いた先で欠けないように)
+                    if tracks[ti].clips[ci].extra["multicam"] != nil, var info = tracks[ti].clips[ci].multicam {
+                        for ai in info.angles.indices {
+                            if let src = info.angles[ai].clip.src, !src.isEmpty, let rel = packaged(src) { info.angles[ai].clip.src = rel }
                         }
+                        tracks[ti].clips[ci].multicam = info
                     }
                     if tracks[ti].clips[ci].tracks != nil {
                         var inner = tracks[ti].clips[ci].tracks!
