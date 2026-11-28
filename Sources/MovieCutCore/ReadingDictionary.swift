@@ -118,6 +118,15 @@ public enum ReadingDictionary {
         return out
     }
 
+    /// 取り込み結果を既存の辞書へ混ぜる。既存の表記は読みだけ更新し、アクセント型・品詞・優先度は既存の値を保つ。
+    public static func merge(existing: [ReadingEntry], imported: [ReadingEntry]) -> [ReadingEntry] {
+        var merged = existing
+        for e in imported {
+            if let i = merged.firstIndex(where: { $0.word == e.word }) { merged[i].reading = e.reading } else { merged.append(e) }
+        }
+        return normalized(merged)
+    }
+
     /// 辞書テキストに書き出す(「表記,読み」を 1 行ずつ)。
     public static func serialized(_ entries: [ReadingEntry]) -> String {
         entries.map { "\($0.word),\($0.reading)" }.joined(separator: "\n")

@@ -58,6 +58,26 @@ public enum VoicevoxUserDictSync {
         }))
     }
 
+    /// 照合用キー: エンジンは登録時に表記の ASCII 印字可能文字(0x21〜0x7E)を全角へ変える。
+    /// ローカル・エンジン両側のキーに同じ変換をかけて比べる(保存する表記は変えない)。
+    public static func engineKey(_ s: String) -> String {
+        String(String.UnicodeScalarView(s.unicodeScalars.map { u in
+            (0x21...0x7E).contains(u.value) ? (Unicode.Scalar(u.value + 0xFEE0) ?? u) : u
+        }))
+    }
+
+    /// GET 応答の part_of_speech / part_of_speech_detail_1 から word_type を逆算する。分からなければ ""(比較しない)。
+    static func wordType(partOfSpeech: String?, detail1: String?) -> String {
+        switch (partOfSpeech, detail1) {
+        case ("名詞", "固有名詞"?): return ReadingPartOfSpeech.properNoun.rawValue
+        case ("名詞", "普通名詞"?): return ReadingPartOfSpeech.commonNoun.rawValue
+        case ("名詞", "接尾"?): return ReadingPartOfSpeech.suffix.rawValue
+        case ("動詞", _): return ReadingPartOfSpeech.verb.rawValue
+        case ("形容詞", _): return ReadingPartOfSpeech.adjective.rawValue
+        default: return ""
+        }
+    }
+
     public struct Plan: Equatable, Sendable {
         public var adds: [VoicevoxUserDictDraft] = []
         public var updates: [(uuid: String, draft: VoicevoxUserDictDraft)] = []
@@ -78,19 +98,25 @@ public enum VoicevoxUserDictSync {
         var firstBySurface: [String: VoicevoxUserDictWord] = [:]
         var duplicates: [VoicevoxUserDictWord] = []
         for w in engine.sorted(by: { $0.uuid < $1.uuid }) {
-            if firstBySurface[w.surface] == nil { firstBySurface[w.surface] = w } else { duplicates.append(w) }
+            let k = engineKey(w.surface)
+            if firstBySurface[k] == nil { firstBySurface[k] = w } else { duplicates.append(w) }
         }
+        var seenKeys = Set<String>()
         for d in drafts {
-            if let w = firstBySurface[d.surface] {
-                let same = w.pronunciation == d.pronunciation && w.accentType == d.accentType && w.wordType == d.wordType && w.priority == d.priority
+            let key = engineKey(d.surface)
+            guard seenKeys.insert(key).inserted else { continue }   // 半角/全角違いの同一表記は最初の 1 件だけ
+            if let w = firstBySurface[key] {
+                // 品詞: GET 応答に word_type は無く逆算なので、不明("")のときは比較しない
+                let posSame = w.wordType.isEmpty || w.wordType == d.wordType
+                let same = w.pronunciation == d.pronunciation && w.accentType == d.accentType && posSame && w.priority == d.priority
                 if same { plan.unchanged += 1 } else { plan.updates.append((w.uuid, d)) }
             } else {
                 plan.adds.append(d)
             }
         }
         if deleteExtras {
-            let mine = Set(drafts.map(\.surface))
-            plan.deletes = (firstBySurface.values.filter { !mine.contains($0.surface) } + duplicates).sorted { $0.uuid < $1.uuid }
+            let mine = seenKeys
+            plan.deletes = (firstBySurface.values.filter { !mine.contains(engineKey($0.surface)) } + duplicates).sorted { $0.uuid < $1.uuid }
         }
         return plan
     }
@@ -129,7 +155,8 @@ extension VoicevoxClient {
             guard let w = v as? [String: Any], let surface = w["surface"] as? String, let pron = w["pronunciation"] as? String else { return nil }
             return VoicevoxUserDictWord(uuid: uuid, surface: surface, pronunciation: pron,
                                         accentType: (w["accent_type"] as? NSNumber)?.intValue ?? 0,
-                                        wordType: w["word_type"] as? String ?? VoicevoxUserDictDraft.defaultWordType,
+                                        wordType: (w["word_type"] as? String)
+                                            ?? VoicevoxUserDictSync.wordType(partOfSpeech: w["part_of_speech"] as? String, detail1: w["part_of_speech_detail_1"] as? String),
                                         priority: (w["priority"] as? NSNumber)?.intValue ?? VoicevoxUserDictDraft.defaultPriority)
         }.sorted { $0.uuid < $1.uuid }
     }
@@ -159,10 +186,11 @@ extension VoicevoxClient {
         _ = try await userDictSend(req, "user_dict_word 削除")
     }
 
-    /// アプリの辞書をエンジンへ反映する(取得 → 差分計画 → 追加・更新・削除)。
-    /// 取得に失敗(未起動など)したら例外。語ごとの失敗は止めずに集めて返す。
-    public func syncUserDict(entries: [ReadingEntry], deleteExtras: Bool = false) async throws -> VoicevoxUserDictSync.Report {
-        let plan = VoicevoxUserDictSync.plan(entries: entries, engine: try await userDict(), deleteExtras: deleteExtras)
+    public func planUserDictSync(entries: [ReadingEntry], deleteExtras: Bool) async throws -> VoicevoxUserDictSync.Plan {
+        VoicevoxUserDictSync.plan(entries: entries, engine: try await userDict(), deleteExtras: deleteExtras)
+    }
+
+    public func applyUserDictPlan(_ plan: VoicevoxUserDictSync.Plan) async throws -> VoicevoxUserDictSync.Report {
         var report = VoicevoxUserDictSync.Report()
         report.unchanged = plan.unchanged
         for d in plan.adds {
@@ -178,5 +206,10 @@ extension VoicevoxClient {
             catch { report.failures.append("\(w.surface): \(error.localizedDescription)") }
         }
         return report
+    }
+
+    /// アプリの辞書をエンジンへ反映する(取得 → 差分計画 → 追加・更新・削除)。
+    public func syncUserDict(entries: [ReadingEntry], deleteExtras: Bool = false) async throws -> VoicevoxUserDictSync.Report {
+        try await applyUserDictPlan(try await planUserDictSync(entries: entries, deleteExtras: deleteExtras))
     }
 }

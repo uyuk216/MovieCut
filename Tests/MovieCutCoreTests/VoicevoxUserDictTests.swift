@@ -102,7 +102,7 @@ final class VoicevoxUserDictTests: XCTestCase {
 
     // MARK: クライアント
     func testUserDictGetParses() async throws {
-        UserDictFake.dictJSON = #"{"b-uuid":{"surface":"本音","pronunciation":"ホンネ","accent_type":1,"word_type":"COMMON_NOUN","priority":7},"a-uuid":{"surface":"相棒","pronunciation":"アイボウ","accent_type":0,"word_type":"PROPER_NOUN","priority":5}}"#
+        UserDictFake.dictJSON = #"{"b-uuid":{"surface":"本音","pronunciation":"ホンネ","accent_type":1,"part_of_speech":"名詞","part_of_speech_detail_1":"普通名詞","priority":7},"a-uuid":{"surface":"相棒","pronunciation":"アイボウ","accent_type":0,"part_of_speech":"名詞","part_of_speech_detail_1":"固有名詞","priority":5}}"#
         let words = try await client().userDict()
         XCTAssertEqual(words.map(\.uuid), ["a-uuid", "b-uuid"])
         XCTAssertEqual(words[1], VoicevoxUserDictWord(uuid: "b-uuid", surface: "本音", pronunciation: "ホンネ", accentType: 1, wordType: "COMMON_NOUN", priority: 7))
@@ -139,7 +139,7 @@ final class VoicevoxUserDictTests: XCTestCase {
         catch { XCTAssertTrue(error.localizedDescription.contains("接続できません")) }
     }
     func testSyncAppliesPlanAndReports() async throws {
-        UserDictFake.dictJSON = #"{"u2":{"surface":"本音","pronunciation":"ホンネ","accent_type":0,"word_type":"PROPER_NOUN","priority":5},"u9":{"surface":"余分","pronunciation":"ヨブン","accent_type":0,"word_type":"PROPER_NOUN","priority":5}}"#
+        UserDictFake.dictJSON = #"{"u2":{"surface":"本音","pronunciation":"ホンネ","accent_type":0,"part_of_speech":"名詞","part_of_speech_detail_1":"固有名詞","priority":5},"u9":{"surface":"余分","pronunciation":"ヨブン","accent_type":0,"part_of_speech":"名詞","part_of_speech_detail_1":"固有名詞","priority":5}}"#
         let entries = [ReadingEntry(word: "本音", reading: "ほんね", accentType: 1), ReadingEntry(word: "相棒", reading: "あいぼう")]
         let r = try await client().syncUserDict(entries: entries, deleteExtras: true)
         XCTAssertEqual(r.added, 1); XCTAssertEqual(r.updated, 1); XCTAssertEqual(r.deleted, 1); XCTAssertTrue(r.failures.isEmpty)
@@ -150,6 +150,40 @@ final class VoicevoxUserDictTests: XCTestCase {
         let r = try await client().syncUserDict(entries: [ReadingEntry(word: "相棒", reading: "あいぼう")])
         XCTAssertEqual(r.added, 0); XCTAssertEqual(r.failures.count, 1)
         XCTAssertTrue(r.summary.contains("相棒"))
+    }
+
+    // MARK: 実API形(全角化・word_typeなし)での冪等性
+
+    func testHalfWidthSurfaceIsIdempotent() async throws {
+        let entries = [ReadingEntry(word: "AI", reading: "えーあい"), ReadingEntry(word: "3D", reading: "すりーでぃー", accentType: 0, partOfSpeech: .commonNoun, priority: 6)]
+        // 1 回目: エンジンは空 → 2 件追加
+        let r1 = try await client().syncUserDict(entries: entries, deleteExtras: true)
+        XCTAssertEqual(r1.added, 2)
+        // エンジンが全角化して保存した状態(word_type なし)を GET で返す
+        UserDictFake.calls = []
+        UserDictFake.dictJSON = #"{"u1":{"surface":"ＡＩ","pronunciation":"エーアイ","accent_type":0,"part_of_speech":"名詞","part_of_speech_detail_1":"固有名詞","priority":5},"u2":{"surface":"３Ｄ","pronunciation":"スリーディー","accent_type":0,"part_of_speech":"名詞","part_of_speech_detail_1":"普通名詞","priority":6}}"#
+        let r2 = try await client().syncUserDict(entries: entries, deleteExtras: true)
+        XCTAssertEqual(r2.added, 0); XCTAssertEqual(r2.updated, 0); XCTAssertEqual(r2.deleted, 0); XCTAssertEqual(r2.unchanged, 2)
+        XCTAssertEqual(UserDictFake.calls.map(\.method), ["GET"])
+    }
+    func testFullwidthNormalizeAndPosReverseMap() async throws {
+        XCTAssertEqual(VoicevoxUserDictSync.engineKey("AI 3D~"), "ＡＩ ３Ｄ～")
+        UserDictFake.dictJSON = #"{"a":{"surface":"x","pronunciation":"ア","accent_type":0,"part_of_speech":"動詞","part_of_speech_detail_1":"自立","priority":5},"b":{"surface":"y","pronunciation":"ア","accent_type":0,"part_of_speech":"名詞","part_of_speech_detail_1":"接尾","priority":5},"c":{"surface":"z","pronunciation":"ア","accent_type":0,"priority":5}}"#
+        let w = try await client().userDict()
+        XCTAssertEqual(w.map(\.wordType), ["VERB", "SUFFIX", ""], "品詞が不明な語は空(比較しない)")
+    }
+    func testUnknownPosIsNotCompared() {
+        let engine = [VoicevoxUserDictWord(uuid: "u", surface: "相棒", pronunciation: "アイボウ", accentType: 0, wordType: "", priority: 5)]
+        let p = VoicevoxUserDictSync.plan(entries: [ReadingEntry(word: "相棒", reading: "あいぼう", partOfSpeech: .commonNoun)], engine: engine, deleteExtras: false)
+        XCTAssertEqual(p.unchanged, 1)
+    }
+    func testPlanPreviewSeparatesFromApply() async throws {
+        UserDictFake.dictJSON = #"{"u9":{"surface":"余分","pronunciation":"ヨブン","accent_type":0,"part_of_speech":"名詞","part_of_speech_detail_1":"固有名詞","priority":5}}"#
+        let plan = try await client().planUserDictSync(entries: [], deleteExtras: true)
+        XCTAssertEqual(plan.deletes.count, 1)
+        XCTAssertEqual(UserDictFake.calls.map(\.method), ["GET"], "計画だけでは変更系を呼ばない")
+        let r = try await client().applyUserDictPlan(plan)
+        XCTAssertEqual(r.deleted, 1)
     }
 
     // MARK: AquesTalk 経路でも読みの置換が効く(合成の直前に全エンジン共通で適用)

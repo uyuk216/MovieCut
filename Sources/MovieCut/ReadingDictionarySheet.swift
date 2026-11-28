@@ -117,12 +117,8 @@ struct ReadingDictionarySheet: View {
     private func importFromText() {
         let parsed = ReadingDictionary.parse(text: importText)
         guard !parsed.isEmpty else { return }
-        // 既にある表記は取り込み側で置き換え、それ以外は後ろに足す
-        var merged = rows.map(\.entry)
-        for e in parsed {
-            if let i = merged.firstIndex(where: { $0.word == e.word }) { merged[i] = e } else { merged.append(e) }
-        }
-        rows = ReadingDictionary.normalized(merged).map { Row($0) }
+        // 既にある表記は読みだけ更新(型・品詞・優先度は保つ)、それ以外は後ろに足す
+        rows = ReadingDictionary.merge(existing: rows.map(\.entry), imported: parsed).map { Row($0) }
         importText = ""
     }
 
@@ -139,12 +135,30 @@ struct ReadingDictionarySheet: View {
         syncing = true; syncResult = ""
         Task {
             do {
-                let r = try await client.syncUserDict(entries: entries, deleteExtras: del)
-                syncResult = r.summary
+                let plan = try await client.planUserDictSync(entries: entries, deleteExtras: del)
+                // 削除を含む計画は、件数を見せて確認してから実行する(他アプリ登録の語も消えうるため)
+                if !plan.deletes.isEmpty, !confirmDeletion(plan) {
+                    syncResult = "キャンセルしました(エンジンは変更していません)"
+                    syncing = false
+                    return
+                }
+                syncResult = try await client.applyUserDictPlan(plan).summary
             } catch {
                 syncResult = "反映できませんでした: \(error.localizedDescription)"
             }
             syncing = false
         }
+    }
+
+    private func confirmDeletion(_ plan: VoicevoxUserDictSync.Plan) -> Bool {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "エンジンのユーザー辞書から \(plan.deletes.count) 語を削除します"
+        let names = plan.deletes.prefix(8).map(\.surface).joined(separator: "、")
+        alert.informativeText = "追加 \(plan.adds.count) 件・更新 \(plan.updates.count) 件・削除 \(plan.deletes.count) 件を行います。\n"
+            + "削除する語(\(names)\(plan.deletes.count > 8 ? " ほか" : ""))には、VOICEVOX 本体や他のアプリで登録した語も含まれます。元に戻せません。"
+        alert.addButton(withTitle: "反映する")
+        alert.addButton(withTitle: "キャンセル")
+        return alert.runModal() == .alertFirstButtonReturn
     }
 }
