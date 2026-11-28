@@ -14,7 +14,8 @@ final class AudioMoraTimingTests: XCTestCase {
         return out
     }
 
-    func writeWav(_ s: [Float], to url: URL) throws {
+    func writeWav(_ s: [Float], to url: URL, rate: Double? = nil) throws {
+        let rate = rate ?? self.rate
         let fmt = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: rate, channels: 1, interleaved: false)!
         let buf = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: AVAudioFrameCount(s.count))!
         buf.frameLength = AVAudioFrameCount(s.count)
@@ -32,6 +33,28 @@ final class AudioMoraTimingTests: XCTestCase {
         for (k, s) in segs.enumerated() {
             XCTAssertEqual(s.start, 0.2 + 0.2 * Double(k), accuracy: 0.03)
             XCTAssertEqual(s.end, 0.2 + 0.2 * Double(k + 1), accuracy: 0.03)
+        }
+    }
+
+    func testTimingIsAccurateAt22050Hz() throws {
+        // 22050Hz は窓が 220 サンプル(9.977ms)。10 秒の無音の後の発音が正しい時刻に来る(WAV 経由)
+        let r = 22050.0
+        func tone(_ d: Double, _ on: Bool) -> [Float] {
+            (0..<Int(d * r)).map { on ? 0.5 * sin(Float($0) * 2 * .pi * 220 / Float(r)) : 0 }
+        }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("mora22050-\(UUID().uuidString).wav")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try writeWav(tone(10, false) + tone(1, true) + tone(1, false), to: url, rate: r)
+        let segs = try XCTUnwrap(AudioMoraTiming.timeline(wav: url, text: "あい"))
+        XCTAssertEqual(segs.count, 2)
+        XCTAssertEqual(segs[0].start, 10.0, accuracy: 0.01)
+        XCTAssertEqual(segs[1].start, 10.5, accuracy: 0.01)
+        XCTAssertEqual(segs[1].end, 11.0, accuracy: 0.01)
+    }
+
+    func testWindowSecondsIsExactForCommonRates() {
+        for r in [48000.0, 44100, 24000, 16000, 8000] {
+            XCTAssertEqual(AudioMoraTiming.windowSeconds(sampleRate: r), 0.01, accuracy: 1e-12, "\(r)")
         }
     }
 
