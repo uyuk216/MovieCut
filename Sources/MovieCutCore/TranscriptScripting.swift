@@ -240,7 +240,7 @@ public enum TranscriptScripting {
         c.start = end
         var out = project
         CompoundEditing.insertByStart(c, into: &out.tracks[anyLoc.track].clips)
-        return relayout(project: out, scriptIndex: si)
+        return relayout(project: out, scriptIndex: si, insertedClipId: c.id)
     }
 
     /// 台本の文字を打ち直す(誤認識の修正)。台本の文字だけが変わり、音声・タイムラインは変わらない。
@@ -273,7 +273,9 @@ public enum TranscriptScripting {
     // MARK: 敷き直し
 
     /// 台本の文の順に、対応クリップをレイヤーごとに敷き直す。
-    static func relayout(project: Project, scriptIndex si: Int) -> Project? {
+    /// `insertedClipId` を渡すと(復元)、その分だけ塊が伸びるので、同じレイヤーで元の塊の終わり以降にあるクリップをその分後ろへずらす(差し込み)。
+    /// ずらす対象にロック中のクリップがあれば nil。
+    static func relayout(project: Project, scriptIndex si: Int, insertedClipId: String? = nil) -> Project? {
         let sc = project.transcriptScripts[si]
         let ids = Set(sc.sentences.map(\.id))
         var out = project
@@ -282,7 +284,7 @@ public enum TranscriptScripting {
             let linked = all.filter { c in c.src == sc.src && (c.scriptSentenceId.map(ids.contains) ?? false) }
             guard !linked.isEmpty else { continue }
             guard !out.tracks[ti].isLocked, linked.allSatisfy({ $0.locked != true }) else { return nil }
-            let others = all.filter { c in !linked.contains { $0.id == c.id } }
+            var others = all.filter { c in !linked.contains { $0.id == c.id } }
             var cursor = linked.map(\.start).min() ?? 0
             var placed: [Clip] = []
             for s in sc.sentences {
@@ -297,6 +299,15 @@ public enum TranscriptScripting {
                 cursor = groupEnd
             }
             let blockStart = placed.map(\.start).min() ?? 0
+            if let ins = insertedClipId, linked.contains(where: { $0.id == ins }) {
+                let oldEnd = linked.filter { $0.id != ins }.map { $0.start + $0.duration }.max() ?? blockStart
+                let delta = cursor - oldEnd
+                if delta > ClipEditing.timeEpsilon {
+                    let idx = others.indices.filter { others[$0].start >= oldEnd - ClipEditing.timeEpsilon }
+                    guard idx.allSatisfy({ others[$0].locked != true }) else { return nil }
+                    for i in idx { others[i].start += delta }
+                }
+            }
             let overlaps = others.contains { o in
                 o.start < cursor - ClipEditing.timeEpsilon && o.start + o.duration > blockStart + ClipEditing.timeEpsilon
             }

@@ -154,13 +154,15 @@ public enum CompoundEditing {
     }
 
     /// 複製・貼り付け用: クリップと、その中のすべての子に新しい id を振る(元と id が重ならないように)。
-    public static func freshIds(_ c: Clip) -> Clip {
+    /// `dropScriptLink` なら台本との対応(scriptSentenceId)も外す(複製・貼り付け用。コピーが台本操作に巻き込まれないように)。
+    public static func freshIds(_ c: Clip, dropScriptLink: Bool = false) -> Clip {
         var k = c
         k.id = newId()
+        if dropScriptLink { k.scriptSentenceId = nil }
         if let tr = c.tracks {
             k.tracks = tr.map { t in
                 var u = t
-                u.clips = t.clips.map(freshIds)
+                u.clips = t.clips.map { freshIds($0, dropScriptLink: dropScriptLink) }
                 return u
             }
         }
