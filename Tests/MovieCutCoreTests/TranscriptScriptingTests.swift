@@ -162,6 +162,57 @@ final class TranscriptScriptingTests: XCTestCase {
         XCTAssertNil(TranscriptScripting.restoreSentence(in: back, scriptId: sc.id, sentenceId: id), "対応済みの文は復元できない")
     }
 
+    // MARK: 指摘修正(複製・貼り付けの印・復元の差し込み)
+
+    func testDuplicateDropsScriptLinkSoScriptDeleteSparesTheCopy() {
+        let (p, sc) = linked()
+        let target = clips(p)[0]
+        let dup = ClipEditing.duplicate(in: p, clipId: target.id)!
+        let copy = dup.project.tracks.flatMap(\.clips).first { $0.id == dup.newId }!
+        XCTAssertNil(copy.scriptSentenceId)
+        let del = TranscriptScripting.deleteSentence(in: dup.project, scriptId: sc.id, sentenceId: target.scriptSentenceId!, ripple: false)!
+        XCTAssertTrue(del.tracks.flatMap(\.clips).contains { $0.id == dup.newId }, "コピーは台本の削除に巻き込まれない")
+    }
+
+    func testPasteDropsScriptLink() {
+        let (p, _) = linked()
+        let cb = ClipClipboard.make(from: p, clipIds: [clips(p)[0].id])!
+        let r = ClipEditing.paste(cb, in: p, at: 10, targetTrack: nil)!
+        let pasted = r.project.tracks.flatMap(\.clips).filter { r.newIds.contains($0.id) }
+        XCTAssertFalse(pasted.isEmpty)
+        XCTAssertTrue(pasted.allSatisfy { $0.scriptSentenceId == nil })
+    }
+
+    func testSplitKeepsScriptLinkOnBothSides() {
+        let (p, _) = linked()
+        let c = clips(p)[0]
+        let r = ClipEditing.split(in: p, clipId: c.id, at: c.start + c.duration / 2)!
+        let all = r.project.tracks.flatMap(\.clips)
+        XCTAssertEqual(all.first { $0.id == c.id }?.scriptSentenceId, c.scriptSentenceId)
+        XCTAssertEqual(all.first { $0.id == r.rightId }?.scriptSentenceId, c.scriptSentenceId)
+    }
+
+    func testRestoreAfterRippleDeleteShiftsFollowingUnlinkedClip() {
+        var endCard = Clip(); endCard.id = "end"; endCard.type = .audio; endCard.start = 3.0; endCard.duration = 1; endCard.src = "/tmp/b.wav"
+        let (p, sc) = linked(extra: [endCard])
+        let id = sc.sentences[0].id
+        let del = TranscriptScripting.deleteSentence(in: p, scriptId: sc.id, sentenceId: id, ripple: true)!
+        let endBefore = del.tracks[0].clips.first { $0.id == "end" }!.start
+        let back = TranscriptScripting.restoreSentence(in: del, scriptId: sc.id, sentenceId: id)
+        XCTAssertNotNil(back, "後ろに未対応クリップがあっても戻せる")
+        let e = back!.tracks[0].clips.first { $0.id == "end" }!
+        XCTAssertEqual(e.start - endBefore, sc.sentences[0].end - sc.sentences[0].start, accuracy: 1e-9)
+        XCTAssertEqual(e.start, 3.0, accuracy: 1e-9, "元の位置に戻る")
+    }
+
+    func testRestoreStillFailsWhenFollowingClipIsLocked() {
+        var endCard = Clip(); endCard.id = "end"; endCard.type = .audio; endCard.start = 3.0; endCard.duration = 1; endCard.src = "/tmp/b.wav"; endCard.locked = true
+        let (p, sc) = linked(extra: [endCard])
+        let id = sc.sentences[0].id
+        let del = TranscriptScripting.deleteSentence(in: p, scriptId: sc.id, sentenceId: id, ripple: true)!
+        XCTAssertNil(TranscriptScripting.restoreSentence(in: del, scriptId: sc.id, sentenceId: id))
+    }
+
     // MARK: タイムライン → 台本
 
     func testTimelineDeleteAndSplitAreReflectedInRows() {

@@ -22,7 +22,7 @@ extension ClipEditing {
         guard let loc = locate(clipId, in: project), !project.tracks[loc.track].isLocked else { return nil }   // ロックされたレイヤーの複製は作らない
         var p = project
         let src = p.tracks[loc.track].clips[loc.index]
-        var copy = CompoundEditing.freshIds(src)   // 複合の中の子にも新しい id
+        var copy = CompoundEditing.freshIds(src, dropScriptLink: true)   // 複合の中の子にも新しい id
         copy.group = nil   // 1 個だけの複製は元のグループに入れない(押したときに元グループ全員が選ばれてしまうため。グループごとの複製は複数複製・貼り付け側で新しいグループになる)
         copy.start = src.start + src.duration
         let end = copy.start + copy.duration

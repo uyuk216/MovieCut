@@ -206,7 +206,7 @@ extension ClipEditing {
             want = max(0, want)
             while p.tracks.count <= want { p.tracks.append(Track(name: "レイヤー\(p.tracks.count + 1)")) }
             if p.tracks[want].isLocked { skipped += 1; continue }
-            let c0 = CompoundEditing.freshIds(item.clip)   // 複合の中の子にも新しい id
+            let c0 = CompoundEditing.freshIds(item.clip, dropScriptLink: true)   // 複合の中の子にも新しい id
             var c = c0
             c.start = max(0, c.start + dt)
             // 同じレイヤーのクリップと重なるなら、次の空きレイヤー(ロック除く)へ。無ければ末尾に足す
