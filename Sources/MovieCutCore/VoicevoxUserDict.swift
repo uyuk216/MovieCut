@@ -70,7 +70,7 @@ public enum VoicevoxUserDictSync {
     static func wordType(partOfSpeech: String?, detail1: String?) -> String {
         switch (partOfSpeech, detail1) {
         case ("名詞", "固有名詞"?): return ReadingPartOfSpeech.properNoun.rawValue
-        case ("名詞", "普通名詞"?): return ReadingPartOfSpeech.commonNoun.rawValue
+        case ("名詞", "一般"?): return ReadingPartOfSpeech.commonNoun.rawValue
         case ("名詞", "接尾"?): return ReadingPartOfSpeech.suffix.rawValue
         case ("動詞", _): return ReadingPartOfSpeech.verb.rawValue
         case ("形容詞", _): return ReadingPartOfSpeech.adjective.rawValue
@@ -83,8 +83,10 @@ public enum VoicevoxUserDictSync {
         public var updates: [(uuid: String, draft: VoicevoxUserDictDraft)] = []
         public var deletes: [VoicevoxUserDictWord] = []
         public var unchanged = 0
+        /// 全角化すると同じ表記になる行が複数あるため、2 件目以降として同期の対象外にした件数。
+        public var skippedOverlap = 0
         public static func == (a: Plan, b: Plan) -> Bool {
-            a.adds == b.adds && a.deletes == b.deletes && a.unchanged == b.unchanged
+            a.adds == b.adds && a.deletes == b.deletes && a.unchanged == b.unchanged && a.skippedOverlap == b.skippedOverlap
                 && a.updates.map(\.uuid) == b.updates.map(\.uuid) && a.updates.map(\.draft) == b.updates.map(\.draft)
         }
     }
@@ -104,7 +106,7 @@ public enum VoicevoxUserDictSync {
         var seenKeys = Set<String>()
         for d in drafts {
             let key = engineKey(d.surface)
-            guard seenKeys.insert(key).inserted else { continue }   // 半角/全角違いの同一表記は最初の 1 件だけ
+            guard seenKeys.insert(key).inserted else { plan.skippedOverlap += 1; continue }   // 半角/全角違いの同一表記は最初の 1 件だけ
             if let w = firstBySurface[key] {
                 // 品詞: GET 応答に word_type は無く逆算なので、不明("")のときは比較しない
                 let posSame = w.wordType.isEmpty || w.wordType == d.wordType
@@ -124,10 +126,13 @@ public enum VoicevoxUserDictSync {
     /// 反映結果(画面に出す)。
     public struct Report: Equatable, Sendable {
         public var added = 0, updated = 0, deleted = 0, unchanged = 0
+        /// 表記の重なり(全角化で同じ表記)のため対象外にした件数。
+        public var skippedOverlap = 0
         /// 失敗した語と理由(「表記: 理由」)。
         public var failures: [String] = []
         public var summary: String {
             var s = "追加 \(added) 件・更新 \(updated) 件・削除 \(deleted) 件・変更なし \(unchanged) 件"
+            if skippedOverlap > 0 { s += "\n表記が重なるため対象外 \(skippedOverlap) 件(半角/全角違いの同じ表記は最初の 1 件だけ反映します)" }
             if !failures.isEmpty { s += "\n失敗 \(failures.count) 件:\n" + failures.joined(separator: "\n") }
             return s
         }
@@ -193,6 +198,7 @@ extension VoicevoxClient {
     public func applyUserDictPlan(_ plan: VoicevoxUserDictSync.Plan) async throws -> VoicevoxUserDictSync.Report {
         var report = VoicevoxUserDictSync.Report()
         report.unchanged = plan.unchanged
+        report.skippedOverlap = plan.skippedOverlap
         for d in plan.adds {
             do { _ = try await addUserDictWord(d); report.added += 1 }
             catch { report.failures.append("\(d.surface): \(error.localizedDescription)") }
