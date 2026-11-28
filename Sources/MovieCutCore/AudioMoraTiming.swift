@@ -15,9 +15,17 @@ public enum AudioMoraTiming {
     /// これより短い発音は雑音として捨てる(秒)。
     public static let minVoiced = 0.03
 
-    /// 10ms 窓の RMS 包絡。
+    /// 実際の窓サンプル数(切り捨て)。
+    static func windowSamples(sampleRate: Double) -> Int { max(1, Int(sampleRate * window)) }
+
+    /// 実際の窓の長さ(秒)。22050Hz などでは 10ms ちょうどにならないので、時刻はこれで出す。
+    public static func windowSeconds(sampleRate: Double) -> Double {
+        sampleRate > 0 ? Double(windowSamples(sampleRate: sampleRate)) / sampleRate : window
+    }
+
+    /// 約10ms 窓の RMS 包絡(窓の実長は windowSeconds(sampleRate:))。
     public static func envelope(samples: [Float], sampleRate: Double) -> [Float] {
-        let n = max(1, Int(sampleRate * window))
+        let n = windowSamples(sampleRate: sampleRate)
         guard sampleRate > 0, !samples.isEmpty else { return [] }
         var out: [Float] = []
         var i = 0
@@ -32,7 +40,7 @@ public enum AudioMoraTiming {
     }
 
     /// 包絡から発音区間(秒)を割る。
-    public static func voicedRanges(envelope env: [Float]) -> [(start: Double, end: Double)] {
+    public static func voicedRanges(envelope env: [Float], windowSeconds win: Double = window) -> [(start: Double, end: Double)] {
         guard let peak = env.max(), peak > 0 else { return [] }
         let th = peak * Float(thresholdRatio)
         var runs: [(Int, Int)] = []
@@ -44,19 +52,19 @@ public enum AudioMoraTiming {
                 runs.append((k, e)); k = e
             } else { k += 1 }
         }
-        let gap = Int((minGap / window).rounded())
+        let gap = Int((minGap / win).rounded())
         var merged: [(Int, Int)] = []
         for r in runs {
             if let l = merged.last, r.0 - l.1 < gap { merged[merged.count - 1].1 = r.1 } else { merged.append(r) }
         }
-        let minLen = Int((minVoiced / window).rounded())
-        return merged.filter { $0.1 - $0.0 >= minLen }.map { (Double($0.0) * window, Double($0.1) * window) }
+        let minLen = Int((minVoiced / win).rounded())
+        return merged.filter { $0.1 - $0.0 >= minLen }.map { (Double($0.0) * win, Double($0.1) * win) }
     }
 
     /// モーラ列(口形)を発音区間へ等分で割り当てる。無音は区間に含めない(発音時間だけを連結して等分し、実時間へ戻す)。
     /// 閉じた口のモーラも時間を持つ(ん・っ の長さ)が、出力の区間は母音のものだけ。モーラ無し・発音無しは空。
-    public static func segments(moras: [Viseme], envelope env: [Float]) -> [TimedViseme] {
-        let ranges = voicedRanges(envelope: env)
+    public static func segments(moras: [Viseme], envelope env: [Float], windowSeconds win: Double = window) -> [TimedViseme] {
+        let ranges = voicedRanges(envelope: env, windowSeconds: win)
         guard !moras.isEmpty, !ranges.isEmpty else { return [] }
         let total = ranges.reduce(0) { $0 + ($1.end - $1.start) }
         let per = total / Double(moras.count)
@@ -93,7 +101,7 @@ public enum AudioMoraTiming {
     public static func timeline(wav: URL, text: String) -> [TimedViseme]? {
         let moras = LipSync.moras(of: text)
         guard !moras.isEmpty, let (s, rate) = readMono(wav) else { return nil }
-        let segs = segments(moras: moras, envelope: envelope(samples: s, sampleRate: rate))
+        let segs = segments(moras: moras, envelope: envelope(samples: s, sampleRate: rate), windowSeconds: windowSeconds(sampleRate: rate))
         return segs.isEmpty ? nil : segs
     }
 
