@@ -39,7 +39,8 @@ public struct AcousticFeatures: Equatable, Sendable {
     public var rms: Double
     /// スペクトル重心(Hz)。音色の明るさの目安。
     public var spectralCentroid: Double
-    /// ゼロ交差率(1 サンプルあたり。0〜1)。
+    /// ゼロ交差率。「1 秒あたりの交差数 ÷ 48000」(= 48kHz で測ったときの 1 サンプルあたりの値。0〜1)。
+    /// サンプルレートに依存しない尺度で、間引き(16kHz)の前後でも同じ声なら同じ値になる。
     public var zeroCrossingRate: Double
     /// 区間の長さ(秒)。
     public var duration: Double
@@ -78,6 +79,10 @@ public enum AcousticFeatureExtractor {
     /// F0 の探索範囲(〜400Hz)と帯域の区切り(〜3kHz)は 16kHz で十分に測れ、48kHz のまま測るより
     /// 自己相関の計算量がおよそ 9 分の 1(長さ 1/3 × ラグ数 1/3)になる。
     public static let analysisSampleRate = 16000.0
+
+    /// ゼロ交差率の基準レート(Hz)。交差数/秒をこれで割って保存する。距離の物差し(0.08)は
+    /// 従来この 48kHz 測定に合わせて調整されているため、同じ値のまま(= 3840 交差/秒)使える。
+    public static let zcrReferenceRate = 48000.0
 
     /// 整数倍の間引き率(上限以下なら 1)。
     static func decimationFactor(sampleRate: Double, target: Double = analysisSampleRate) -> Int {
@@ -137,7 +142,8 @@ public enum AcousticFeatureExtractor {
         // ゼロ交差率
         var crossings = 0
         for i in 1..<slice.count where (slice[i - 1] < 0) != (slice[i] < 0) { crossings += 1 }
-        let zcr = Double(crossings) / Double(slice.count)
+        // 1 秒あたりの交差数 → 48kHz 基準へ(間引き後のレート sampleRate に依存しない)
+        let zcr = Double(crossings) / Double(slice.count) * sampleRate / zcrReferenceRate
 
         // フレーム単位(約 128ms まで)に分けて F0 とスペクトル重心を集める
         let frameLen = min(slice.count, max(512, Int(min(sampleRate, 1e9) * 0.128)))
@@ -419,7 +425,7 @@ public struct AcousticClusterDiarizer: DiarizationEngine {
             parts.append((min(sq.squareRoot() / 0.35, 2), 0.8))
         }
         // ゼロ交差率(摩擦音の多さなどの目安)
-        parts.append((min(abs(a.zeroCrossingRate - b.zeroCrossingRate) / 0.08, 2), 0.5))
+        parts.append((min(abs(a.zeroCrossingRate - b.zeroCrossingRate) / 0.08, 2), 0.5))  // 0.08 = 3840 交差/秒(48kHz 基準の従来値)
         guard !parts.isEmpty else { return 0 }
         let num = parts.reduce(0) { $0 + $1.weight * $1.value * $1.value }
         let den = parts.reduce(0) { $0 + $1.weight }

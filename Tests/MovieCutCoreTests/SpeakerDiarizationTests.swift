@@ -18,6 +18,34 @@ final class SpeakerDiarizationTests: XCTestCase {
 
     // MARK: 特徴の抽出
 
+    /// 回帰: 同じ声を 48kHz と 16kHz で入れても、ゼロ交差率(48kHz 基準の尺度)がほぼ同じになる。
+    /// 以前は「1 サンプルあたり」だったため、間引き後(16kHz)は約 3 倍になり距離が伸びていた。
+    func testZeroCrossingRateIsSampleRateIndependent() {
+        func voice(_ rate: Double) -> [Float] {
+            let n = Int(rate * 1.0)
+            return (0..<n).map { i in
+                let t = Double(i) / rate
+                let v = sin(2 * Double.pi * 150 * t) + 0.5 * sin(2 * Double.pi * 450 * t + 0.3) + 0.25 * sin(2 * Double.pi * 900 * t + 1.1)
+                return Float(v) * 0.3
+            }
+        }
+        let hi = AcousticFeatureExtractor.features(samples: voice(48000), sampleRate: 48000, start: 0, end: 1)
+        let lo = AcousticFeatureExtractor.features(samples: voice(16000), sampleRate: 16000, start: 0, end: 1)
+        XCTAssertGreaterThan(hi.zeroCrossingRate, 0)
+        // 絶対値: 150Hz の正弦は毎秒 300 回交差 → 48kHz 基準の 1 サンプルあたり 300/48000(旧 48kHz 測定と同じ尺度)。
+        for rate in [48000.0, 44100, 32000, 16000, 8000] {
+            let n = Int(rate)
+            let sine = (0..<n).map { Float(sin(2 * Double.pi * 150 * Double($0) / rate)) * 0.3 }
+            let z = AcousticFeatureExtractor.features(samples: sine, sampleRate: rate, start: 0, end: 1).zeroCrossingRate
+            XCTAssertEqual(z, 300.0 / 48000.0, accuracy: 0.0005, "rate=\(rate)")
+        }
+        XCTAssertEqual(hi.zeroCrossingRate, lo.zeroCrossingRate, accuracy: hi.zeroCrossingRate * 0.05)
+        XCTAssertEqual(hi.meanF0, lo.meanF0, accuracy: 10)
+        XCTAssertEqual(hi.spectralCentroid, lo.spectralCentroid, accuracy: hi.spectralCentroid * 0.1)
+        XCTAssertLessThan(AcousticClusterDiarizer.distance(hi, lo), 0.15)
+    }
+
+
     func testExtractorFindsPitchOfSines() {
         let low = AcousticFeatureExtractor.features(samples: sine(freq: 120, seconds: 0.5), sampleRate: sampleRate, start: 0, end: 0.5)
         XCTAssertEqual(low.meanF0, 120, accuracy: 15)
