@@ -68,6 +68,8 @@ public enum SharedPresetFormat {
     public static let maxAuthorLength = 80
     public static let maxDescriptionLength = 500
     public static let maxGradeNodes = 32
+    /// 1 ノード内のエフェクト数の上限。ノード数の上限と同じ 32(全体で最大 32×32=1024 個。1MB の細工ファイルで数万個にならないようにする)。
+    public static let maxEffectsPerNode = 32
     public static let appName = "MovieCut"
 
     /// 読み込めなかった理由(表示用の日本語つき)。
@@ -76,6 +78,7 @@ public enum SharedPresetFormat {
         case broken
         case missingField(String)
         case newerFormat(Int)
+        case invalidVersion(String)
         case unknownKind(String)
         case invalidPayload(String)
         case notThisApp(String)
@@ -85,6 +88,7 @@ public enum SharedPresetFormat {
             case .broken: return "共有ファイルとして読めませんでした(JSON が壊れているか、形が違います)。"
             case .missingField(let f): return "共有ファイルに必須項目「\(f)」がありません。"
             case .newerFormat(let v): return "この共有ファイルは新しい形式(バージョン \(v))です。Movie Cut を最新版にしてください。"
+            case .invalidVersion(let f): return "共有ファイルの形式が不正です(「\(f)」が整数のバージョン番号ではありません)。"
             case .unknownKind(let k): return "対応していない種別「\(k)」の共有ファイルです。"
             case .invalidPayload(let why): return "共有ファイルの中身を読み込めませんでした: \(why)"
             case .notThisApp(let a): return "別のアプリ(\(a))用の共有ファイルです。"
@@ -124,13 +128,16 @@ public enum SharedPresetFormat {
               let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { throw Failure.broken }
         // 1) 形式バージョン(新しすぎるものを、種別の検査より先に断る)
         guard let vNum = obj["formatVersion"] as? NSNumber, CFGetTypeID(vNum) != CFBooleanGetTypeID() else { throw Failure.missingField("formatVersion") }
-        let version = vNum.intValue
+        guard let version = exactInt(vNum) else { throw Failure.invalidVersion("formatVersion") }
         guard version >= 1 else { throw Failure.broken }
         if version > currentFormatVersion { throw Failure.newerFormat(version) }
         // 2) 互換情報(あれば検査。無くてもよい)
         if let compat = obj["compat"] as? [String: Any] {
             if let app = compat["app"] as? String, app != appName { throw Failure.notThisApp(app) }
-            if let m = (compat["minFormatVersion"] as? NSNumber)?.intValue, m > currentFormatVersion { throw Failure.newerFormat(m) }
+            if let raw = compat["minFormatVersion"] {
+                guard let n = raw as? NSNumber, let m = exactInt(n) else { throw Failure.invalidVersion("minFormatVersion") }
+                if m > currentFormatVersion { throw Failure.newerFormat(m) }
+            }
         }
         // 3) 必須項目
         guard let kindRaw = obj["kind"] as? String, !kindRaw.isEmpty else { throw Failure.missingField("kind") }
@@ -149,6 +156,29 @@ public enum SharedPresetFormat {
         }
         return SharedPreset(name: name, author: opt("author", maxAuthorLength),
                             description: opt("description", maxDescriptionLength), content: content)
+    }
+
+    /// 整数として正確に表せる数だけ Int にする(1.9 の切り捨てや 1e20 の桁あふれを通さない)。真偽値は不可。
+    static func exactInt(_ n: NSNumber) -> Int? {
+        guard CFGetTypeID(n) != CFBooleanGetTypeID() else { return nil }
+        let d = n.doubleValue
+        guard d.isFinite, d == d.rounded(), abs(d) <= 1_000_000_000 else { return nil }
+        return Int(d)
+    }
+
+    /// 共有ではパスを落とすため、受け取った側で参照先がなく効かなくなるエフェクトの名前(LUT・色調転写)。
+    public static func pathDependentEffectLabels(in content: SharedPresetContent) -> [String] {
+        func labels(_ es: [Effect]) -> [String] {
+            es.compactMap { e in
+                guard let k = e.known, k == .lut || k == .colorTransfer else { return nil }
+                return k.label
+            }
+        }
+        switch content {
+        case .gradeNodes(let n): return labels(n.flatMap(\.effects))
+        case .colorCorrection(let e): return labels([e])
+        default: return []
+        }
     }
 
     /// ファイルから読む(通常のファイルのみ。パスやファイル名は中身の判断に使わない)。
@@ -230,6 +260,9 @@ public enum SharedPresetFormat {
             guard var nodes = try? JSONDecoder().decode([GradeNode].self, from: data) else { throw bad("ノード列の形が違います") }
             guard !nodes.isEmpty, nodes.count <= maxGradeNodes else { throw bad("ノードの数が 1〜\(maxGradeNodes) ではありません") }
             for i in nodes.indices {
+                guard nodes[i].effects.count <= maxEffectsPerNode else {
+                    throw bad("1 つのノードのエフェクトが \(maxEffectsPerNode) 個を超えています")
+                }
                 for j in nodes[i].effects.indices {
                     guard let k = nodes[i].effects[j].known, GradeNode.allowedKinds.contains(k) else {
                         throw bad("ノードで使えないエフェクトがあります: \(nodes[i].effects[j].kind)")
@@ -260,11 +293,21 @@ public enum SharedPresetFormat {
 // MARK: - 読み込んだ中身を既存の一覧へ入れる(既存の保存形式・保存先のまま)
 
 public enum SharedPresetLibrary {
-    /// 書き出しプリセットの一覧(export-presets.json)へ入れる。同名は置き換え。上限なら nil。
+    /// 書き出しプリセットの一覧(export-presets.json)へ入れる。同名は上書きせず「名前 2」に避ける。上限なら false。
     @discardableResult
     public static func add(_ p: CustomExportPreset, toExportPresetsAt url: URL) -> Bool {
         let current = CustomExportPresetStore.load(from: url)
-        guard let merged = CustomExportPresetStore.upserting(p, into: current) else { return false }
+        guard current.count < CustomExportPreset.maxCount else { return false }
+        var q = p
+        let taken = current.map(\.name)
+        var n = 1
+        while true {
+            let suffix = n == 1 ? "" : " \(n)"
+            let cand = String(p.name.prefix(CustomExportPreset.maxNameLength - suffix.count)) + suffix
+            if !taken.contains(where: { $0.caseInsensitiveCompare(cand) == .orderedSame }) { q.name = cand; break }
+            n += 1
+        }
+        guard let merged = CustomExportPresetStore.upserting(q, into: current) else { return false }
         return (try? CustomExportPresetStore.save(merged, to: url)) != nil
     }
 
