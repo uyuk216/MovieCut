@@ -113,3 +113,12 @@ final class ReadingDictionaryTests: XCTestCase {
         XCTAssertEqual(ReadingDictionary.normalized([]), [])
     }
 }
+
+final class ReadingDictionaryImportMergeTests: XCTestCase {
+    func testImportKeepsExtendedFieldsOfExistingRow() {
+        let existing = [ReadingEntry(word: "相棒", reading: "あいぼう", accentType: 2, partOfSpeech: .commonNoun, priority: 8)]
+        let merged = ReadingDictionary.merge(existing: existing, imported: [ReadingEntry(word: "相棒", reading: "ばでぃ"), ReadingEntry(word: "新語", reading: "しんご")])
+        XCTAssertEqual(merged[0], ReadingEntry(word: "相棒", reading: "ばでぃ", accentType: 2, partOfSpeech: .commonNoun, priority: 8))
+        XCTAssertEqual(merged[1], ReadingEntry(word: "新語", reading: "しんご"))
+    }
+}
