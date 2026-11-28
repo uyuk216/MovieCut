@@ -1,5 +1,6 @@
 import Foundation
 import AVFoundation
+import Accelerate
 
 // MARK: - 話者分離(W3-27 / YMM4監査 #75)
 //
@@ -38,7 +39,8 @@ public struct AcousticFeatures: Equatable, Sendable {
     public var rms: Double
     /// スペクトル重心(Hz)。音色の明るさの目安。
     public var spectralCentroid: Double
-    /// ゼロ交差率(1 サンプルあたり。0〜1)。
+    /// ゼロ交差率。「1 秒あたりの交差数 ÷ 48000」(= 48kHz で測ったときの 1 サンプルあたりの値。0〜1)。
+    /// サンプルレートに依存しない尺度で、間引き(16kHz)の前後でも同じ声なら同じ値になる。
     public var zeroCrossingRate: Double
     /// 区間の長さ(秒)。
     public var duration: Double
@@ -73,8 +75,40 @@ public enum AcousticFeatureExtractor {
     /// これより小さい音量のフレームは無声として F0 を数えない。
     public static let voicedRMSThreshold = 0.02
 
+    /// 特徴抽出に使うサンプルレートの上限(Hz)。これを超える音は整数倍に間引いてから測る。
+    /// F0 の探索範囲(〜400Hz)と帯域の区切り(〜3kHz)は 16kHz で十分に測れ、48kHz のまま測るより
+    /// 自己相関の計算量がおよそ 9 分の 1(長さ 1/3 × ラグ数 1/3)になる。
+    public static let analysisSampleRate = 16000.0
+
+    /// ゼロ交差率の基準レート(Hz)。交差数/秒をこれで割って保存する。距離の物差し(0.08)は
+    /// 従来この 48kHz 測定に合わせて調整されているため、同じ値のまま(= 3840 交差/秒)使える。
+    public static let zcrReferenceRate = 48000.0
+
+    /// 整数倍の間引き率(上限以下なら 1)。
+    static func decimationFactor(sampleRate: Double, target: Double = analysisSampleRate) -> Int {
+        guard sampleRate.isFinite, target > 0, sampleRate > target, sampleRate / target < 1e6 else { return 1 }
+        return max(1, Int((sampleRate / target).rounded(.up)))
+    }
+
+    /// `factor` 個ずつの平均で間引く(簡易ローパスを兼ねる)。端数は捨てる。
+    static func decimate(_ x: ArraySlice<Float>, factor: Int) -> [Float] {
+        guard factor > 1 else { return Array(x) }
+        let n = x.count / factor
+        var out = [Float](repeating: 0, count: n)
+        var idx = x.startIndex
+        let inv = 1 / Float(factor)
+        for i in 0..<n {
+            var sum: Float = 0
+            for _ in 0..<factor { sum += x[idx]; idx += 1 }
+            out[i] = sum * inv
+        }
+        return out
+    }
+
     /// モノラルサンプルの [start, end)(秒)の区間の特徴を出す。区間が空・範囲外なら無音の特徴を返す。
-    public static func features(samples: [Float], sampleRate: Double, start: Double, end: Double) -> AcousticFeatures {
+    /// `isCancelled` が true を返したら、測りかけでも速やかに打ち切る(結果は捨てる前提)。
+    public static func features(samples: [Float], sampleRate: Double, start: Double, end: Double,
+                                isCancelled: () -> Bool = { false }) -> AcousticFeatures {
         let rawDuration = end - start
         let duration = rawDuration.isFinite ? max(0, rawDuration) : 0
         guard sampleRate > 0, sampleRate.isFinite, !samples.isEmpty, duration > 0 else {
@@ -93,7 +127,12 @@ public enum AcousticFeatureExtractor {
         guard b > a else {
             return AcousticFeatures(meanF0: 0, f0Spread: 0, rms: 0, spectralCentroid: 0, zeroCrossingRate: 0, duration: duration)
         }
-        let slice = Array(samples[a..<b])
+        let factor = decimationFactor(sampleRate: sampleRate)
+        let sampleRate = sampleRate / Double(factor)
+        let slice = decimate(samples[a..<b], factor: factor)
+        guard slice.count > 1 else {
+            return AcousticFeatures(meanF0: 0, f0Spread: 0, rms: 0, spectralCentroid: 0, zeroCrossingRate: 0, duration: duration)
+        }
 
         // 音量(RMS)
         var sumSq = 0.0
@@ -103,7 +142,8 @@ public enum AcousticFeatureExtractor {
         // ゼロ交差率
         var crossings = 0
         for i in 1..<slice.count where (slice[i - 1] < 0) != (slice[i] < 0) { crossings += 1 }
-        let zcr = Double(crossings) / Double(slice.count)
+        // 1 秒あたりの交差数 → 48kHz 基準へ(間引き後のレート sampleRate に依存しない)
+        let zcr = Double(crossings) / Double(slice.count) * sampleRate / zcrReferenceRate
 
         // フレーム単位(約 128ms まで)に分けて F0 とスペクトル重心を集める
         let frameLen = min(slice.count, max(512, Int(min(sampleRate, 1e9) * 0.128)))
@@ -113,6 +153,7 @@ public enum AcousticFeatureExtractor {
         var bandSets: [[Double]] = []
         var pos = 0
         while pos + frameLen <= slice.count {
+            if isCancelled() { break }
             let frame = Array(slice[pos..<(pos + frameLen)])
             let frms = frameRMS(frame)
             if frms >= voicedRMSThreshold, let f0 = estimateF0(frame, sampleRate: sampleRate) {
@@ -123,6 +164,9 @@ public enum AcousticFeatureExtractor {
                 bandSets.append(s.bands)
             }
             pos += hop
+        }
+        if isCancelled() {
+            return AcousticFeatures(meanF0: 0, f0Spread: 0, rms: 0, spectralCentroid: 0, zeroCrossingRate: 0, duration: duration)
         }
         // 区間が 1 フレームに満たないときは全体で 1 回だけ測る
         if f0s.isEmpty, centroids.isEmpty, rms >= voicedRMSThreshold {
@@ -169,11 +213,13 @@ public enum AcousticFeatureExtractor {
         guard r0 > 1e-9 else { return nil }
         var bestLag = -1
         var best = 0.0
-        for lag in minLag...maxLag {
+        x.withUnsafeBufferPointer { xp in
+          for lag in minLag...maxLag {
             var r = 0.0
-            for i in 0..<(n - lag) { r += x[i] * x[i + lag] }
+            vDSP_dotprD(xp.baseAddress!, 1, xp.baseAddress! + lag, 1, &r, vDSP_Length(n - lag))
             let normalized = r / r0
             if normalized > best { best = normalized; bestLag = lag }
+          }
         }
         guard bestLag > 0, best > 0.35 else { return nil }
         return sampleRate / Double(bestLag)
@@ -379,7 +425,7 @@ public struct AcousticClusterDiarizer: DiarizationEngine {
             parts.append((min(sq.squareRoot() / 0.35, 2), 0.8))
         }
         // ゼロ交差率(摩擦音の多さなどの目安)
-        parts.append((min(abs(a.zeroCrossingRate - b.zeroCrossingRate) / 0.08, 2), 0.5))
+        parts.append((min(abs(a.zeroCrossingRate - b.zeroCrossingRate) / 0.08, 2), 0.5))  // 0.08 = 3840 交差/秒(48kHz 基準の従来値)
         guard !parts.isEmpty else { return 0 }
         let num = parts.reduce(0) { $0 + $1.weight * $1.value * $1.value }
         let den = parts.reduce(0) { $0 + $1.weight }
@@ -447,6 +493,11 @@ public struct AcousticClusterDiarizer: DiarizationEngine {
                 assignment.append(clusters.isEmpty ? 0 : lastSpeaker)
                 continue
             }
+            if f.isShort {
+                // 短すぎる区間は特徴が不安定: 最初の重心づくりにも使わず、新しい話者も作らない
+                assignment.append(clusters.isEmpty ? 0 : lastSpeaker)
+                continue
+            }
             if clusters.isEmpty {
                 clusters.append(Cluster())
                 clusters[0].add(f)
@@ -459,11 +510,6 @@ public struct AcousticClusterDiarizer: DiarizationEngine {
             for (ci, cluster) in clusters.enumerated() {
                 let d = Self.distance(f, cluster.centroid)
                 if d < bestDistance { bestDistance = d; best = ci }
-            }
-            if f.isShort {
-                // 短すぎる区間は特徴が不安定: 新しい話者は作らず直前に寄せ、重心にも混ぜない
-                assignment.append(lastSpeaker)
-                continue
             }
             let speaker: Int
             if bestDistance <= options.threshold {
@@ -484,6 +530,17 @@ public struct AcousticClusterDiarizer: DiarizationEngine {
         // 第 2 段: 仕上げ(再割り当て 1 回 + 近いクラスタの統合)。どちらも決定的。
         if clusters.count > 1 {
             assignment = Self.refined(assignment: assignment, feats: feats, greedy: clusters, options: options)
+        }
+
+        // 頼れない区間(特徴なし・無音・短い)は、最終的な割り当てでの直前の頼れる区間に合わせる
+        // (再割り当てで直前が付け替わっても 1 行だけ古いラベルが残らない)。
+        // 先頭に頼れない区間が続くときは、最初の頼れる区間に合わせる。
+        let reliable = feats.map { f in f.map { !$0.isSilent && !$0.isShort } ?? false }
+        if let firstReliable = reliable.firstIndex(of: true) {
+            var current = assignment[firstReliable]
+            for i in assignment.indices {
+                if reliable[i] { current = assignment[i] } else { assignment[i] = current }
+            }
         }
 
         // ラベルを最初に現れた順に 0,1,2… へ振り直して返す
@@ -582,8 +639,10 @@ public enum DiarizationApply {
     public static func applyToTextClips(_ diarized: [DiarizedSegment], clipStart: Double, to project: inout Project, tolerance: Double = 0.06) -> Int {
         var count = 0
         for d in diarized {
-            let targetStart = clipStart + d.segment.start
-            let body = d.segment.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            // 字幕を作る側(`cues`)と同じ整形・時刻の収め方で照合する
+            guard d.segment.start.isFinite else { continue }
+            let targetStart = clipStart + max(0, d.segment.start)
+            let body = SubtitleFile.cleanBody(d.segment.text)
             guard !body.isEmpty else { continue }
             outer: for ti in project.tracks.indices {
                 for ci in project.tracks[ti].clips.indices {
@@ -624,14 +683,73 @@ public enum DiarizationPipeline {
         guard TranscriptionSupport.supports(clip) else { throw TranscriptionError.noAudio }
         let url = tempDirectory.appendingPathComponent("moviecut-diarize-\(UUID().uuidString).wav")
         defer { try? FileManager.default.removeItem(at: url) }
-        try await Task.detached(priority: .userInitiated) { try TranscriptionAudio.writeWAV(clip: clip, to: url) }.value
+        let flag = CancelFlag()
+        try await withTaskCancellationHandler {
+            try await Task.detached(priority: .userInitiated) {
+                try TranscriptionAudio.writeWAV(clip: clip, to: url, isCancelled: { flag.isSet })
+            }.value
+        } onCancel: { flag.set() }
         try Task.checkCancellation()
         let segments = try await transcriber.transcribe(audioURL: url, duration: clip.duration, onProgress: onProgress)
         try Task.checkCancellation()
-        let (samples, sampleRate) = try readMonoSamples(url: url)
-        let features = segments.map { AcousticFeatureExtractor.features(samples: samples, sampleRate: sampleRate, start: $0.start, end: $0.end) }
+        // 読み込みと特徴抽出は長尺で重いので、メインの実行を塞がないよう別タスクで行い、キャンセルを伝える。
+        // 読み込みの時点で `analysisSampleRate` 以下へ間引くので、メモリも元の 1/3 ほどで済む。
+        let features: [AcousticFeatures] = try await withTaskCancellationHandler {
+            try await Task.detached(priority: .userInitiated) {
+                let (samples, sampleRate) = try readMonoSamples(url: url, maxSampleRate: AcousticFeatureExtractor.analysisSampleRate,
+                                                                isCancelled: { flag.isSet })
+                var out: [AcousticFeatures] = []
+                out.reserveCapacity(segments.count)
+                for seg in segments {
+                    if flag.isSet { throw CancellationError() }
+                    out.append(AcousticFeatureExtractor.features(samples: samples, sampleRate: sampleRate, start: seg.start, end: seg.end,
+                                                                 isCancelled: { flag.isSet }))
+                }
+                if flag.isSet { throw CancellationError() }
+                return out
+            }.value
+        } onCancel: { flag.set() }
+        try Task.checkCancellation()
         let diarized = engine.diarize(segments: segments, features: features, options: options)
         return Run(segments: segments, features: features, diarized: diarized)
+    }
+
+    private final class CancelFlag: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value = false
+        func set() { lock.withLock { value = true } }
+        var isSet: Bool { lock.withLock { value } }
+    }
+
+    /// WAV をモノラルで読み、サンプルレートが `maxSampleRate` を超えるなら整数倍に間引いて返す。
+    /// 一定サイズのブロックごとに読むので、全体を元のレートで一度にメモリへ載せない。
+    public static func readMonoSamples(url: URL, maxSampleRate: Double, isCancelled: () -> Bool = { false }) throws -> (samples: [Float], sampleRate: Double) {
+        let file = try AVAudioFile(forReading: url)
+        let format = file.processingFormat
+        let factor = AcousticFeatureExtractor.decimationFactor(sampleRate: format.sampleRate, target: maxSampleRate)
+        let outRate = format.sampleRate / Double(factor)
+        let total = file.length
+        guard total > 0 else { return ([], outRate) }
+        let block = AVAudioFrameCount(factor * 65536)
+        guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: block) else { return ([], outRate) }
+        let channelCount = Int(format.channelCount)
+        var out: [Float] = []
+        out.reserveCapacity(Int(total) / factor + 1)
+        var mono = [Float](repeating: 0, count: Int(block))
+        while file.framePosition < total {
+            if isCancelled() { throw CancellationError() }
+            try file.read(into: buffer, frameCount: block)
+            let n = Int(buffer.frameLength)
+            if n == 0 { break }
+            guard let channels = buffer.floatChannelData else { break }
+            for i in 0..<n {
+                var sum: Float = 0
+                for ch in 0..<channelCount { sum += channels[ch][i] }
+                mono[i] = sum / Float(max(1, channelCount))
+            }
+            out += AcousticFeatureExtractor.decimate(mono[0..<n], factor: factor)
+        }
+        return (out, outRate)
     }
 
     /// WAV(モノラル/ステレオどちらでも)をモノラルのサンプル列として読む。
