@@ -154,4 +154,57 @@ final class SharedPresetTests: XCTestCase {
         XCTAssertTrue(clip.hasActiveGradeNodes || clip.gradeNodes?.count == 1)
         XCTAssertEqual(clip.gradeNodes?.count, 1)
     }
+
+    // MARK: Opus 指摘修正
+
+    func testSameNameExportPresetIsNotOverwritten() throws {
+        let url = tmp.appendingPathExtension("json"); defer { try? FileManager.default.removeItem(at: url) }
+        let mine = CustomExportPreset(name: "共有", width: 1280, height: 720, codec: "h264", fps: 30)
+        let theirs = CustomExportPreset(name: "共有", width: 1920, height: 1080, codec: "h264", fps: 60)
+        XCTAssertTrue(SharedPresetLibrary.add(mine, toExportPresetsAt: url))
+        XCTAssertTrue(SharedPresetLibrary.add(theirs, toExportPresetsAt: url))
+        let list = CustomExportPresetStore.load(from: url)
+        XCTAssertEqual(list.map(\.name), ["共有", "共有 2"])
+        XCTAssertEqual(list[0].width, 1280)   // 自分の設定が残る
+        XCTAssertEqual(list[1].width, 1920)
+        // 大文字小文字だけ違う名前も同名として避ける
+        XCTAssertTrue(SharedPresetLibrary.add(CustomExportPreset(name: "ABC", width: 1280, height: 720, codec: "h264"), toExportPresetsAt: url))
+        XCTAssertTrue(SharedPresetLibrary.add(CustomExportPreset(name: "abc", width: 1920, height: 1080, codec: "h264"), toExportPresetsAt: url))
+        XCTAssertEqual(CustomExportPresetStore.load(from: url).map(\.name), ["共有", "共有 2", "ABC", "abc 2"])
+    }
+
+    func testPathDependentEffectsAreReported() {
+        var lut = Effect(.lut); lut.path = "/x.cube"
+        var ct = Effect(.colorTransfer); ct.path = "/y.png"
+        let node = GradeNode(effects: [lut, Effect(.brightness), ct])
+        XCTAssertEqual(SharedPresetFormat.pathDependentEffectLabels(in: .gradeNodes([node])), ["LUT", "色調転写"])
+        XCTAssertEqual(SharedPresetFormat.pathDependentEffectLabels(in: .gradeNodes([GradeNode(effects: [Effect(.brightness)])])), [])
+    }
+
+    func testVersionMustBeExactInteger() {
+        func j(_ v: String) -> Data { Data(#"{"formatVersion":\#(v),"kind":"export-preset","name":"a","payload":{}}"#.utf8) }
+        for v in ["1.9", "1e20", "-1e20", "9223372036854775808", "1.0000001"] {
+            XCTAssertThrowsError(try SharedPresetFormat.decode(j(v)), v) {
+                XCTAssertEqual($0 as? SharedPresetFormat.Failure, .invalidVersion("formatVersion"), v)
+            }
+        }
+        XCTAssertThrowsError(try SharedPresetFormat.decode(j("2"))) { XCTAssertEqual($0 as? SharedPresetFormat.Failure, .newerFormat(2)) }
+        let m = Data(#"{"formatVersion":1,"compat":{"minFormatVersion":1e20},"kind":"export-preset","name":"a","payload":{}}"#.utf8)
+        XCTAssertThrowsError(try SharedPresetFormat.decode(m)) { XCTAssertEqual($0 as? SharedPresetFormat.Failure, .invalidVersion("minFormatVersion")) }
+        // 通常の整数(1 / 1.0)は従来どおり本体の検査まで進む
+        XCTAssertThrowsError(try SharedPresetFormat.decode(j("1"))) { guard case SharedPresetFormat.Failure.invalidPayload = $0 else { return XCTFail("\($0)") } }
+        XCTAssertThrowsError(try SharedPresetFormat.decode(j("1.0"))) { guard case SharedPresetFormat.Failure.invalidPayload = $0 else { return XCTFail("\($0)") } }
+    }
+
+    func testTooManyEffectsInOneNodeIsRejected() {
+        func j(_ n: Int) -> Data {
+            let fx = Array(repeating: #"{"kind":"brightness","params":{}}"#, count: n).joined(separator: ",")
+            return Data(#"{"formatVersion":1,"kind":"grade-nodes","name":"a","payload":[{"effects":[\#(fx)]}]}"#.utf8)
+        }
+        XCTAssertNoThrow(try SharedPresetFormat.decode(j(SharedPresetFormat.maxEffectsPerNode)))
+        XCTAssertThrowsError(try SharedPresetFormat.decode(j(SharedPresetFormat.maxEffectsPerNode + 1))) {
+            guard case SharedPresetFormat.Failure.invalidPayload = $0 else { return XCTFail("\($0)") }
+        }
+        XCTAssertThrowsError(try SharedPresetFormat.decode(j(20_000)))
+    }
 }

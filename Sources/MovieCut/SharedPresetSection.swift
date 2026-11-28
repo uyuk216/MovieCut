@@ -18,8 +18,15 @@ struct SharedPresetSection: View {
         switch kind {
         case .exportPreset: return CustomExportPresetStore.load(from: CustomExportPresetStore.defaultURL()).map(\.name)
         case .itemTemplate: return (ItemTemplateStore.standard()?.load() ?? []).map(\.name)
+        case .colorCorrection: return colorEffectChoices.map(\.0)
         default: return []
         }
+    }
+
+    /// 選択クリップの色補正系エフェクトを全部並べる(形式は 1 件ずつなので、書き出す対象を選ばせる)。
+    private var colorEffectChoices: [(String, Effect)] {
+        let fx = (model?.selectedClip?.effects ?? []).filter { SharedPresetFormat.colorKinds.contains($0.kind) }
+        return fx.enumerated().map { ("\($0.offset + 1). \($0.element.known?.label ?? $0.element.kind)", $0.element) }
     }
 
     var body: some View {
@@ -52,7 +59,7 @@ struct SharedPresetSection: View {
         case .itemTemplate:
             return (ItemTemplateStore.standard()?.load() ?? []).first { $0.name == pick }.map { .itemTemplate($0) }
         case .colorCorrection:
-            return model?.selectedClip?.effects.first { SharedPresetFormat.colorKinds.contains($0.kind) }.map { .colorCorrection($0) }
+            return (colorEffectChoices.first { $0.0 == pick } ?? colorEffectChoices.first).map { .colorCorrection($0.1) }
         case .gradeNodes:
             guard let n = model?.selectedClip?.gradeNodes, !n.isEmpty else { return nil }
             return .gradeNodes(n)
@@ -80,7 +87,15 @@ struct SharedPresetSection: View {
         panel.allowsMultipleSelection = false
         FilePanelPresenter.shared.present(panel, window: nil) { resp in
             guard resp == .OK, let url = panel.url else { return }
-            do { message = try apply(SharedPresetFormat.read(from: url)) }
+            do {
+                let p = try SharedPresetFormat.read(from: url)
+                var m = try apply(p)
+                let lost = SharedPresetFormat.pathDependentEffectLabels(in: p.content)
+                if !lost.isEmpty {
+                    m += String(format: L10n.t(" ただし、%@はファイルの場所を共有しないため、読み込み後は効きません(必要なら選び直してください)。"), Array(Set(lost)).sorted().joined(separator: "・"))
+                }
+                message = m
+            }
             catch let e as LocalizedError { message = e.errorDescription ?? "" }
             catch { message = L10n.t("共有ファイルを読み込めませんでした。") }
         }
@@ -90,7 +105,7 @@ struct SharedPresetSection: View {
         switch p.content {
         case .exportPreset(let e):
             guard let url = CustomExportPresetStore.defaultURL(), SharedPresetLibrary.add(e, toExportPresetsAt: url) else { return L10n.t("書き出しプリセットを追加できませんでした(上限など)。") }
-            return String(format: L10n.t("書き出しプリセット「%@」を読み込みました。"), e.name)
+            return String(format: L10n.t("書き出しプリセット「%@」を読み込みました(同名があるときは名前を変えて追加します)。"), e.name)
         case .itemTemplate(let t):
             guard let store = ItemTemplateStore.standard(), SharedPresetLibrary.add(t, to: store) else { return L10n.t("アイテムテンプレートを追加できませんでした(上限など)。") }
             Task { @MainActor in ItemTemplateLibraryCache.invalidate() }
