@@ -183,6 +183,24 @@ final class TranscriptScriptingTests: XCTestCase {
         XCTAssertTrue(pasted.allSatisfy { $0.scriptSentenceId == nil })
     }
 
+    func testPitchLayoutCopiesDropScriptLinkSoScriptDeleteSparesThem() throws {
+        let (p, sc) = linked()
+        // 先頭の文(後ろに隣の文が詰まっている=塞がる)と、末尾の文(後ろが空いている=その場で並ぶ)の両方
+        for (idx, expectMoved) in [(0, true), (2, false)] {
+            let target = clips(p)[idx]
+            let plan = PitchLayout.scalePlan(clip: target, scale: .major, rootShift: 0, count: 3, descending: false)
+            let r = try XCTUnwrap(PitchLayout.apply(in: p, clipId: target.id, steps: plan.steps))
+            XCTAssertEqual(r.movedToOtherLayer, expectMoved)
+            let copies = r.project.allClips.filter { r.newIds.contains($0.id) }
+            XCTAssertFalse(copies.isEmpty)
+            XCTAssertTrue(copies.allSatisfy { $0.scriptSentenceId == nil }, "コピーに文IDが残らない")
+            let sid = try XCTUnwrap(target.scriptSentenceId)
+            let del = try XCTUnwrap(TranscriptScripting.deleteSentence(in: r.project, scriptId: sc.id, sentenceId: sid, ripple: false))
+            let left = Set(del.allClips.map(\.id))
+            XCTAssertTrue(r.newIds.allSatisfy(left.contains), "コピーは台本の削除に巻き込まれない")
+        }
+    }
+
     func testSplitKeepsScriptLinkOnBothSides() {
         let (p, _) = linked()
         let c = clips(p)[0]

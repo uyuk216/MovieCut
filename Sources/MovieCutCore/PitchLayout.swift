@@ -126,7 +126,7 @@ public enum PitchLayout {
         var p = project
 
         func make(_ s: PitchStep, fresh: Bool) -> Clip {
-            var k = fresh ? CompoundEditing.freshIds(original) : original
+            var k = fresh ? CompoundEditing.freshIds(original, dropScriptLink: true) : original
             let before = k.audioFx?.pitchSemitones ?? 0
             k.start = s.start
             k.duration = s.duration
