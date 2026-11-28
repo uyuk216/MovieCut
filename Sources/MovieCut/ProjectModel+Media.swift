@@ -132,6 +132,8 @@ extension ProjectModel {
             let curFolder = self.projectFolderURL, legacy = self.proxyDirectory
             let plan = MediaPackage.plan(saved, size: { p in
                 (try? fm.attributesOfItem(atPath: p)[.size] as? NSNumber)?.int64Value
+            }, modified: { p in
+                (try? fm.attributesOfItem(atPath: p)[.modificationDate] as? Date)?.timeIntervalSince1970
             }, proxyFile: { src in
                 ProxyAssets.locate(source: src, in: saved, projectDir: curFolder, legacyDirectory: legacy)?.url
             })

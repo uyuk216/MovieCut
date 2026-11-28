@@ -25,6 +25,21 @@ public enum ProxyAssets {
         (try? FileManager.default.attributesOfItem(atPath: path))?[.size].flatMap { ($0 as? NSNumber)?.int64Value }
     }
 
+    private static func modified(_ path: String) -> Double? {
+        ((try? FileManager.default.attributesOfItem(atPath: path))?[.modificationDate] as? Date)?.timeIntervalSince1970
+    }
+
+    /// 記録が古いか。原本が手元にあって、バイト数か(記録があれば)更新日時が違えば古い。原本が手元に無ければ記録を信じる。
+    private static func isStale(_ asset: ProxyAsset, original: String) -> Bool {
+        if let want = asset.sourceSize, let now = fileSize(original), want != now { return true }
+        if let want = asset.sourceModified, let now = modified(original), abs(want - now) > 1 { return true }
+        return false
+    }
+
+    private static func original(of source: String, projectDir: URL) -> String {
+        MediaResolver.resolve(src: source, projectDir: projectDir.path) ?? source
+    }
+
     /// 記録の相対パスを実パスにする(「..」での外への脱出は無効)。
     private static func resolve(_ asset: ProxyAsset, projectDir: URL) -> URL? {
         guard let p = MediaPaths.contained(relative: asset.file, in: projectDir.path) else { return nil }
@@ -32,11 +47,15 @@ public enum ProxyAssets {
     }
 
     /// 生成したプロキシを記録したコピーを返す。`proxy` がプロジェクトフォルダの外なら記録しない(nil)。
+    /// 同じ素材の前の記録が別のファイルを指していたら、そのプロキシ(プロジェクトフォルダ内のもの)は消す(孤児を残さない)。
     public static func recording(_ p: Project, source: String, proxy: URL, projectDir: URL) -> Project? {
         guard let rel = MediaResolver.relativePath(forAbsolute: proxy.standardizedFileURL.path,
                                                   projectDir: projectDir.standardizedFileURL.path) else { return nil }
         var q = p
-        q.proxyAssets[source] = ProxyAsset(file: rel, sourceSize: fileSize(source))
+        if let old = p.proxyAssets[source], old.file != rel, let u = resolve(old, projectDir: projectDir) {
+            try? FileManager.default.removeItem(at: u)
+        }
+        q.proxyAssets[source] = ProxyAsset(file: rel, sourceSize: fileSize(source), sourceModified: modified(source))
         return q
     }
 
@@ -44,17 +63,28 @@ public enum ProxyAssets {
     public static func locate(source: String, in p: Project, projectDir: URL?, legacyDirectory: URL) -> GeneratedProxy? {
         if let projectDir, let asset = p.proxyAssets[source], let u = resolve(asset, projectDir: projectDir),
            FileManager.default.fileExists(atPath: u.path) {
-            let original = MediaResolver.resolve(src: source, projectDir: projectDir.path) ?? source
-            let stale: Bool = {
-                guard let want = asset.sourceSize, let now = fileSize(original) else { return false }   // 原本が手元に無ければ記録を信じる
-                return want != now
-            }()
-            if !stale { return GeneratedProxy(url: u, location: .project) }
+            if !isStale(asset, original: original(of: source, projectDir: projectDir)) { return GeneratedProxy(url: u, location: .project) }
         }
         if let u = ProxyStore.existingProxy(for: URL(fileURLWithPath: source), directory: legacyDirectory) {
             return GeneratedProxy(url: u, location: .app)
         }
         return nil
+    }
+
+    /// 原本が変わって古くなった記録の素材(`locate` には引かれない。実体が残っているかは問わない)。素材のパス昇順。
+    public static func staleSources(in p: Project, projectDir: URL) -> [String] {
+        p.proxyAssets.keys.sorted().filter { isStale(p.proxyAssets[$0]!, original: original(of: $0, projectDir: projectDir)) }
+    }
+
+    /// 古くなった記録を外し、プロジェクト内のプロキシの実体も消す。消した件数(実体の数)も返す。
+    public static func pruneStale(_ p: Project, projectDir: URL) -> (project: Project, removed: Int) {
+        var q = p
+        var n = 0
+        for src in staleSources(in: p, projectDir: projectDir) {
+            let r = removeProject(source: src, from: q, projectDir: projectDir)
+            if r.project != q { q = r.project; if r.removed { n += 1 } }
+        }
+        return (q, n)
     }
 
     /// 管理画面用: プロジェクトが記録している生成プロキシの一覧(ファイルが実在するものだけ。素材のパス昇順)。

@@ -19,6 +19,7 @@ public enum MediaPackage {
     /// `size` は各素材のバイト数(読めなければ nil)。`exists` でコピー元の有無を判定する。
     public static func plan(_ project: Project, exists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) },
                             size: (String) -> Int64? = { _ in nil },
+                            modified: (String) -> Double? = { _ in nil },
                             proxyFile: (String) -> URL? = { _ in nil }) -> Plan {
         var p = project
         var copies: [Plan.Copy] = []
@@ -59,7 +60,7 @@ public enum MediaPackage {
                 if let px = proxyFile(src), exists(px.path) {
                     let prel = "\(ProxyAssets.folderName)/\(px.lastPathComponent)"
                     if !copies.contains(where: { $0.to == prel }) { copies.append(Plan.Copy(from: px.path, to: prel)) }
-                    assets[rel] = ProxyAsset(file: prel, sourceSize: size(src))
+                    assets[rel] = ProxyAsset(file: prel, sourceSize: size(src), sourceModified: modified(src))
                 }
             }
             return rel
