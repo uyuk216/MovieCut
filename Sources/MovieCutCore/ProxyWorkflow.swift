@@ -20,8 +20,9 @@ public enum ProxySources {
         func walk(_ tracks: [Track], context: ProxySourceContext, extra: Set<ProxySourceContext>, stack: [String]) {
             for tr in tracks {
                 for c in tr.clips {
-                    if c.type == .video, let s = c.src, !s.isEmpty {
-                        found[s, default: []].formUnion(extra.union([context]))
+                    if c.type == .video, !Multicam.allSources(of: c).isEmpty {
+                        // マルチカムの使っていないアングルの素材も(切り替えたときプレビューが重くならないように)
+                        for s in Multicam.allSources(of: c) { found[s, default: []].formUnion(extra.union([context])) }
                     } else if c.type == .compound {
                         // 循環(同じ id の入れ子)と深すぎる入れ子は辿らない
                         guard stack.count < CompoundEditing.maxDepth, !stack.contains(c.id) else { continue }

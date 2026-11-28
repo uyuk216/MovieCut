@@ -25,6 +25,35 @@ final class AudioCacheKeyExpansionTests: XCTestCase {
         XCTAssertNotEqual(k1, AudioCacheKey.make(for: p2, fileDate: dates), "複合内の音の移動で鍵が変わる")
     }
 
+    /// マルチカムクリップ: 音声アングルを変えると鳴る素材が変わるので、鍵も変わる(書き出しとプレビューの食い違い防止)。
+    private func multicamClip(audio: Int, sync: Double = 0.5, offset: Double = 1) -> Clip {
+        func cam(_ src: String) -> Clip {
+            var c = Clip(); c.id = src; c.type = .video; c.src = src; c.duration = 3; c.srcDuration = 10
+            return c
+        }
+        let angles = [MulticamAngle(name: "カメラ1", clip: cam("/m/a.mp4"), syncOffset: 0),
+                      MulticamAngle(name: "カメラ2", clip: cam("/m/b.mp4"), syncOffset: sync)]
+        var c = Clip(); c.id = "mc"; c.type = .video; c.src = "/m/a.mp4"; c.start = 0; c.duration = 3; c.offset = offset; c.srcDuration = 10
+        c.multicam = MulticamClipInfo(angles: angles, activeAngle: 0, audioAngle: audio)
+        return c
+    }
+
+    func testKeyChangesWhenMulticamAudioAngleChanges() {
+        var t0 = Track(); t0.clips = [multicamClip(audio: 0)]
+        var p0 = Project(); p0.tracks = [t0]
+        var t1 = Track(); t1.clips = [multicamClip(audio: 1)]
+        var p1 = Project(); p1.tracks = [t1]
+        XCTAssertNotEqual(AudioCacheKey.make(for: p0, fileDate: dates), AudioCacheKey.make(for: p1, fileDate: dates), "音声アングルを変えたら鍵が変わる")
+        XCTAssertEqual(AudioCacheKey.make(for: p1, fileDate: dates), AudioCacheKey.make(for: p1, fileDate: dates))
+    }
+
+    func testKeyIgnoresMulticamClipWhoseAudioAngleCannotBeResolved() {
+        // 音声アングルの素材が頭より前から足りない(解決できない)クリップは鳴らないので、鍵には入らない
+        var t = Track(); t.clips = [multicamClip(audio: 1, sync: -0.5, offset: 0.2)]
+        var p = Project(); p.tracks = [t]
+        XCTAssertEqual(AudioCacheKey.make(for: p, fileDate: dates), AudioCacheKey.make(for: Project(), fileDate: dates))
+    }
+
     func testKeyChangesWithTrackVolumeAndChannelModeAndDisable() {
         var t = Track(); t.clips = [audioClip("a")]
         var p = Project(); p.tracks = [t]

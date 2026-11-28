@@ -22,7 +22,8 @@ public enum MissingMedia {
         var out: [Item] = []
         func walk(_ clips: [Clip], trackName: String) {
             for c in clips {
-                if let src = c.src, !src.isEmpty, !exists(src) {
+                // 使っていないマルチカムのアングルの素材も対象(切り替えたとき・書き出し前に欠けに気づけるように)
+                for src in Multicam.allSources(of: c) where !exists(src) {
                     out.append(Item(clipId: c.id, trackName: trackName, path: src))
                 }
                 if c.type == .compound, let kids = c.tracks {
@@ -73,20 +74,22 @@ public enum MissingMedia {
         func process(_ tracks: inout [Track]) {
             for ti in tracks.indices {
                 for ci in tracks[ti].clips.indices {
-                    if let src = tracks[ti].clips[ci].src, !src.isEmpty, !exists(src) {
-                        if let new = findReplacement(for: src, hint: project.mediaHints[src], candidates: candidates,
-                                                     projectDir: projectDir, exists: exists) {
-                            tracks[ti].clips[ci].src = new
-                            relinked += 1
-                        } else {
-                            still += 1
-                        }
+                    // 同じクリップの中で同じパスは 1 件として数える(有効アングルの素材はアングルの一覧にも入っている)
+                    var resolved: [String: String?] = [:]
+                    func replacement(for src: String) -> String? {
+                        if let done = resolved[src] { return done }
+                        let new = findReplacement(for: src, hint: project.mediaHints[src], candidates: candidates, projectDir: projectDir, exists: exists)
+                        resolved[src] = .some(new)
+                        if new != nil { relinked += 1 } else { still += 1 }
+                        return new
+                    }
+                    if let src = tracks[ti].clips[ci].src, !src.isEmpty, !exists(src), let new = replacement(for: src) {
+                        tracks[ti].clips[ci].src = new
                     }
                     // マルチカムクリップの、使っていないアングルの素材も同じ場所へ直す(有効アングルが切り替わったとき欠けないように)
                     if var info = tracks[ti].clips[ci].multicam {
                         for ai in info.angles.indices {
-                            if let src = info.angles[ai].clip.src, !src.isEmpty, !exists(src),
-                               let new = findReplacement(for: src, hint: project.mediaHints[src], candidates: candidates, projectDir: projectDir, exists: exists) {
+                            if let src = info.angles[ai].clip.src, !src.isEmpty, !exists(src), let new = replacement(for: src) {
                                 info.angles[ai].clip.src = new
                             }
                         }
