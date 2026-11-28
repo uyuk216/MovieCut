@@ -136,6 +136,7 @@ public enum OtioExporter {
                 }
             }
             // 表せないクリップの位置は Gap で保つ必要はない(クリップ間の空きは Gap で自然に表す)。
+            if !track.extra.isEmpty { report.droppedFeatures["トラック拡張情報", default: 0] += 1 }
             for (kind, clips) in [("Video", visual), ("Audio", audio)] where !clips.isEmpty {
                 let sorted = clips.sorted { $0.start < $1.start }
                 // 重なるクリップは別レーンに分ける(OTIO のトラックは直列なので)。
@@ -224,6 +225,16 @@ public enum OtioExporter {
         return m
     }
 
+    /// metadata["moviecut"] に保持して読み込みで戻す Clip の属性(網羅テスト用。`clipJSON` と合わせること)。
+    static let preservedClipKeys: Set<String> = [
+        "id", "type", "start", "duration", "offset", "src", "srcDuration", "x", "y", "scale", "opacity", "volume", "blur", "rotation",
+        "flipH", "flipV", "crop", "speed", "keepPitch", "frameBlend", "pan", "color", "locked", "muted", "disabled", "blendMode",
+        "inputColorSpace", "treatAsVoice", "audioCategory", "note", "group", "followsProjectEnd", "tracking"]
+    /// 保持できず、あれば droppedFeatures に載せる Clip の属性(網羅テスト用)。
+    static let reportedClipKeys: Set<String> = [
+        "keyframes", "transitionIn", "transitionOut", "effects", "fadeIn", "fadeOut", "speedRamp", "reverse", "freeze", "audioFx",
+        "channelMode", "stabilize", "duck", "mask", "objectMask", "hslMask", "meshWarp", "puppetWarp", "gradeNodes", "frameFlow"]
+
     private static func clipJSON(_ clip: Clip, rate: Double, frames: (Double) -> Int, report: inout Report, durationFrames: Int) -> [String: Any] {
         var features: [String] = []
         var speed = 1.0
@@ -245,6 +256,7 @@ public enum OtioExporter {
         if clip.duck != nil { features.append("自動ダッキング") }
         if clip.channelMode != nil { features.append("素材チャンネルの使い方") }
         if clip.frameFlow == true { features.append("オプティカルフロー補間") }
+        if !clip.extra.filter({ $0.key != "scriptSentenceId" }).isEmpty { features.append("クリップの未知の拡張情報") }
         for f in features { report.droppedFeatures[f, default: 0] += 1 }
 
         let srcStart = frames(clip.offset)
@@ -268,6 +280,13 @@ public enum OtioExporter {
         if let v = clip.keepPitch { mc["keepPitch"] = v }
         if let v = clip.blur { mc["blur"] = v }
         if let v = clip.pan { mc["pan"] = v }
+        if let v = clip.treatAsVoice { mc["treatAsVoice"] = v }
+        if let v = clip.audioCategory { mc["audioCategory"] = v.rawValue }
+        if let v = clip.note { mc["note"] = v }
+        if let v = clip.group { mc["group"] = v }
+        if let v = clip.followsProjectEnd { mc["followsProjectEnd"] = v }
+        if let v = clip.tracking, let j = OtioJSON.encodeValue(v) { mc["tracking"] = j }
+        if let v = clip.scriptSentenceId { mc["scriptSentenceId"] = v }
         if !features.isEmpty { mc["droppedFeatures"] = features }
 
         var effects: [[String: Any]] = []
@@ -433,7 +452,11 @@ public enum OtioImporter {
                 project.width = w; project.height = h
             } else {
                 project.width = 1920; project.height = 1080
-                report.notes.append("OTIO には画面サイズがないため 1920×1080 として読み込みました")
+                if meta["width"] != nil || meta["height"] != nil {
+                    report.notes.append("OTIO の画面サイズが範囲外(1〜32768 の整数ではない)のため 1920×1080 として読み込みました")
+                } else {
+                    report.notes.append("OTIO には画面サイズがないため 1920×1080 として読み込みました")
+                }
             }
             if let bg = meta["bg"] as? String { project.bg = bg }
 
@@ -477,6 +500,8 @@ public enum OtioImporter {
                     if r.start < 0 { unsupported("Marker", (m["name"] as? String) ?? "", "開始位置が負のマーカーのため読み込めません"); continue }
                     project.markers.append(Marker(time: r.start, name: (m["name"] as? String) ?? ""))
                     report.convertedCounts["Marker", default: 0] += 1
+                } else if let mr = m["marked_range"], !(mr is NSNull) {
+                    unsupported("Marker", (m["name"] as? String) ?? "", "範囲(marked_range)が不正(負・無限など)のため読み込めません")
                 }
             }
             if let n = tlName, !n.isEmpty { report.notes.append("タイムライン「\(n)」を読み込みました") }
@@ -607,6 +632,13 @@ public enum OtioImporter {
             if let v = OtioJSON.number(mc["y"]) { clip.y = v }
             if let v = OtioJSON.number(mc["scale"]) { clip.scale = v }
             if (mc["muted"] as? Bool) == true { clip.muted = true }
+            if let v = mc["treatAsVoice"] as? Bool { clip.treatAsVoice = v }
+            if let n = mc["audioCategory"] as? String, let v = AudioCategory(rawValue: n) { clip.audioCategory = v }
+            if let v = mc["note"] as? String { clip.note = v }
+            if let v = mc["group"] as? String { clip.group = v }
+            if let v = mc["followsProjectEnd"] as? Bool { clip.followsProjectEnd = v }
+            if let v = OtioJSON.decodeValue(ObjectTrack.self, mc["tracking"]) { clip.tracking = v }
+            if let v = mc["scriptSentenceId"] as? String { clip.scriptSentenceId = v }
             if let v = OtioJSON.number(mc["rotation"]) { clip.rotation = v }
             if let v = mc["flipH"] as? Bool { clip.flipH = v }
             if let v = mc["flipV"] as? Bool { clip.flipV = v }

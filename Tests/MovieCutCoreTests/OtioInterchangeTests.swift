@@ -261,4 +261,74 @@ final class OtioInterchangeTests: XCTestCase {
         XCTAssertEqual(back.tracks.count, 1)
         XCTAssertEqual(back.tracks[0].clips.map { $0.start }, [0, 0])
     }
+
+    // 再チェック指摘A
+    func testInvalidMarkerRangeIsReportedNotSilentlyDropped() throws {
+        let bad = "{\"OTIO_SCHEMA\":\"Marker.2\",\"name\":\"bad\",\"marked_range\":\(tr(24, -10))}"
+        let good = "{\"OTIO_SCHEMA\":\"Marker.2\",\"name\":\"ok\",\"marked_range\":\(tr(24, 0))}"
+        let data = Data("{\"OTIO_SCHEMA\":\"Timeline.1\",\"name\":\"t\",\"tracks\":{\"OTIO_SCHEMA\":\"Stack.1\",\"markers\":[\(bad),\(good)],\"children\":[\(vtrack([extClip("c", dur: 24)]))]}}".utf8)
+        let out = try OtioImporter.parse(data: data)
+        XCTAssertEqual(out.project.markers.map { $0.name }, ["ok"])
+        XCTAssertTrue(out.report.hasLoss)
+        XCTAssertTrue(out.report.unsupported.contains { $0.element == "Marker" && $0.label == "bad" })
+    }
+
+    // 再チェック指摘B
+    func testClipExtraAttributesRoundTripOrReportLoss() throws {
+        var p = Project(); p.fps = 30
+        var c = clip(.audio, src: "/m/a.wav", start: 0, duration: 2)
+        c.treatAsVoice = true; c.audioCategory = .music; c.note = "メモ"; c.group = "g1"; c.followsProjectEnd = true
+        c.tracking = ObjectTrack(sourceClipId: "src1", startRect: TrackRect(x: 0.1, y: 0.2, w: 0.3, h: 0.4),
+                                 samples: [TrackSample(t: 0, rect: TrackRect(x: 0.2, y: 0.2, w: 0.3, h: 0.4))])
+        var t = Track(name: "A"); t.clips = [c]; p.tracks = [t]
+        let out = OtioExporter.export(project: p)
+        XCTAssertFalse(out.report.hasLoss)
+        let back = try OtioImporter.parse(data: out.data).project.tracks[0].clips[0]
+        XCTAssertEqual(back.treatAsVoice, true); XCTAssertEqual(back.audioCategory, .music)
+        XCTAssertEqual(back.note, "メモ"); XCTAssertEqual(back.group, "g1"); XCTAssertEqual(back.followsProjectEnd, true)
+        XCTAssertEqual(back.tracking, c.tracking)
+        // 保持できない未知の拡張情報は申告される
+        var c2 = clip(.video, src: "/m/b.mp4", start: 0, duration: 1)
+        c2.extra["unknownKey"] = .string("x")
+        var t2 = Track(name: "V"); t2.clips = [c2]; p.tracks = [t2]
+        let out2 = OtioExporter.export(project: p)
+        XCTAssertTrue(out2.report.hasLoss)
+        XCTAssertEqual(out2.report.droppedFeatures["クリップの未知の拡張情報"], 1)
+    }
+
+    // 再チェック指摘B: Clip の属性が「保存」「申告」「OTIO で書かないクリップ専用」のどれにも入っていなければ失敗する(追加漏れ防止)
+    func testEveryClipKeyIsPreservedReportedOrExplicitlyIgnored() {
+        // 映像・音声・画像クリップに無関係(文字・声・図形・立ち絵・複合など OTIO では書かない種別専用)か、他の申告項目に付随する属性。
+        let ignored: Set<String> = [
+            "voicevoxAccent", "subtitleText", "tachieId", "mouthDrive", "speakingOnly", "playsAnimation",
+            "text", "fontSize", "outline", "font", "charId", "subtitle", "w", "h", "strength", "shape", "blurMode", "bokehShape", "mosaicSize",
+            "textStyle", "textAnim", "bubble", "counter", "valueRef", "visualizer", "tracks", "sceneId", "ruby", "figure",
+            "fadeCurve", "stabilizeRoll",   // fadeIn/fadeOut・stabilize の付随設定(単独では効かない)
+        ]
+        let covered = OtioExporter.preservedClipKeys.union(OtioExporter.reportedClipKeys).union(ignored)
+        let missing = Clip.knownKeys.subtracting(covered)
+        XCTAssertTrue(missing.isEmpty, "保存も申告もされていない Clip の属性: \(missing.sorted())")
+    }
+
+    // 再チェック指摘C
+    func testTrackExtraIsReported() {
+        var p = Project(); p.fps = 30
+        var t = Track(name: "V"); t.clips = [clip(.video, src: "/m/a.mp4", start: 0, duration: 1)]
+        t.extra["foo"] = .string("bar")
+        p.tracks = [t]
+        let r = OtioExporter.export(project: p).report
+        XCTAssertTrue(r.hasLoss)
+        XCTAssertEqual(r.droppedFeatures["トラック拡張情報"], 1)
+    }
+
+    // 再チェック指摘D
+    func testOutOfRangeSizeNoteSaysOutOfRange() throws {
+        let missing = try OtioImporter.parse(data: timeline([vtrack([extClip("c", dur: 24)])]))
+        XCTAssertTrue(missing.report.notes.contains { $0.contains("画面サイズがない") })
+        let meta = "{\"moviecut\":{\"width\":40000,\"height\":1080,\"fps\":30}}"
+        let out = try OtioImporter.parse(data: timeline([vtrack([extClip("c", dur: 24)])], meta: meta))
+        XCTAssertEqual(out.project.width, 1920)
+        XCTAssertTrue(out.report.notes.contains { $0.contains("範囲外") })
+        XCTAssertFalse(out.report.notes.contains { $0.contains("画面サイズがない") })
+    }
 }
