@@ -12,8 +12,29 @@ import CoreImage
 // 限界: テクスチャ(模様・文字・顔など)は再現できず、大きな穴や複雑な背景ではぼやけた塗りになる。
 
 public enum Inpainting {
-    /// 緩和の反復回数の既定。小さな穴ならすぐ収束し、大きな穴はぼやけた塗りになる前提で打ち切る。
+    /// 緩和の反復回数の既定(作業解像度が長辺 `workingMaxSide` のとき)。小さな穴ならすぐ収束し、大きな穴はぼやけた塗りになる前提で打ち切る。
     public static let defaultRelaxIterations = 80
+
+    /// 埋める計算を行う作業解像度の上限(長辺)。プレビューも書き出しも同じ上限なので、仕上がりの方針が揃い、
+    /// 計算量(穴の画素数 × 層数)は入力の大きさ(4K・8K)によらず上限で抑えられる。
+    /// 埋めた絵はなめらかな補間なので、この大きさで足りる。合成は元の解像度で行い、穴の外の画質は落ちない。
+    public static let workingMaxSide = 640
+
+    /// 埋めを行う作業解像度。長辺が `min(maxSide ?? 上限, 上限)` を超えないよう縮小する(小さい画像は縮小しない)。
+    public static func workingSize(width: Int, height: Int, maxSide: Int?) -> (width: Int, height: Int) {
+        let cap = Double(min(maxSide ?? workingMaxSide, workingMaxSide))
+        let long = Double(max(width, height))
+        let scale = min(1, max(0.01, cap / max(long, 1)))
+        return (max(1, Int((Double(width) * scale).rounded())), max(1, Int((Double(height) * scale).rounded())))
+    }
+
+    /// 作業解像度に合わせた緩和の反復回数。長辺が 640 以下は既定の 80 回(小さい画像でも穴の画素数は減らないので減らさない)、
+    /// それより大きい作業解像度では長辺に比例して増やす(上限 160)。固定回数だと、解像度が高いほど
+    /// 情報の伝わる距離(画素数)に回数が足りず筋が残る。現在の作業解像度の上限(640)では常に 80 回で、
+    /// プレビューと書き出しは同じ回数になる。
+    public static func relaxIterations(forLongSide long: Int) -> Int {
+        min(2 * defaultRelaxIterations, max(defaultRelaxIterations, long * defaultRelaxIterations / workingMaxSide))
+    }
 
     /// RGBA8 のバッファの穴(`hole[i] == true`)を周囲で埋める。穴の外は変えない。
     /// 既知の画素がまったく無い(全面が穴)ときは何もしない。
@@ -24,18 +45,29 @@ public enum Inpainting {
         var px = rgba.map { Float($0) }
         var known = hole.map { !$0 }
 
-        // 1. onion-peel
-        var layer: [Int] = []
+        // 1. onion-peel(穴の縁から 1 層ずつ。前の層で埋めた画素の隣だけを次の候補にするので、作業量は穴の画素数に比例)
         var remaining = hole.reduce(0) { $0 + ($1 ? 1 : 0) }
         var holeIdx: [Int] = []
         holeIdx.reserveCapacity(remaining)
         for i in 0..<(w * h) where hole[i] { holeIdx.append(i) }
-        var pending = holeIdx
-        while remaining > 0 {
+        var candidates: [Int] = []
+        var queued = [Bool](repeating: false, count: w * h)
+        func enqueueHoleNeighbors(of i: Int) {
+            let x = i % w, y = i / w
+            for dy in -1...1 { for dx in -1...1 where dx != 0 || dy != 0 {
+                let nx = x + dx, ny = y + dy
+                guard nx >= 0, nx < w, ny >= 0, ny < h else { continue }
+                let j = ny * w + nx
+                if hole[j], !known[j], !queued[j] { queued[j] = true; candidates.append(j) }
+            } }
+        }
+        for i in 0..<(w * h) where known[i] { enqueueHoleNeighbors(of: i) }
+        var layer: [Int] = []
+        var values: [Float] = []
+        while remaining > 0, !candidates.isEmpty {
             layer.removeAll(keepingCapacity: true)
-            var stillPending: [Int] = []
-            var values: [Float] = []
-            for i in pending {
+            values.removeAll(keepingCapacity: true)
+            for i in candidates {
                 let x = i % w, y = i / w
                 var sum: (Float, Float, Float, Float) = (0, 0, 0, 0), n: Float = 0
                 for dy in -1...1 { for dx in -1...1 where dx != 0 || dy != 0 {
@@ -47,21 +79,19 @@ public enum Inpainting {
                     sum.0 += px[j] * wt; sum.1 += px[j + 1] * wt; sum.2 += px[j + 2] * wt; sum.3 += px[j + 3] * wt
                     n += wt
                 } }
-                if n > 0 {
-                    layer.append(i)
-                    values.append(contentsOf: [sum.0 / n, sum.1 / n, sum.2 / n, sum.3 / n])
-                } else {
-                    stillPending.append(i)
-                }
+                guard n > 0 else { continue }   // 候補は必ず既知の隣を持つ(念のため)
+                layer.append(i)
+                values.append(contentsOf: [sum.0 / n, sum.1 / n, sum.2 / n, sum.3 / n])
             }
             guard !layer.isEmpty else { return }   // 既知の画素に届かない(通常は来ない)
+            candidates.removeAll(keepingCapacity: true)
             for (k, i) in layer.enumerated() {
                 px[i * 4] = values[k * 4]; px[i * 4 + 1] = values[k * 4 + 1]
                 px[i * 4 + 2] = values[k * 4 + 2]; px[i * 4 + 3] = values[k * 4 + 3]
                 known[i] = true
             }
             remaining -= layer.count
-            pending = stillPending
+            for i in layer { enqueueHoleNeighbors(of: i) }
         }
 
         // 2. 緩和(ガウス・ザイデル。走査順は固定)
@@ -107,15 +137,15 @@ public enum Inpainting {
     private static let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
 
     /// `img` のうち `holeMask`(白 = 除去する領域。`img` と同じ座標)を周囲で埋めた画像。
-    /// `maxSide` が指定されれば、その長辺へ縮小して埋めた絵を拡大して使う(プレビュー用)。nil ならフル解像度。
+    /// 埋めは作業解像度(長辺が `maxSide` と `workingMaxSide` の小さい方以下。nil なら上限)へ縮小して行い、
+    /// 埋めた絵を元の大きさへ拡大して穴の部分だけに合成する(穴の外は元の画素のまま)。
     /// マスクの縁の少し外までを穴にして(`edgeGrow` 画素)、輪郭のにじみを残さない。
-    /// 穴が空(マスクが真っ黒)なら元の画像をそのまま返す。
+    /// 穴が空(マスクが真っ黒)、または全面が穴(埋める材料が無い)なら元の画像をそのまま返す。
     public static func apply(_ img: CIImage, holeMask: CIImage, maxSide: Int?, edgeGrow: Int = 2) -> CIImage {
         let ext = img.extent
         guard ext.width >= 1, ext.height >= 1, ext.width.isFinite else { return img }
-        let long = max(ext.width, ext.height)
-        let scale = (maxSide.map { Double($0) / long } ?? 1).clamped(to: 0.01...1)
-        let w = max(1, Int((ext.width * scale).rounded())), h = max(1, Int((ext.height * scale).rounded()))
+        let (w, h) = workingSize(width: Int(ext.width.rounded()), height: Int(ext.height.rounded()), maxSide: maxSide)
+        let scale = Double(max(w, h)) / Double(max(ext.width, ext.height))
         let toSmall = CGAffineTransform(translationX: -ext.minX, y: -ext.minY).scaledBy(x: Double(w) / ext.width, y: Double(h) / ext.height)
         let smallRect = CGRect(x: 0, y: 0, width: w, height: h)
 
@@ -128,7 +158,8 @@ public enum Inpainting {
         for i in 0..<(w * h) { hole[i] = m[i * 4] > 127 }
         guard hole.contains(true) else { return img }
         hole = dilated(hole, width: w, height: h, radius: edgeGrow)
-        fill(rgba: &rgba, width: w, height: h, hole: hole)
+        guard hole.contains(false) else { return img }   // 全面が穴: 埋める材料が無い。ぼやけた元絵を合成しない
+        fill(rgba: &rgba, width: w, height: h, hole: hole, relaxIterations: relaxIterations(forLongSide: max(w, h)))
 
         guard let provider = CGDataProvider(data: Data(rgba) as CFData),
               let cg = CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: w * 4, space: colorSpace,
