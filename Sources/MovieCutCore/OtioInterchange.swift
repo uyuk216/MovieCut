@@ -25,17 +25,43 @@ enum OtioJSON {
         return nil
     }
 
-    /// RationalTime → (秒, rate)。
+    /// 読み込みで受け付ける時間(秒)の上限。これを超える値は壊れた値として弾く(約 115 日)。
+    static let maxSeconds = 10_000_000.0
+
+    /// RationalTime → (秒, rate)。値・rate が有限で、換算後も有限かつ上限以内のものだけ返す。
     static func seconds(_ any: Any?) -> (seconds: Double, rate: Double)? {
-        guard let d = any as? [String: Any], let v = number(d["value"]), let r = number(d["rate"]), r > 0, v.isFinite else { return nil }
-        return (v / r, r)
+        guard let d = any as? [String: Any], let v = number(d["value"]), let r = number(d["rate"]),
+              r > 0, r.isFinite, v.isFinite else { return nil }
+        let sec = v / r
+        guard sec.isFinite, abs(sec) <= maxSeconds else { return nil }
+        return (sec, r)
     }
 
-    /// TimeRange → (開始秒, 長さ秒, rate)。
+    /// TimeRange → (開始秒, 長さ秒, rate)。長さが負のものは壊れた値として nil。
     static func range(_ any: Any?) -> (start: Double, duration: Double, rate: Double)? {
         guard let d = any as? [String: Any],
-              let s = seconds(d["start_time"]), let du = seconds(d["duration"]) else { return nil }
+              let s = seconds(d["start_time"]), let du = seconds(d["duration"]), du.seconds >= 0 else { return nil }
         return (s.seconds, du.seconds, s.rate)
+    }
+
+    /// 範囲内の整数だけ返す(範囲外・小数・非有限は nil)。`Int(Double)` のトラップを避ける。
+    static func int(_ any: Any?, in range: ClosedRange<Int>) -> Int? {
+        guard let d = number(any), d.isFinite, let i = Int(exactly: d), range.contains(i) else { return nil }
+        return i
+    }
+
+    /// Codable な値を JSON の部品(Any)にする。
+    static func encodeValue<T: Encodable>(_ v: T) -> Any? {
+        guard let data = try? JSONEncoder().encode([v]),
+              let arr = try? JSONSerialization.jsonObject(with: data) as? [Any] else { return nil }
+        return arr.first
+    }
+
+    /// JSON の部品から Codable な値を戻す(形が合わなければ nil)。
+    static func decodeValue<T: Decodable>(_ type: T.Type, _ any: Any?) -> T? {
+        guard let any, !(any is NSNull), JSONSerialization.isValidJSONObject([any]),
+              let data = try? JSONSerialization.data(withJSONObject: [any]) else { return nil }
+        return (try? JSONDecoder().decode([T].self, from: data))?.first
     }
 
     static func schemaName(_ d: [String: Any]) -> String {
@@ -117,10 +143,11 @@ public enum OtioExporter {
                 var laneEnd: [Int] = []
                 for c in sorted {
                     let s = frames(c.start)
+                    let d = max(1, frames(c.duration))   // 配置(子要素の書き出し)と同じフレーム数を使う
                     if let i = laneEnd.firstIndex(where: { $0 <= s }) {
-                        lanes[i].append(c); laneEnd[i] = s + frames(c.duration)
+                        lanes[i].append(c); laneEnd[i] = s + d
                     } else {
-                        lanes.append([c]); laneEnd.append(s + frames(c.duration))
+                        lanes.append([c]); laneEnd.append(s + d)
                     }
                 }
                 if lanes.count > 1 {
@@ -147,9 +174,18 @@ public enum OtioExporter {
                         "OTIO_SCHEMA": "Track.1", "name": tname, "kind": kind,
                         "source_range": NSNull(), "effects": [], "markers": [],
                         "enabled": enabled, "children": children,
-                        "metadata": ["moviecut": ["trackIndex": ti, "trackName": track.name, "lane": li] as [String: Any]],
+                        "metadata": ["moviecut": trackMeta(track, index: ti, lane: li)],
                     ])
                 }
+            }
+            // 映像・音声のどちらも書けなかったトラック(空・文字だけ等)は、位置を保つため空のトラックで残す。
+            if visual.isEmpty && audio.isEmpty {
+                otioTracks.append([
+                    "OTIO_SCHEMA": "Track.1", "name": track.name.isEmpty ? "Video \(ti + 1)" : track.name, "kind": "Video",
+                    "source_range": NSNull(), "effects": [], "markers": [],
+                    "enabled": !track.isHidden, "children": [[String: Any]](),
+                    "metadata": ["moviecut": trackMeta(track, index: ti, lane: 0)],
+                ])
             }
         }
 
@@ -175,6 +211,19 @@ public enum OtioExporter {
         return Output(data: data, report: report)
     }
 
+    /// トラックの MovieCut 独自情報(位置・名前・ロック・高さ等)。読み込みで元のトラックへ戻すのに使う。
+    private static func trackMeta(_ track: Track, index: Int, lane: Int) -> [String: Any] {
+        var m: [String: Any] = ["trackIndex": index, "trackName": track.name, "lane": lane]
+        if track.isHidden { m["hidden"] = true }
+        if track.isMuted { m["muted"] = true }
+        if track.isLocked { m["locked"] = true }
+        if track.isSolo { m["solo"] = true }
+        if let h = track.height { m["height"] = h }
+        if let v = track.volume { m["volume"] = v }
+        if let v = track.pan { m["pan"] = v }
+        return m
+    }
+
     private static func clipJSON(_ clip: Clip, rate: Double, frames: (Double) -> Int, report: inout Report, durationFrames: Int) -> [String: Any] {
         var features: [String] = []
         var speed = 1.0
@@ -187,6 +236,15 @@ public enum OtioExporter {
         if !clip.keyframes.isEmpty { features.append("キーフレーム") }
         if clip.transitionIn != nil || clip.transitionOut != nil { features.append("トランジション") }
         if clip.fadeIn != nil || clip.fadeOut != nil { features.append("音声フェード") }
+        // metadata に保てない属性は「落ちた要素」として報告する(黙って落とさない)。
+        if clip.audioFx != nil { features.append("音声エフェクト") }
+        if clip.mask != nil || clip.objectMask != nil || clip.hslMask != nil { features.append("マスク") }
+        if clip.meshWarp != nil || clip.puppetWarp != nil { features.append("メッシュ・パペット変形") }
+        if clip.gradeNodes?.isEmpty == false { features.append("カラーグレーディング") }
+        if (clip.stabilize ?? 0) > 0 { features.append("手ぶれ補正") }
+        if clip.duck != nil { features.append("自動ダッキング") }
+        if clip.channelMode != nil { features.append("素材チャンネルの使い方") }
+        if clip.frameFlow == true { features.append("オプティカルフロー補間") }
         for f in features { report.droppedFeatures[f, default: 0] += 1 }
 
         let srcStart = frames(clip.offset)
@@ -198,6 +256,18 @@ public enum OtioExporter {
         if let v = clip.y { mc["y"] = v }
         if let v = clip.scale { mc["scale"] = v }
         if clip.isMuted { mc["muted"] = true }
+        if let v = clip.rotation { mc["rotation"] = v }
+        if let v = clip.flipH { mc["flipH"] = v }
+        if let v = clip.flipV { mc["flipV"] = v }
+        if let v = clip.crop, let j = OtioJSON.encodeValue(v) { mc["crop"] = j }
+        if let v = clip.blendMode { mc["blendMode"] = v.rawValue }
+        if let v = clip.inputColorSpace, let j = OtioJSON.encodeValue(v) { mc["inputColorSpace"] = j }
+        if let v = clip.frameBlend { mc["frameBlend"] = v }
+        if let v = clip.locked { mc["locked"] = v }
+        if let v = clip.color { mc["color"] = v }
+        if let v = clip.keepPitch { mc["keepPitch"] = v }
+        if let v = clip.blur { mc["blur"] = v }
+        if let v = clip.pan { mc["pan"] = v }
         if !features.isEmpty { mc["droppedFeatures"] = features }
 
         var effects: [[String: Any]] = []
@@ -272,24 +342,32 @@ public enum OtioImporter {
 
     public static func read(from url: URL) throws -> Output {
         let data = try InputLimits.readFile(url, limit: InputLimits.maxFcpXmlBytes, what: "OTIO")
-        return try parse(data: data)
+        // 相対パスの素材は、この .otio のあるフォルダを基準に解決する。
+        return try parse(data: data, baseDirectory: url.deletingLastPathComponent())
     }
 
-    public static func parse(data: Data) throws -> Output {
+    public static func parse(data: Data, baseDirectory: URL? = nil) throws -> Output {
         let any: Any
         do { any = try JSONSerialization.jsonObject(with: data) }
         catch { throw ImportError.malformedJSON(error.localizedDescription) }
         guard let root = any as? [String: Any] else { throw ImportError.notOtio }
         var conv = Converter()
+        conv.baseDirectory = baseDirectory
         return try conv.convert(root)
     }
 
     private struct Lane {
         var key: Int
+        var order: Int
         var name: String
         var clips: [Clip] = []
         var hidden = false
         var muted = false
+        var locked: Bool?
+        var solo: Bool?
+        var height: String?
+        var volume: Double?
+        var pan: Double?
     }
 
     private struct Converter {
@@ -297,6 +375,7 @@ public enum OtioImporter {
         var lanes: [Lane] = []
         var pool: [String] = []
         var syntheticKey = -1
+        var baseDirectory: URL?
 
         mutating func unsupported(_ element: String, _ label: String, _ reason: String) {
             report.unsupported.append(Unsupported(element: element, label: label, reason: reason))
@@ -306,7 +385,7 @@ public enum OtioImporter {
         func itemDuration(_ d: [String: Any]) -> Double {
             let schema = OtioJSON.schemaName(d)
             if schema == "Transition" { return 0 }
-            if let r = OtioJSON.range(d["source_range"]) { return r.duration }
+            if let sr = d["source_range"], !(sr is NSNull) { return OtioJSON.range(sr)?.duration ?? 0 }
             let kids = (d["children"] as? [[String: Any]]) ?? []
             if schema == "Stack" { return kids.map(itemDuration).max() ?? 0 }
             if schema == "Track" { return kids.map(itemDuration).reduce(0, +) }
@@ -350,8 +429,8 @@ public enum OtioImporter {
 
             var project = Project()
             project.fps = fps
-            if let w = OtioJSON.number(meta["width"]), let h = OtioJSON.number(meta["height"]), w >= 1, h >= 1 {
-                project.width = Int(w); project.height = Int(h)
+            if let w = OtioJSON.int(meta["width"], in: 1...32768), let h = OtioJSON.int(meta["height"], in: 1...32768) {
+                project.width = w; project.height = h
             } else {
                 project.width = 1920; project.height = 1080
                 report.notes.append("OTIO には画面サイズがないため 1920×1080 として読み込みました")
@@ -368,12 +447,22 @@ public enum OtioImporter {
                 convertTrack(node, index: i)
             }
 
+            // 書き出し時のトラック位置(trackIndex)があるものはその順、無いもの(他ソフト製)は出現順で後ろへ。
+            let ordered = lanes.sorted { a, b in
+                switch (a.key >= 0, b.key >= 0) {
+                case (true, true): return a.key < b.key
+                case (true, false): return true
+                case (false, true): return false
+                case (false, false): return a.order < b.order
+                }
+            }
             var tracks: [Track] = []
-            for l in lanes {
+            for l in ordered {
                 var t = Track(name: l.name)
                 t.clips = l.clips.sorted { $0.start < $1.start }
                 if l.hidden { t.hidden = true }
                 if l.muted { t.muted = true }
+                t.locked = l.locked; t.solo = l.solo; t.height = l.height; t.volume = l.volume; t.pan = l.pan
                 tracks.append(t)
             }
             if tracks.isEmpty {
@@ -385,6 +474,7 @@ public enum OtioImporter {
 
             for m in (stack["markers"] as? [[String: Any]]) ?? [] {
                 if let r = OtioJSON.range(m["marked_range"]) {
+                    if r.start < 0 { unsupported("Marker", (m["name"] as? String) ?? "", "開始位置が負のマーカーのため読み込めません"); continue }
                     project.markers.append(Marker(time: r.start, name: (m["name"] as? String) ?? ""))
                     report.convertedCounts["Marker", default: 0] += 1
                 }
@@ -401,10 +491,20 @@ public enum OtioImporter {
             }
             let mcMeta = ((node["metadata"] as? [String: Any])?["moviecut"] as? [String: Any]) ?? [:]
             let key: Int
-            if let ti = OtioJSON.number(mcMeta["trackIndex"]) { key = Int(ti) } else { key = syntheticKey; syntheticKey -= 1 }
+            if let ti = OtioJSON.int(mcMeta["trackIndex"], in: 0...100_000) { key = ti } else { key = syntheticKey; syntheticKey -= 1 }
             let name = (mcMeta["trackName"] as? String) ?? ((node["name"] as? String) ?? "")
             var li = lanes.firstIndex { $0.key == key } ?? -1
-            if li < 0 { lanes.append(Lane(key: key, name: name)); li = lanes.count - 1 }
+            if li < 0 {
+                var lane = Lane(key: key, order: index, name: name)
+                lane.locked = (mcMeta["locked"] as? Bool) == true ? true : nil
+                lane.solo = (mcMeta["solo"] as? Bool) == true ? true : nil
+                lane.height = mcMeta["height"] as? String
+                lane.volume = OtioJSON.number(mcMeta["volume"])
+                lane.pan = OtioJSON.number(mcMeta["pan"])
+                if (mcMeta["hidden"] as? Bool) == true { lane.hidden = true }
+                if (mcMeta["muted"] as? Bool) == true { lane.muted = true }
+                lanes.append(lane); li = lanes.count - 1
+            }
             if (node["enabled"] as? Bool) == false {
                 if isAudio { lanes[li].muted = true } else { lanes[li].hidden = true }
             }
@@ -415,13 +515,18 @@ public enum OtioImporter {
                 let label = ((item["name"] as? String).flatMap { $0.isEmpty ? nil : $0 }) ?? schema
                 switch schema {
                 case "Gap":
+                    if let sr = item["source_range"], !(sr is NSNull), OtioJSON.range(sr) == nil {
+                        unsupported("Gap", label, "空きの長さが不正(負・無限など)のため 0 として扱いました")
+                    }
                     cursor += itemDuration(item)
                 case "Clip":
                     if let clip = convertClip(item, start: cursor, isAudio: isAudio, label: label) {
                         lanes[li].clips.append(clip)
                         report.convertedCounts[isAudio ? "AudioClip" : "VideoClip", default: 0] += 1
+                        cursor += clip.duration   // 実際に適用した(正規化後の)速度で進める
+                    } else {
+                        cursor += itemDuration(item) / appliedScalar(item)
                     }
-                    cursor += itemDuration(item) / max(0.0001, timeScalar(item))
                 case "Transition":
                     unsupported("Transition", label, "トランジションは読み込めません(前後のクリップの位置・長さはそのまま読みます)")
                 default:
@@ -429,6 +534,12 @@ public enum OtioImporter {
                     cursor += itemDuration(item)
                 }
             }
+        }
+
+        /// クリップに実際に適用する速度(範囲外は等倍)。位置の計算と変換で同じ値を使う。
+        func appliedScalar(_ item: [String: Any]) -> Double {
+            let s = timeScalar(item)
+            return (s.isFinite && s >= 0.25 && s <= 4) ? s : 1
         }
 
         func timeScalar(_ item: [String: Any]) -> Double {
@@ -442,6 +553,11 @@ public enum OtioImporter {
             let ref = item["media_reference"] as? [String: Any]
             let avail = OtioJSON.range(ref?["available_range"])
             let sr = OtioJSON.range(item["source_range"])
+            let srRaw = item["source_range"]
+            if srRaw != nil, !(srRaw is NSNull), sr == nil {
+                unsupported("Clip", label, "長さ(source_range)が不正(負・無限など)のため読み込めません")
+                return nil
+            }
             guard let srcDur = sr?.duration ?? avail?.duration, srcDur > 0 else {
                 unsupported("Clip", label, "長さ(source_range / available_range)がないため読み込めません")
                 return nil
@@ -451,26 +567,36 @@ public enum OtioImporter {
                 unsupported("Clip", label, "素材参照が ExternalReference ではない(\(refSchema))ため読み込めません")
                 return nil
             }
-            var scalar = timeScalar(item)
+            let rawScalar = timeScalar(item)
+            let scalar = appliedScalar(item)
             for e in (item["effects"] as? [[String: Any]]) ?? [] {
                 let s = OtioJSON.schemaName(e)
                 if s == "LinearTimeWarp" { continue }
                 unsupported(s, label, "エフェクトは読み込めません")
             }
-            if scalar < 0.25 || scalar > 4 {
-                unsupported("LinearTimeWarp", label, "速度 \(scalar) は 0.25〜4 の範囲外のため等倍で読み込みました")
-                scalar = 1
+            if rawScalar != scalar {
+                unsupported("LinearTimeWarp", label, "速度 \(rawScalar) は 0.25〜4 の範囲外のため等倍で読み込みました")
             }
             if let ms = item["markers"] as? [Any], !ms.isEmpty {
                 unsupported("Marker", label, "クリップ上のマーカーは読み込めません")
             }
-            let src = XmemlText.path(fromPathURL: url)
+            var src = XmemlText.path(fromPathURL: url)
+            // 相対パスは .otio のあるフォルダを基準に解決する(基準が分からないときはそのまま)。
+            if let base = baseDirectory, !src.hasPrefix("/"), !src.contains("://") {
+                src = URL(fileURLWithPath: src, relativeTo: base).standardizedFileURL.path
+            }
             var clip = Clip()
             clip.type = isAudio ? .audio : (XmemlText.isStillImagePath(src) ? .image : .video)
             clip.src = src
             clip.start = start
             clip.duration = srcDur / scalar
-            clip.offset = sr?.start ?? 0
+            // source_range.start は素材のタイムコード基準。available_range があればその開始を引いて素材先頭からの位置にする。
+            var offset = (sr?.start ?? 0) - (sr != nil ? (avail?.start ?? 0) : 0)
+            if offset < 0 {
+                unsupported("Clip", label, "素材の範囲外(開始より前)を指していたため、素材の先頭から読み込みました")
+                offset = 0
+            }
+            clip.offset = offset
             if let a = avail { clip.srcDuration = a.duration }
             if scalar != 1 { clip.speed = scalar }
             if (item["enabled"] as? Bool) == false { clip.disabled = true }
@@ -481,6 +607,18 @@ public enum OtioImporter {
             if let v = OtioJSON.number(mc["y"]) { clip.y = v }
             if let v = OtioJSON.number(mc["scale"]) { clip.scale = v }
             if (mc["muted"] as? Bool) == true { clip.muted = true }
+            if let v = OtioJSON.number(mc["rotation"]) { clip.rotation = v }
+            if let v = mc["flipH"] as? Bool { clip.flipH = v }
+            if let v = mc["flipV"] as? Bool { clip.flipV = v }
+            if let v = OtioJSON.decodeValue(Crop.self, mc["crop"]) { clip.crop = v }
+            if let n = mc["blendMode"] as? String, let v = ClipBlendMode(rawValue: n) { clip.blendMode = v }
+            if let v = OtioJSON.decodeValue(InputColorSpace.self, mc["inputColorSpace"]) { clip.inputColorSpace = v }
+            if let v = mc["frameBlend"] as? Bool { clip.frameBlend = v }
+            if let v = mc["locked"] as? Bool { clip.locked = v }
+            if let v = mc["color"] as? String { clip.color = v }
+            if let v = mc["keepPitch"] as? Bool { clip.keepPitch = v }
+            if let v = OtioJSON.number(mc["blur"]) { clip.blur = v }
+            if let v = OtioJSON.number(mc["pan"]) { clip.pan = v }
             if let id = mc["id"] as? String, !id.isEmpty { clip.id = id }
             if !pool.contains(src) { pool.append(src) }
             return clip

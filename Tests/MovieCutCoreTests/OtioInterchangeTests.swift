@@ -136,4 +136,129 @@ final class OtioInterchangeTests: XCTestCase {
         XCTAssertEqual((mc["droppedClips"] as! [String: Int])["text"], 1)
         XCTAssertTrue(out.report.summaryLines.joined().contains("トランジション"))
     }
+
+    // MARK: - Opus 指摘の回帰テスト
+
+    private func rt(_ v: Double, _ rate: Double = 24) -> String { "{\"OTIO_SCHEMA\":\"RationalTime.1\",\"rate\":\(rate),\"value\":\(v)}" }
+    private func tr(_ s: Double, _ d: Double, _ rate: Double = 24) -> String { "{\"OTIO_SCHEMA\":\"TimeRange.1\",\"start_time\":\(rt(s, rate)),\"duration\":\(rt(d, rate))}" }
+    private func extClip(_ name: String, src: String? = nil, dur: Double = 0, start: Double = 0, avail: String? = nil, effects: String = "[]", url: String = "file:///tmp/a.mov") -> String {
+        let a = avail.map { ",\"available_range\":\($0)" } ?? ""
+        let sr = src ?? tr(start, dur)
+        return "{\"OTIO_SCHEMA\":\"Clip.1\",\"name\":\"\(name)\",\"source_range\":\(sr),\"effects\":\(effects),\"media_reference\":{\"OTIO_SCHEMA\":\"ExternalReference.1\",\"target_url\":\"\(url)\"\(a)}}"
+    }
+    private func timeline(_ tracks: [String], meta: String = "{}") -> Data {
+        Data("{\"OTIO_SCHEMA\":\"Timeline.1\",\"name\":\"t\",\"metadata\":\(meta),\"tracks\":{\"OTIO_SCHEMA\":\"Stack.1\",\"children\":[\(tracks.joined(separator: ","))]}}".utf8)
+    }
+    private func vtrack(_ kids: [String], meta: String = "{}") -> String {
+        "{\"OTIO_SCHEMA\":\"Track.1\",\"kind\":\"Video\",\"metadata\":\(meta),\"children\":[\(kids.joined(separator: ","))]}"
+    }
+
+    // 指摘1
+    func testImportOffsetSubtractsAvailableStart() throws {
+        // available_range.start が 01:00:00:00(3600 秒 = 86400 フレーム @24)の外部製 OTIO。
+        let avail = tr(86400, 24 * 100)
+        let out = try OtioImporter.parse(data: timeline([vtrack([extClip("c", dur: 48, start: 86400 + 24, avail: avail)])]))
+        let c = out.project.tracks[0].clips[0]
+        XCTAssertEqual(c.offset, 1, accuracy: 1e-9)
+        XCTAssertEqual(c.srcDuration ?? 0, 100, accuracy: 1e-9)
+    }
+
+    // 指摘2
+    func testImportExtremeNumbersDoNotCrash() throws {
+        let meta = "{\"moviecut\":{\"width\":1e20,\"height\":1e20,\"fps\":30}}"
+        let tmeta = "{\"moviecut\":{\"trackIndex\":1e30}}"
+        let out = try OtioImporter.parse(data: timeline([vtrack([extClip("c", dur: 24)], meta: tmeta)], meta: meta))
+        XCTAssertEqual(out.project.width, 1920); XCTAssertEqual(out.project.height, 1080)
+        XCTAssertEqual(out.project.tracks.count, 1)
+        XCTAssertEqual(out.project.tracks[0].clips.count, 1)
+    }
+
+    // 指摘3
+    func testImportRejectsInfiniteAndNegativeTimes() throws {
+        let inf = "{\"OTIO_SCHEMA\":\"TimeRange.1\",\"start_time\":\(rt(0)),\"duration\":{\"OTIO_SCHEMA\":\"RationalTime.1\",\"rate\":1e-10,\"value\":1e308}}"
+        let negGap = "{\"OTIO_SCHEMA\":\"Gap.1\",\"source_range\":\(tr(0, -48))}"
+        let out = try OtioImporter.parse(data: timeline([vtrack([
+            extClip("a", dur: 24), negGap, extClip("inf", src: inf), extClip("b", dur: 24)])]))
+        let clips = out.project.tracks[0].clips
+        XCTAssertEqual(clips.count, 2)
+        XCTAssertEqual(clips[0].start, 0, accuracy: 1e-9)
+        XCTAssertEqual(clips[1].start, 1, accuracy: 1e-9)   // 負の Gap で戻らない
+        for c in clips { XCTAssertTrue(c.duration.isFinite && c.duration > 0 && c.start >= 0) }
+        XCTAssertTrue(out.report.hasLoss)
+    }
+
+    // 指摘4
+    func testOutOfRangeTimeScalarKeepsNextClipPosition() throws {
+        let warp = "[{\"OTIO_SCHEMA\":\"LinearTimeWarp.1\",\"time_scalar\":8}]"
+        let slow = "[{\"OTIO_SCHEMA\":\"LinearTimeWarp.1\",\"time_scalar\":0.1}]"
+        let out = try OtioImporter.parse(data: timeline([vtrack([
+            extClip("fast", dur: 48, effects: warp), extClip("slow", dur: 48, effects: slow), extClip("next", dur: 24)])]))
+        let clips = out.project.tracks[0].clips
+        XCTAssertEqual(clips.count, 3)
+        XCTAssertEqual(clips[0].duration, 2, accuracy: 1e-9)
+        XCTAssertEqual(clips[1].start, 2, accuracy: 1e-9)
+        XCTAssertEqual(clips[2].start, 4, accuracy: 1e-9)
+    }
+
+    // 指摘5
+    func testClipAttributesRoundTripOrReportLoss() throws {
+        var p = Project(); p.fps = 30
+        var t = Track(name: "V")
+        var c = clip(.video, src: "/m/a.mp4", start: 0, duration: 2)
+        c.rotation = 15; c.flipH = true; c.flipV = true
+        c.crop = Crop(); c.blendMode = .multiply; c.inputColorSpace = .rec2020
+        c.frameBlend = true; c.locked = true; c.color = "#ff0000"; c.keepPitch = false
+        t.clips = [c]; p.tracks = [t]
+        let out = OtioExporter.export(project: p)
+        let back = try OtioImporter.parse(data: out.data).project.tracks[0].clips[0]
+        XCTAssertEqual(back.rotation, 15); XCTAssertEqual(back.flipH, true); XCTAssertEqual(back.flipV, true)
+        XCTAssertEqual(back.crop, c.crop); XCTAssertEqual(back.blendMode, .multiply)
+        XCTAssertEqual(back.inputColorSpace, .rec2020); XCTAssertEqual(back.frameBlend, true)
+        XCTAssertEqual(back.locked, true); XCTAssertEqual(back.color, "#ff0000"); XCTAssertEqual(back.keepPitch, false)
+        // 保持しきれない属性は hasLoss に載る
+        var c2 = clip(.video, src: "/m/b.mp4", start: 0, duration: 2)
+        c2.audioFx = AudioFx()
+        var t2 = Track(name: "V"); t2.clips = [c2]; p.tracks = [t2]
+        XCTAssertTrue(OtioExporter.export(project: p).report.hasLoss)
+    }
+
+    // 指摘6
+    func testTrackStructureRoundTrip() throws {
+        var p = Project(); p.fps = 30
+        var a = Track(name: "A"); a.clips = [clip(.video, src: "/m/a.mp4", start: 0, duration: 1)]
+        let empty = Track(name: "空"); 
+        var textOnly = Track(name: "字幕"); textOnly.clips = [clip(.text, src: nil, start: 0, duration: 1)]
+        var d = Track(name: "D"); d.clips = [clip(.video, src: "/m/d.mp4", start: 0, duration: 1)]
+        d.locked = true; d.height = "large"
+        p.tracks = [a, empty, textOnly, d]
+        let q = try OtioImporter.parse(data: OtioExporter.export(project: p).data).project
+        XCTAssertEqual(q.tracks.map { $0.name }, ["A", "空", "字幕", "D"])
+        XCTAssertEqual(q.tracks[3].clips.count, 1)
+        XCTAssertEqual(q.tracks[3].locked, true); XCTAssertEqual(q.tracks[3].height, "large")
+        XCTAssertTrue(q.tracks[1].clips.isEmpty)
+    }
+
+    // 指摘7
+    func testRelativeTargetURLResolvesAgainstOtioFolder() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("otio-rel-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("x.otio")
+        try timeline([vtrack([extClip("c", dur: 24, url: "media/a.mov")])]).write(to: file)
+        let out = try OtioImporter.read(from: file)
+        XCTAssertEqual(out.project.tracks[0].clips[0].src, dir.path + "/media/a.mov")
+    }
+
+    // 指摘8
+    func testZeroFrameClipDoesNotShareLaneWithNext() throws {
+        var p = Project(); p.fps = 30
+        var t = Track(name: "V")
+        t.clips = [clip(.video, src: "/m/a.mp4", start: 0, duration: 0.01), clip(.video, src: "/m/b.mp4", start: 0, duration: 1)]
+        p.tracks = [t]
+        let tracks = (json(OtioExporter.export(project: p).data)["tracks"] as! [String: Any])["children"] as! [[String: Any]]
+        XCTAssertEqual(tracks.count, 2)   // 別レーンに分かれ、1 フレーム押し出されない
+        let back = try OtioImporter.parse(data: OtioExporter.export(project: p).data).project
+        XCTAssertEqual(back.tracks.count, 1)
+        XCTAssertEqual(back.tracks[0].clips.map { $0.start }, [0, 0])
+    }
 }
