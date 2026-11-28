@@ -98,7 +98,7 @@ extension ProjectModel {
             return
         }
         let seedTime = min(max(currentTime - clip.start, 0), clip.duration)
-        let previous = clip.objectMask   // 作り直しのときは羽根・反転を引き継ぐ
+        let previous = clip.objectMask   // 作り直しのときは羽根・反転・除去モードを引き継ぐ
         let project = self.project
         let assets = self.assets
         let session = ObjectTrackingSession()
@@ -142,11 +142,12 @@ extension ProjectModel {
                 }
                 samples.sort { $0.t < $1.t }
                 let track = ObjectTrack(sourceClipId: clip.id, startRect: picked.rect, samples: samples)
+                let kept = ObjectMaskPropagation.options(inheriting: previous, invertOverride: invertOverride)
                 guard var om = ObjectMaskPropagation.build(sourceClipId: clip.id, seedTime: seedTime,
                                                            seedRect: picked.rect, seedMaskBase64: seedPNG,
                                                            track: track,
-                                                           feather: previous?.feather ?? 0,
-                                                           invert: invertOverride ?? previous?.invert ?? false) else { return (nil, false) }
+                                                           feather: kept.feather, invert: kept.invert,
+                                                           removal: kept.removal) else { return (nil, false) }
                 // 1 秒ごとの再検出: 追跡矩形に一番合う対象の輪郭を、その時刻のサンプルへ付け足す
                 if clip.duration >= 1 {
                     var t = 0.0

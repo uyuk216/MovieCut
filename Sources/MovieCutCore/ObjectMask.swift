@@ -189,11 +189,17 @@ public enum ObjectMaskPropagation {
     /// 追跡結果と種マスクからオブジェクトマスクを作る。有効なサンプルが無ければ nil。
     public static func build(sourceClipId: String, seedTime: Double, seedRect: TrackRect,
                              seedMaskBase64: String?, track: ObjectTrack,
-                             feather: Double = 0, invert: Bool = false) -> ObjectMask? {
+                             feather: Double = 0, invert: Bool = false, removal: Bool = false) -> ObjectMask? {
         guard track.hasValidSamples else { return nil }
         return ObjectMask(sourceClipId: sourceClipId, seedTime: seedTime, seedRect: seedRect,
                           seedMask: seedMaskBase64, feather: feather, invert: invert,
-                          samples: samples(from: track)).normalized
+                          samples: samples(from: track), removal: removal).normalized
+    }
+
+    /// 作り直し(再作成)で前のマスクから引き継ぐ項目。`invertOverride` があれば反転だけそれで上書きする。
+    public static func options(inheriting previous: ObjectMask?, invertOverride: Bool?)
+        -> (feather: Double, invert: Bool, removal: Bool) {
+        (previous?.feather ?? 0, invertOverride ?? previous?.invert ?? false, previous?.removal ?? false)
     }
 
     /// 2 矩形の重なり面積(正規化座標)。重ならなければ 0。
@@ -394,11 +400,14 @@ public enum ObjectMaskRenderer {
         return out
     }
 
+    /// 除去モードの埋めの作業解像度の上限(`Inpainting.workingMaxSide`)。
+    public static let defaultInpaintMaxSide = Inpainting.workingMaxSide
+
     /// `ShapeMask.apply` と同じ作法で、オブジェクトマスクを画素へかける。
     /// 時刻 t で対象が無ければ画像をそのまま返す。
     public static func apply(_ img: CIImage, objectMask om: ObjectMask, at t: Double,
                              canvasWidth W: Double, canvasHeight H: Double,
-                             originX: Double, originY: Double, inpaintMaxSide: Int? = 640) -> CIImage {
+                             originX: Double, originY: Double, inpaintMaxSide: Int? = defaultInpaintMaxSide) -> CIImage {
         if om.removal {
             // 除去: 対象の領域を周囲の絵で埋める(透明にはしない)。見つからない時刻は何もしない
             guard let region = canvasImage(om, at: t, width: W, height: H, ignoreInvert: true) else { return img }
