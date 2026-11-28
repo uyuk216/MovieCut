@@ -11,7 +11,8 @@ struct ProxyManagementSheet: View {
 
     var body: some View {
         let items = ProxySources.collect(in: model.rootProject)
-        let generatedCount = items.filter { hasGenerated($0.path) }.count
+        let staleCount = model.staleProxySources.count
+        let generatedCount = items.filter { hasGenerated($0.path) }.count + staleCount
         let legacyCount = items.filter { model.generatedProxy(for: $0.path)?.location == .app }.count
         VStack(alignment: .leading, spacing: MCDesign.Spacing.m) {
             HStack {
@@ -68,7 +69,7 @@ struct ProxyManagementSheet: View {
                 }
                 Text(item.path).font(MCDesign.Font.caption).foregroundStyle(MCDesign.Color.secondaryLabel)
                     .lineLimit(1).truncationMode(.middle)
-                Text(statusLabel(status, generated: generated, location: generatedInfo?.location))
+                Text(statusLabel(status, source: item.path, generated: generated, location: generatedInfo?.location))
                     .font(MCDesign.Font.caption).foregroundStyle(MCDesign.Color.secondaryLabel)
             }
             Spacer()
@@ -80,7 +81,7 @@ struct ProxyManagementSheet: View {
             if linked {
                 Button(L10n.t("解除")) { _ = model.detachProxyLink(source: item.path) }.disabled(model.isLocked)
             }
-            if generated != nil {
+            if generated != nil || model.staleProxySources.contains(item.path) {
                 Button(L10n.t("削除")) { _ = model.deleteGeneratedProxy(source: item.path) }
                     .disabled(model.isLocked)
                     .help(L10n.t("生成したプロキシだけを消します。元の素材と外部のプロキシのファイルは消えません。"))
@@ -100,12 +101,14 @@ struct ProxyManagementSheet: View {
     private func hasGenerated(_ source: String) -> Bool { model.generatedProxy(for: source) != nil }
 
     /// 状態の文字: 外部を使っているならその名前、無ければ生成済み(サイズ付き)か未作成。
-    private func statusLabel(_ status: ProxyStatus, generated: URL?, location: ProxyLocation?) -> String {
+    private func statusLabel(_ status: ProxyStatus, source: String, generated: URL?, location: ProxyLocation?) -> String {
         switch status {
         case .external(let path):
             return L10n.t("外部プロキシを使用中") + ": " + URL(fileURLWithPath: path).lastPathComponent
         case .generated, .none:
-            guard let u = generated else { return L10n.t("未作成") }
+            guard let u = generated else {
+                return model.staleProxySources.contains(source) ? L10n.t("古いプロキシ(元の素材が変わりました。作り直してください)") : L10n.t("未作成")
+            }
             let bytes = ((try? FileManager.default.attributesOfItem(atPath: u.path))?[.size] as? NSNumber)?.int64Value ?? 0
             let place = location == .project ? L10n.t("プロジェクト内") : L10n.t("アプリ側")
             return L10n.t("生成済み") + "（" + ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file) + "・" + place + ": " + u.path + "）"

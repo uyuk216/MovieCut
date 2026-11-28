@@ -30,6 +30,8 @@ extension ProjectModel {
     /// 作ったプロキシがプロジェクトの置き場にあれば、書類に記録する(未保存・アプリ側に作ったものは記録しない)。
     private func recordGeneratedProxies(for paths: [String]) {
         guard let folder = projectFolderURL else { return }
+        // 未保存のまま作り始めて、作っている間に保存された場合: プロキシはアプリ側にできているので、保存先へ取り込んで記録する
+        adoptGeneratedProxies()
         let dir = ProxyAssets.directory(projectDir: folder)
         var root = rootProject
         for src in paths {
@@ -196,9 +198,19 @@ extension ProjectModel {
         return ok
     }
 
-    /// この書類の素材の生成済みプロキシを全部消す(外部の関連付けのファイルは消さない)。消せた件数を返す。
+    /// 原本が変わって古くなった、プロジェクト内プロキシの記録の素材(`generatedProxy` には引かれないが、実体や記録は残っている)。
+    var staleProxySources: [String] {
+        projectFolderURL.map { ProxyAssets.staleSources(in: rootProject, projectDir: $0) } ?? []
+    }
+
+    /// この書類の素材の生成済みプロキシを全部消す(外部の関連付けのファイルは消さない)。古くなった記録・実体も消す。消せた件数を返す。
     func deleteGeneratedProxiesForProject() -> Int {
         var n = 0
+        if let folder = projectFolderURL {
+            let r = ProxyAssets.pruneStale(rootProject, projectDir: folder)
+            if r.project != rootProject { applyRoot(r.project, name: "プロキシの削除") }
+            n += r.removed
+        }
         for src in videoSourcePaths {
             // プロジェクト側とアプリ側の両方にあれば、1 件ずつ 2 回で両方消える
             var removed = false

@@ -13,11 +13,15 @@ public struct MediaHint: Codable, Equatable {
 }
 
 /// 生成プロキシの記録(プロジェクト内資産)。`file` はプロジェクトファイルのフォルダからの相対パス(例 "proxies/ab12….mp4")。
-/// `sourceSize` は作ったときの原本のバイト数。原本が手元にあって大きさが違えば、古いプロキシとして使わない。
+/// `sourceSize` / `sourceModified` は作ったときの原本のバイト数と更新日時(1970 年からの秒)。原本が手元にあって、
+/// 大きさか更新日時が違えば、古いプロキシとして使わない。`sourceModified` が無い旧い記録は、バイト数だけで判定する。
 public struct ProxyAsset: Codable, Equatable, Sendable {
     public var file: String
     public var sourceSize: Int64?
-    public init(file: String, sourceSize: Int64? = nil) { self.file = file; self.sourceSize = sourceSize }
+    public var sourceModified: Double?
+    public init(file: String, sourceSize: Int64? = nil, sourceModified: Double? = nil) {
+        self.file = file; self.sourceSize = sourceSize; self.sourceModified = sourceModified
+    }
 }
 
 public struct Project: Codable, Equatable {
