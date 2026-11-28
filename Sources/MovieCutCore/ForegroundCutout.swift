@@ -141,7 +141,8 @@ public enum PersonMaskInstance {
         let scaled = mask
             .transformed(by: CGAffineTransform(translationX: -ext.minX, y: -ext.minY))
             .transformed(by: CGAffineTransform(scaleX: imageSize.width / ext.width, y: imageSize.height / ext.height))
-        guard let gray = CGColorSpace(name: CGColorSpace.linearGray) ?? CGColorSpace(name: CGColorSpace.genericGrayGamma2_2),
+        // ガンマ付きのグレーで書き出す(linearGray だと CI の作業空間(線形)のまま出て、縁の 0.5 が約 0.21 に暗くなる)
+        guard let gray = CGColorSpace(name: CGColorSpace.genericGrayGamma2_2),
               let cg = context.createCGImage(scaled, from: CGRect(origin: .zero, size: imageSize), format: .L8, colorSpace: gray),
               let rect = ObjectMaskImage.boundingRectUpright(ofMask: cg) else { return [] }
         return [ForegroundInstance(rect: rect, mask: cg)]

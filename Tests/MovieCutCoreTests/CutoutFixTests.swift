@@ -163,4 +163,44 @@ final class CutoutFixTests: XCTestCase {
         XCTAssertEqual(edge, 128, accuracy: 8, "縁の中間値がガンマで暗くならない(実測: \(edge))")
         XCTAssertEqual(inst.rect.x, 15.0 / 64, accuracy: 0.001, "縁まで含めた外接矩形(実測 x=\(inst.rect.x))")
     }
+
+    // MARK: 指摘5(再) 生バイトでの検証(CGContext に描かず dataProvider を直接読む)
+
+    private func rawByte(_ cg: CGImage, x: Int, y: Int) throws -> UInt8 {
+        XCTAssertEqual(cg.bitsPerPixel, 8, "L8 のまま取り出される")
+        let data = try XCTUnwrap(cg.dataProvider?.data)
+        let ptr = try XCTUnwrap(CFDataGetBytePtr(data))
+        return ptr[y * cg.bytesPerRow + x]   // 行 0 = 画像の上端
+    }
+
+    private func midValueInstance() throws -> ForegroundInstance {
+        let b = try buffer(64, 64) { x, y in
+            if (16..<48).contains(x) && (16..<48).contains(y) { return 255 }
+            if (15..<49).contains(x) && (15..<49).contains(y) { return 128 }
+            return 0
+        }
+        return try XCTUnwrap(PersonMaskInstance.make(from: CIImage(cvPixelBuffer: b), imageSize: CGSize(width: 64, height: 64), context: ctx).first)
+    }
+
+    func testPersonMaskRawBytesMidValue() throws {
+        let inst = try midValueInstance()
+        let edge = try rawByte(inst.mask, x: 15, y: 32)
+        let core = try rawByte(inst.mask, x: 32, y: 32)
+        let out = try rawByte(inst.mask, x: 5, y: 32)
+        print("RAWBYTES edge=\(edge) core=\(core) out=\(out) cs=\(String(describing: inst.mask.colorSpace?.name))")
+        XCTAssertEqual(core, 255); XCTAssertEqual(out, 0)
+        XCTAssertEqual(Int(edge), 128, accuracy: 8, "生バイトで縁の中間値が保たれる(実測: \(edge))")
+    }
+
+    /// 後段(cropped → pngBase64 → 復号 → 外接矩形)へ渡っても縁が残る。
+    func testPersonMaskMidValueSurvivesDownstream() throws {
+        let inst = try midValueInstance()
+        let crop = try XCTUnwrap(ObjectMaskImage.cropped(inst.mask, toNormalized: inst.rect))
+        let b64 = try XCTUnwrap(ObjectMaskImage.pngBase64(of: crop))
+        let back = try XCTUnwrap(ObjectMaskImage.image(fromBase64: b64))
+        let edge = try rawByte(back, x: 0, y: back.height / 2)
+        print("DOWNSTREAM bpp=\(back.bitsPerPixel) cs=\(String(describing: back.colorSpace?.name)) edgeRaw=\(edge)")
+        XCTAssertEqual(Int(edge), 128, accuracy: 8, "PNG 往復後の生バイト(実測: \(edge))")
+        XCTAssertEqual(inst.rect.x, 15.0 / 64, accuracy: 0.001)
+    }
 }
