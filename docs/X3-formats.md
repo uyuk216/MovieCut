@@ -47,7 +47,7 @@ H.264 / HEVC で **MP4 / MOV** を選べる(`OutputContainer`、`OutputSettings.
   - 動画設定シートの「書き出し形式」の下(ProRes 以外のとき)。Undo は動画設定の 1 回にまとまる。
   - 書き出しパネル(保存パネルのアクセサリ)の「コンテナ」。初期値はプロジェクトの設定。**このパネルでの選択はその書き出しだけの一時指定**(プロジェクトは変えない)。保存パネルの提案名と保存先の種類も追随する。
   - 書き出しキュー: プロジェクトの設定に従う(提案名・保存先の種類も追随)。
-  - CLI: `export --container mp4|mov`。
+  - CLI: `export --container mp4|mov`。省略時は出力先の拡張子(.mp4 / .mov)に合わせる(中身と名前を食い違わせない)。`--container` を明示すると拡張子と食い違っても指定どおりに書き、注意を stderr に出す。自動化(Shortcuts / AppleScript)も、出力先を明示したときは拡張子に合わせる。
 
 ### プリセットとの優先関係
 
@@ -66,3 +66,13 @@ H.264 / HEVC で **MP4 / MOV** を選べる(`OutputContainer`、`OutputSettings.
 ## テスト
 - `ExportRangeTests`: 全形式で ImageIO が読み戻して形式を判定、拡張子の往復、連番・サムネイルへの到達。
 - `OutputContainerTests`: 設定の保存・読み込みの往復、既定でキーを書かない、計画への伝わり方、プリセット優先、実書き出し(MOV は ftyp が `qt  `)。
+
+## Project のサイズ上限(スタック溢れの再発防止)
+
+`Project.container` を足したとき、`MemoryLayout<Project>.size` が増えた拍子に KitchenSinkTests の描画テストがスタック溢れ(SIGBUS)で落ちた。宣言位置を `rangeOut` の直後へ動かし、サイズが増えない並びにして解消した(a22d220)。これは「サイズを元に戻した」だけで、**描画の再帰処理がスタック限界ぎりぎり**という構造は残っている。
+
+- ガード: `ProjectSizeGuardTests` が `MemoryLayout<Project>.size <= 376` を確かめる。`Project` にフィールドを足して落ちたら、上限を上げる前に次を順に見る。
+  1. 宣言位置を見直す(小さいフィールドをパディングの隙間に入れる。`rangeOut` の直後に `container` を置いたのが実例)。
+  2. KitchenSinkTests を実行して SIGBUS(`signal 10`)が出ないか確かめる。出るなら描画側のスタック使用(`Project` を値渡しする再帰、大きなローカル変数)を疑う。
+- 描画側の構造変更は未着手(今回の範囲外)。上限を上げるのは、描画側を直したあとの判断にする。
+- 中間ファイル・出力先の関連: FFmpeg 経路の中間 `intermediate.mp4` は常に MP4(`FFmpegVideoExporter.intermediateProject`)。CLI の `export` と自動化は、出力先を明示したとき拡張子でコンテナを決める(`--container` 明示時はそちらが優先)。

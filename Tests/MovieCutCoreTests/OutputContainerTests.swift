@@ -88,4 +88,50 @@ final class OutputContainerTests: XCTestCase {
             XCTAssertEqual(d, 1, accuracy: 0.1)
         }
     }
+
+    private func brand(of url: URL) throws -> String {
+        let head = try Data(contentsOf: url).prefix(12)
+        return String(decoding: head.dropFirst(8).prefix(4), as: UTF8.self)
+    }
+
+    /// 出力先を明示したら、コンテナは拡張子に合わせる(プロジェクトが mov でも `out.mp4` なら MP4、`out.mov` なら QuickTime)。
+    /// CLI(`--container` なし)と Automation が通る経路。以前は .mp4 名のまま中身が QuickTime になっていた。
+    func testAutomationExplicitOutputFollowsExtension() async throws {
+        let proj = tmp.appendingPathComponent("p.mcpjc")
+        try project(container: .mov).save(to: proj)
+        for (ext, isQT) in [("mp4", false), ("mov", true)] {
+            let out = tmp.appendingPathComponent("auto-out.\(ext)")
+            try await AutomationExport.run(.init(projectPath: proj.path, outputPath: out.path))
+            let b = try brand(of: out)
+            if isQT { XCTAssertEqual(b, "qt  ") } else { XCTAssertNotEqual(b, "qt  ", ".mp4 名なのに QuickTime の中身") }
+        }
+    }
+
+    /// CLI が通る `ExportJob.run`: フラグありなら拡張子に従い、なしなら従来どおりプロジェクトのコンテナ(`--container` 明示時)。
+    /// ProRes は拡張子にかかわらず MOV のまま。
+    func testExportJobContainerFollowsExtensionOnlyWhenAsked() async throws {
+        let mov = project(container: .mov)
+        let a = tmp.appendingPathComponent("a.mp4")
+        try await ExportJob.run(project: mov, preset: nil, to: a, containerFollowsOutputExtension: true)
+        XCTAssertNotEqual(try brand(of: a), "qt  ")
+        let b = tmp.appendingPathComponent("b.mp4")
+        try await ExportJob.run(project: mov, preset: nil, to: b)
+        XCTAssertEqual(try brand(of: b), "qt  ", "--container mov の明示(フラグなし)はプロジェクトの指定どおり")
+        let c = tmp.appendingPathComponent("c.mov")
+        try await ExportJob.run(project: project(container: .mp4), preset: nil, to: c, containerFollowsOutputExtension: true)
+        XCTAssertEqual(try brand(of: c), "qt  ")
+        XCTAssertEqual(OutputPlan.container(forOutputURL: URL(fileURLWithPath: "/x/o.MP4"), codec: "hevc", fallback: .mov), .mp4)
+        XCTAssertEqual(OutputPlan.container(forOutputURL: URL(fileURLWithPath: "/x/o.mp4"), codec: "prores422", fallback: .mp4), .mov)
+        XCTAssertEqual(OutputPlan.container(forOutputURL: URL(fileURLWithPath: "/x/o.bin"), codec: "h264", fallback: .mov), .mov)
+    }
+
+    /// 中間ファイル(`intermediate.mp4`)はプロジェクトが mov でも MP4 で書く(FFmpeg 経路)。
+    func testFFmpegIntermediateProjectIsMP4() {
+        let p = project(codec: "hevc", container: .mov)
+        let inter = FFmpegVideoExporter.intermediateProject(from: p, dnxProfile: nil)
+        XCTAssertEqual(inter.codec, "h264"); XCTAssertEqual(inter.container, .mp4)
+        // DNxHR の中間は ProRes(コンテナ指定にかかわらず MOV)
+        let dnx = FFmpegVideoExporter.intermediateProject(from: p, dnxProfile: .finishing444)
+        XCTAssertEqual(OutputPlan.make(width: 320, height: 180, codec: dnx.codec, container: dnx.container).container, .mov)
+    }
 }
