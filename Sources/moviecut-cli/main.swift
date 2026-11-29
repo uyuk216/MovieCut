@@ -34,7 +34,7 @@ func parseFps(_ s: String) -> Double {
 }
 
 /// 書き出して、進み具合(約10%ごと)を stderr、最後に コマ数・秒・実時間比 を stdout に出す。
-func runExport(_ p: Project, to url: URL, preset: ExportPreset? = nil, spec: ExportSpec? = nil, bitrateMbps: Double? = nil, range: ExportRange? = nil, loudness: LoudnessNormalizationSettings = .disabled, subtitleEmbed: SubtitleEmbedSettings = .disabled) async throws {
+func runExport(_ p: Project, to url: URL, preset: ExportPreset? = nil, spec: ExportSpec? = nil, bitrateMbps: Double? = nil, range: ExportRange? = nil, loudness: LoudnessNormalizationSettings = .disabled, subtitleEmbed: SubtitleEmbedSettings = .disabled, containerFollowsOutputExtension: Bool = false) async throws {
     let chosen = spec ?? preset?.spec
     let audioOnly = chosen?.audioOnly ?? false
     let resolved = chosen?.apply(to: p) ?? p
@@ -47,7 +47,7 @@ func runExport(_ p: Project, to url: URL, preset: ExportPreset? = nil, spec: Exp
     }
     var nextMark = 0.1
     let t0 = Date()
-    try await ExportJob.run(project: p, preset: preset, spec: spec, bitrateMbps: bitrateMbps, range: range, to: url, loudness: loudness, vst3Provider: VST3EffectProvider.standard(), subtitleEmbed: subtitleEmbed) { v in
+    try await ExportJob.run(project: p, preset: preset, spec: spec, bitrateMbps: bitrateMbps, range: range, to: url, loudness: loudness, vst3Provider: VST3EffectProvider.standard(), subtitleEmbed: subtitleEmbed, containerFollowsOutputExtension: containerFollowsOutputExtension) { v in
         if v >= nextMark - 1e-9 {
             FileHandle.standardError.write(Data(String(format: "  %3.0f%%\n", v * 100).utf8))
             nextMark = (v * 10 + 1e-9).rounded(.down) / 10 + 0.1
@@ -351,6 +351,12 @@ case "export" where args.count >= 3:
         if let f = optValue("--fps") { p.fps = parseFps(f) }
         if let c = optValue("--codec") { guard ["h264", "hevc"].contains(c) || OutputPlan.isProRes(c) else { fail("--codec は h264 / hevc / prores422 / prores422hq / prores422lt / prores422proxy / prores4444(ProRes は .mov に書く)") }; p.codec = c }
         if let c = optValue("--container") { guard let x = OutputContainer(rawValue: c.lowercased()) else { fail("--container は mp4 か mov(MKV は AVFoundation で書けません)") }; p.container = x }
+        // --container を明示したらそちらを優先(出力先の拡張子と食い違うときは注意を出す)。省略時は出力先の拡張子に合わせる。
+        let containerExplicit = optValue("--container") != nil
+        let outExt = URL(fileURLWithPath: args[2]).pathExtension.lowercased()
+        if containerExplicit, !OutputPlan.isProRes(p.codec), ["mp4", "mov"].contains(outExt), outExt != p.container.rawValue {
+            FileHandle.standardError.write(Data("注意: --container \(p.container.rawValue) を指定したので、出力先が .\(outExt) でも中身は \(p.container.title) になります\n".utf8))
+        }
         if OutputPlan.isProRes(p.codec), !args[2].lowercased().hasSuffix(".mov") { FileHandle.standardError.write(Data("注意: ProRes の出力先は .mov にしてください\n".utf8)) }
         if let b = optValue("--bg") { guard b == Project.transparentBackground || parseHexColor(b) != nil else { fail("--bg は #rrggbb か transparent") }; p.bg = b }
         var preset: ExportPreset?
@@ -384,7 +390,7 @@ case "export" where args.count >= 3:
         }
         let subtitleEmbed: SubtitleEmbedSettings = args.contains("--embed-subtitles") ? .japanese : .disabled
         let range = parseRange(p)
-        try await runExport(p, to: URL(fileURLWithPath: args[2]), preset: preset, spec: spec, bitrateMbps: bitrate, range: range, loudness: loudness, subtitleEmbed: subtitleEmbed)
+        try await runExport(p, to: URL(fileURLWithPath: args[2]), preset: preset, spec: spec, bitrateMbps: bitrate, range: range, loudness: loudness, subtitleEmbed: subtitleEmbed, containerFollowsOutputExtension: !containerExplicit)
     } catch { fail("書き出せませんでした: \(error.localizedDescription)") }
 case "loudness" where args.count >= 2:
     // loudness <project> [--range a:b|project]: 書き出しと同じミックスダウンを BS.1770 で測る(読み取りのみ・自動では音量を変えない)

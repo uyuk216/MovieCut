@@ -120,7 +120,8 @@ public enum AutomationExport {
     @discardableResult
     public static func run(_ request: AutomationExportRequest, progress: ((Double) -> Void)? = nil) async throws -> URL {
         let plan = try plan(request)
-        try await ExportJob.run(project: plan.project, preset: plan.preset, spec: plan.spec, range: plan.range, to: plan.outputURL, progress: progress)
+        // 出力先を明示したときは拡張子がコンテナを決める(省略時の既定名はプロジェクトのコンテナに追随済み)。
+        try await ExportJob.run(project: plan.project, preset: plan.preset, spec: plan.spec, range: plan.range, to: plan.outputURL, containerFollowsOutputExtension: true, progress: progress)
         return plan.outputURL
     }
 

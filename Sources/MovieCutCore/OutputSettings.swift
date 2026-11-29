@@ -89,6 +89,12 @@ public struct OutputPlan: Equatable, Sendable {
     public static func resolvedContainer(codec: String, container: OutputContainer) -> OutputContainer {
         isProRes(codec) ? .mov : container
     }
+    /// 出力先を明示したときのコンテナ。拡張子が .mp4 / .mov ならそれに合わせる(中身と名前を食い違わせない)。
+    /// ProRes は常に MOV。拡張子がそれ以外なら `fallback`(プロジェクトの設定)のまま。
+    public static func container(forOutputURL url: URL, codec: String, fallback: OutputContainer) -> OutputContainer {
+        if isProRes(codec) { return .mov }
+        return OutputContainer(rawValue: url.pathExtension.lowercased()) ?? fallback
+    }
     /// 表示名。
     public static func codecLabel(_ codec: String) -> String {
         switch codec.lowercased() {
