@@ -133,6 +133,7 @@ struct AppCommands: Commands {
                 Divider()
                 Menu(L10n.t("キーフレーム")) { items(AppMenuSpec.keyframeItems(s), run) }
                 Menu(L10n.t("アニメーション")) { items(AppMenuSpec.animationItems(s), run) }
+                Menu(L10n.t("ビートでアニメーション")) { items(AppMenuSpec.beatKeyframeItems(s), run) }
                 Menu(L10n.t("配置")) { items(AppMenuSpec.pipItems(s), run) }
                 Divider()
                 Menu(L10n.t("トランジション")) {

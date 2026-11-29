@@ -131,7 +131,7 @@ enum MenuCommand: Hashable {
     // マーカーの色(再生位置のマーカー)
     case markerColor(MarkerColor)
     // キーフレーム / アニメーション
-    case toggleKeyframe, prevKeyframe, nextKeyframe, clearKeyframes, animationPreset(AnimationPreset)
+    case toggleKeyframe, prevKeyframe, nextKeyframe, clearKeyframes, animationPreset(AnimationPreset), beatKeyframe(BeatKeyframePreset)
     // トランジション(kind が nil = なし)
     case transitionIn(TransitionKind?), transitionOut(TransitionKind?), fadeBoth, clearTransitions, crossfade, overlapCrossfade, fadeInOut
     // エフェクト
@@ -406,6 +406,7 @@ struct MenuState: Equatable {
     var hasPrevKeyframe = false
     var hasNextKeyframe = false
     var canAnimatePreset = false     // 画像・動画・文字のクリップを選んでいる
+    var hasBeatsInClip = false       // 選んでいるクリップの範囲にマーカー(拍)がある
     // トランジション
     var canTransition = false        // 映像のクリップ(画像・動画・文字)を選んでいる
     var hasTransitions = false
@@ -596,6 +597,7 @@ struct MenuState: Equatable {
             hasPrevKeyframe = KeyframeEditing.previousKeyTime(c, key: ks, before: rel, tolerance: tol) != nil
             hasNextKeyframe = KeyframeEditing.nextKeyTime(c, key: ks, after: rel, tolerance: tol) != nil
             canAnimatePreset = [ClipType.image, .video, .text].contains(c.type)
+            hasBeatsInClip = !BeatKeyframes.markerBeats(in: p, clip: c).isEmpty
             canTransition = TransitionEditing.supportsVideo(c.type)
             hasTransitions = c.hasTransition
             canFadeInOut = TransitionEditing.supportsVideo(c.type) || TransitionEditing.supportsAudio(c.type)
@@ -1375,6 +1377,13 @@ enum AppMenuSpec {
         }
     }
 
+    /// クリップ ▸ ビートでアニメーション(拍パルスはクリップの範囲にマーカーがあるとき、シェイクは画像・動画・文字なら。1 回の Undo)。
+    static func beatKeyframeItems(_ s: MenuState) -> [MenuItemSpec] {
+        BeatKeyframePreset.allCases.map {
+            MenuItemSpec(command: .beatKeyframe($0), title: $0.title, shortcut: nil, enabled: s.canEdit && s.canAnimatePreset && (!$0.needsBeats || s.hasBeatsInClip), checked: nil, hint: "音MAD")
+        }
+    }
+
     // MARK: トランジション(クリップメニューのサブメニュー)
 
     /// 開始 / 終了の種類の選択(なし + 全種類。いまの種類に ✓)。
@@ -1706,7 +1715,7 @@ enum AppMenuSpec {
 
     /// 私たちが足す項目すべて(重複するショートカットが無いかの確認用)。
     static func all(_ s: MenuState) -> [MenuItemSpec] {
-        [about, checkForUpdates, settings(s), videoSettings(s)] + file(s) + recentItems(s) + [recentClear(s), welcomeToggle(s)] + mediaSubtitleItems(s) + chapterColorItems(s) + [ aiScript(s), aiSettings(s), textGenerationSettingsItem(s), imageGenerationSettingsItem(s), aiChapters(s), aiTitles(s), exportCurrent(s)] + rangeItems(s) + imageExportItems(s) + [gifExport(s), apngExport(s), ymmpExport(s), webVideoExport(s), pngWavExport(s), exoExport(s), fcpXmlExport(s), edlExport(s), otioExport(s), otioImport(s)] + pluginExportItems(s) + exportPresets(s, custom: CustomExportPresetStore.load(from: CustomExportPresetStore.defaultURL())) + exportQueueItems(s) + [loudnessItem(s), trackMixerItem(s), clipListItem(s), noteListItem(s)] + scriptStoryboardItems(s) + scriptCSVItems(s) + [makeProxies(s), manageProxiesItem(s)] + [] + clipMenu(s).flatMap { $0 } + multicamItems(s) + keyframeItems(s) + animationItems(s) + transitionKindItems(s, edge: .in) + transitionKindItems(s, edge: .out) + transitionActions(s) + transitionQuick(s) + effectKindItems(s) + pluginEffectItems(s) + effectPresetItems(s) + effectActions(s) + faceBlurItems(s) + textStyleItems(s) + textStyleAllItems(s) + textAnimItems(s) + [textVerticalItem(s), textPerCharItem(s), textCounterItem(s), dictionaryItem(s), scriptTableItem(s), dialogueSuggestionsItem(s), aiRoughCutItem(s), saveItemTemplateItem(s)] + itemTemplateApplyItems(s) + itemTemplateCreateItems(s) + pipItems(s) + speedItems(s) + [freezeFrameItem(s)] + audioItems(s) + [sceneSplitItem(s), silenceCutItem(s)] + rangeDeleteItems(s) + [audioAutoSyncItem(s), beatMarkersItem(s), remixItem(s), scaleDuplicateItem(s), beatPlaceItem(s), fillerCutItem(s), transcriptEditItem(s), speakerDiarizationItem(s), lutLoadItem(s), colorTransferItem(s), autoWhiteBalanceItem(s)] + editAdd(s) + clipboardItems(s) + [findReplace(s)] + layerItems(s) + [layerDeleteItem(s)] + layerHeightItems(s) + playback(s) + trimLoopWidthItems(s)
+        [about, checkForUpdates, settings(s), videoSettings(s)] + file(s) + recentItems(s) + [recentClear(s), welcomeToggle(s)] + mediaSubtitleItems(s) + chapterColorItems(s) + [ aiScript(s), aiSettings(s), textGenerationSettingsItem(s), imageGenerationSettingsItem(s), aiChapters(s), aiTitles(s), exportCurrent(s)] + rangeItems(s) + imageExportItems(s) + [gifExport(s), apngExport(s), ymmpExport(s), webVideoExport(s), pngWavExport(s), exoExport(s), fcpXmlExport(s), edlExport(s), otioExport(s), otioImport(s)] + pluginExportItems(s) + exportPresets(s, custom: CustomExportPresetStore.load(from: CustomExportPresetStore.defaultURL())) + exportQueueItems(s) + [loudnessItem(s), trackMixerItem(s), clipListItem(s), noteListItem(s)] + scriptStoryboardItems(s) + scriptCSVItems(s) + [makeProxies(s), manageProxiesItem(s)] + [] + clipMenu(s).flatMap { $0 } + multicamItems(s) + keyframeItems(s) + animationItems(s) + beatKeyframeItems(s) + transitionKindItems(s, edge: .in) + transitionKindItems(s, edge: .out) + transitionActions(s) + transitionQuick(s) + effectKindItems(s) + pluginEffectItems(s) + effectPresetItems(s) + effectActions(s) + faceBlurItems(s) + textStyleItems(s) + textStyleAllItems(s) + textAnimItems(s) + [textVerticalItem(s), textPerCharItem(s), textCounterItem(s), dictionaryItem(s), scriptTableItem(s), dialogueSuggestionsItem(s), aiRoughCutItem(s), saveItemTemplateItem(s)] + itemTemplateApplyItems(s) + itemTemplateCreateItems(s) + pipItems(s) + speedItems(s) + [freezeFrameItem(s)] + audioItems(s) + [sceneSplitItem(s), silenceCutItem(s)] + rangeDeleteItems(s) + [audioAutoSyncItem(s), beatMarkersItem(s), remixItem(s), scaleDuplicateItem(s), beatPlaceItem(s), fillerCutItem(s), transcriptEditItem(s), speakerDiarizationItem(s), lutLoadItem(s), colorTransferItem(s), autoWhiteBalanceItem(s)] + editAdd(s) + clipboardItems(s) + [findReplace(s)] + layerItems(s) + [layerDeleteItem(s)] + layerHeightItems(s) + playback(s) + trimLoopWidthItems(s)
             + gotoEnds(s) + gotoNeighbours(s) + [gotoTime(s)] + markerItems(s) + markerColorItems(s) + markerList(s) + reviewCommentItems(s) + reviewCommentList(s)
             + zoom(s) + resolutions(s) + recentResolutions(s) + [customResolution(s), swapResolution(s)] + fpsItems(s) + recentFpsItems(s) + [customFps(s)] + codecItems(s) + backgroundItems(s)
             + dockPanels(s) + dockLayouts(s) + previewBackgroundItems(s) + previewTierItems(s) + [previewGuidesVisibilityItem(s)] + guideItems(s) + [previewSnapItem(s), previewProxy(s), proxyAutoCreateItem(s), fullScreen(s)] + help.flatMap { $0 }
@@ -1930,6 +1939,7 @@ enum AppMenu {
             case .nextKeyframe: m.seekKeyframe(forward: true)
             case .clearKeyframes: m.clearKeyframes()
             case .animationPreset(let p): m.applyAnimationPreset(p)
+            case .beatKeyframe(let p): m.applyBeatKeyframe(p)
             case .transitionIn(let k): m.setTransitionKind(k, edge: .in)
             case .transitionOut(let k): m.setTransitionKind(k, edge: .out)
             case .fadeBoth: m.fadeBothSelected()
