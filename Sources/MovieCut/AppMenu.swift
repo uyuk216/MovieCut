@@ -910,7 +910,7 @@ enum AppMenuSpec {
 
     /// 出力 ▸ 現在のフレームを画像で書き出す… / 連番画像を書き出す…
     static func imageExportItems(_ s: MenuState) -> [MenuItemSpec] {
-        [MenuItemSpec(command: .exportStill, title: "現在のフレームを画像で書き出す…", shortcut: nil, enabled: s.canEdit && s.canExport, checked: nil, hint: "PNG / JPEG"),
+        [MenuItemSpec(command: .exportStill, title: "現在のフレームを画像で書き出す…", shortcut: nil, enabled: s.canEdit && s.canExport, checked: nil, hint: "PNG / JPEG / HEIC / TIFF"),
          MenuItemSpec(command: .exportSequence, title: "連番画像を書き出す…", shortcut: nil, enabled: s.canEdit && s.canExport, checked: nil, hint: "name_00001.png"),
          MenuItemSpec(command: .exportThumbnail, title: "サムネイル画像を書き出す…", shortcut: nil, enabled: s.canEdit && s.canExport, checked: nil, hint: "1280×720"),
          MenuItemSpec(command: .exportThumbnailCandidates, title: "サムネイル候補を書き出す…", shortcut: nil, enabled: s.canEdit && s.canExport, checked: nil, hint: "自動で 5 枚")]

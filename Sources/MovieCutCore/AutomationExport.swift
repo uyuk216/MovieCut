@@ -62,12 +62,12 @@ public struct AutomationExportPlan {
 
 public enum AutomationExport {
     /// 既定の出力先: プロジェクトと同じフォルダ。プリセットがあれば提案名、無ければ「<名前>-書き出し.mp4」。
-    public static func defaultOutputURL(projectURL: URL, preset: ExportPreset?, spec: ExportSpec?, codec: String? = nil) -> URL {
+    public static func defaultOutputURL(projectURL: URL, preset: ExportPreset?, spec: ExportSpec?, codec: String? = nil, container: OutputContainer = .mp4) -> URL {
         let dir = projectURL.deletingLastPathComponent()
         let stem = projectURL.deletingPathExtension().lastPathComponent
         if let spec { return dir.appendingPathComponent(spec.suggestedFileName(documentName: stem)) }
         if let preset { return dir.appendingPathComponent(preset.suggestedFileName(documentName: stem)) }
-        return dir.appendingPathComponent(stem + "-書き出し").appendingPathExtension(OutputPlan.fileExtension(forCodec: codec ?? ""))
+        return dir.appendingPathComponent(stem + "-書き出し").appendingPathExtension(OutputPlan.fileExtension(forCodec: codec ?? "", container: container))
     }
 
     /// 文字列の引数を検証して計画に直す。プロジェクトの読み込みを含む(ファイルが無ければ理由つきで失敗)。
@@ -110,7 +110,7 @@ public enum AutomationExport {
         if let out = request.outputPath?.trimmingCharacters(in: .whitespacesAndNewlines), !out.isEmpty {
             outputURL = URL(fileURLWithPath: (out as NSString).expandingTildeInPath)
         } else {
-            outputURL = defaultOutputURL(projectURL: projectURL, preset: preset, spec: spec, codec: project.codec)
+            outputURL = defaultOutputURL(projectURL: projectURL, preset: preset, spec: spec, codec: project.codec, container: project.container)
         }
         guard outputURL.standardizedFileURL != projectURL.standardizedFileURL else { throw AutomationError.sameAsProject }
         return AutomationExportPlan(project: project, projectURL: projectURL, outputURL: outputURL, preset: preset, spec: spec, range: range)
@@ -120,7 +120,8 @@ public enum AutomationExport {
     @discardableResult
     public static func run(_ request: AutomationExportRequest, progress: ((Double) -> Void)? = nil) async throws -> URL {
         let plan = try plan(request)
-        try await ExportJob.run(project: plan.project, preset: plan.preset, spec: plan.spec, range: plan.range, to: plan.outputURL, progress: progress)
+        // 出力先を明示したときは拡張子がコンテナを決める(省略時の既定名はプロジェクトのコンテナに追随済み)。
+        try await ExportJob.run(project: plan.project, preset: plan.preset, spec: plan.spec, range: plan.range, to: plan.outputURL, containerFollowsOutputExtension: true, progress: progress)
         return plan.outputURL
     }
 

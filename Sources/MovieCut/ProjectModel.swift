@@ -115,11 +115,12 @@ struct VideoSettingsDraft: Equatable {
     var fps: Double
     var bg: String
     var codec: String
+    var container: OutputContainer
     var voicevoxUrl: String
     var aquestalkCommand: String
 
     init(_ p: Project) {
-        width = p.width; height = p.height; fps = p.fps; bg = p.bg; codec = p.codec
+        width = p.width; height = p.height; fps = p.fps; bg = p.bg; codec = p.codec; container = p.container
         voicevoxUrl = p.voicevoxUrl; aquestalkCommand = p.aquestalkCommand
     }
 }
@@ -775,6 +776,7 @@ final class ProjectModel: ObservableObject {
                 if !OutputPlan.isProRes(p.codec), w * h >= 3840 * 2160 || !OutputPlan.h264Supports(width: w, height: h) { p.codec = "hevc" }
             }
             if d.codec != original.codec { p.codec = d.codec }
+            if d.container != original.container { p.container = d.container }
             p.fps = FrameRate.canonical(d.fps)
             p.bg = d.bg
             p.voicevoxUrl = d.voicevoxUrl
@@ -829,21 +831,24 @@ final class ProjectModel: ObservableObject {
 
     /// 書き出し(ツールバーのボタンも MC_DEBUG_EXPORT もこれを呼ぶ)。
     /// `preset` があれば、プロジェクトの「写し」にプリセットを当てて書き出す(ドキュメント自体は変えない)。
-    func runExport(to url: URL, preset: ExportPreset? = nil, spec: ExportSpec? = nil, bitrateMbps: Double? = nil, range: ExportRange? = nil, loudness: LoudnessNormalizationSettings = .disabled, subtitleEmbed: SubtitleEmbedSettings = .disabled, audioChannels: ExportAudioChannels = .stereo) async -> ExportOutcome {
+    func runExport(to url: URL, preset: ExportPreset? = nil, spec: ExportSpec? = nil, bitrateMbps: Double? = nil, range: ExportRange? = nil, loudness: LoudnessNormalizationSettings = .disabled, subtitleEmbed: SubtitleEmbedSettings = .disabled, audioChannels: ExportAudioChannels = .stereo, container: OutputContainer? = nil) async -> ExportOutcome {
         guard !directExportBlocked() else { return .failure(ExportError.writerFailed(nil)) }
         // 素材が欠けたまま書き出すと、その部分が静かに抜けるので止める(保存パネルの前にも同じ確認をする)
         if reportMissingMediaForExport() { return .failure(ExportError.writerFailed(nil)) }
         let chosen = spec ?? preset?.spec
-        let exporting = chosen?.apply(to: project) ?? project
-        let plan = OutputPlan.make(width: exporting.width, height: exporting.height, codec: exporting.codec)
+        // 書き出しパネルで選んだコンテナは「現在の設定」のときだけ効く(プリセットは自分の .mp4 が優先)
+        var current = project
+        if chosen == nil, let container { current.container = container }
+        let exporting = chosen?.apply(to: current) ?? current
+        let plan = OutputPlan.make(width: exporting.width, height: exporting.height, codec: exporting.codec, container: exporting.container)
         let isVideo = chosen?.audioOnly != true
         var notices: [String] = []
         if isVideo, plan.error == nil {
             if plan.usesFallbackCodec { notices.append(OutputPlan.fallbackNotice) }
             if let h = OutputPlan.heavyWarning(width: plan.width, height: plan.height, fps: exporting.fps) { notices.append(h) }
         }
-        let snapshot = project
-        let title = (chosen.map { $0.audioOnly ? L10n.t("音声を書き出しています") : String(format: L10n.t("%@ で書き出しています"), $0.name) } ?? (plan.isProRes ? String(format: L10n.t("%@ の .mov を書き出しています"), OutputPlan.codecLabel(plan.codec)) : L10n.t("MP4 を書き出しています")))
+        let snapshot = current
+        let title = (chosen.map { $0.audioOnly ? L10n.t("音声を書き出しています") : String(format: L10n.t("%@ で書き出しています"), $0.name) } ?? (plan.isProRes ? String(format: L10n.t("%@ の .mov を書き出しています"), OutputPlan.codecLabel(plan.codec)) : (plan.container == .mov ? L10n.t("MOV を書き出しています") : L10n.t("MP4 を書き出しています"))))
         return await runJob(title: title, fileName: url.lastPathComponent, notices: notices,
                             success: String(format: L10n.t("%@ に書き出しました"), url.lastPathComponent) + (plan.usesFallbackCodec && isVideo ? "(HEVC)" : ""), result: url) { progress in
             try await ExportJob.run(project: snapshot, preset: preset, spec: spec, bitrateMbps: bitrateMbps, range: range, to: url, loudness: loudness, pluginEffectProviders: AppServices.pluginEffectProviders, vst3Provider: AppServices.vst3EffectProvider, subtitleEmbed: subtitleEmbed, audioChannels: audioChannels, progress: progress)

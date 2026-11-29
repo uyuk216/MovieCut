@@ -34,7 +34,7 @@ func parseFps(_ s: String) -> Double {
 }
 
 /// 書き出して、進み具合(約10%ごと)を stderr、最後に コマ数・秒・実時間比 を stdout に出す。
-func runExport(_ p: Project, to url: URL, preset: ExportPreset? = nil, spec: ExportSpec? = nil, bitrateMbps: Double? = nil, range: ExportRange? = nil, loudness: LoudnessNormalizationSettings = .disabled, subtitleEmbed: SubtitleEmbedSettings = .disabled) async throws {
+func runExport(_ p: Project, to url: URL, preset: ExportPreset? = nil, spec: ExportSpec? = nil, bitrateMbps: Double? = nil, range: ExportRange? = nil, loudness: LoudnessNormalizationSettings = .disabled, subtitleEmbed: SubtitleEmbedSettings = .disabled, containerFollowsOutputExtension: Bool = false) async throws {
     let chosen = spec ?? preset?.spec
     let audioOnly = chosen?.audioOnly ?? false
     let resolved = chosen?.apply(to: p) ?? p
@@ -47,7 +47,7 @@ func runExport(_ p: Project, to url: URL, preset: ExportPreset? = nil, spec: Exp
     }
     var nextMark = 0.1
     let t0 = Date()
-    try await ExportJob.run(project: p, preset: preset, spec: spec, bitrateMbps: bitrateMbps, range: range, to: url, loudness: loudness, vst3Provider: VST3EffectProvider.standard(), subtitleEmbed: subtitleEmbed) { v in
+    try await ExportJob.run(project: p, preset: preset, spec: spec, bitrateMbps: bitrateMbps, range: range, to: url, loudness: loudness, vst3Provider: VST3EffectProvider.standard(), subtitleEmbed: subtitleEmbed, containerFollowsOutputExtension: containerFollowsOutputExtension) { v in
         if v >= nextMark - 1e-9 {
             FileHandle.standardError.write(Data(String(format: "  %3.0f%%\n", v * 100).utf8))
             nextMark = (v * 10 + 1e-9).rounded(.down) / 10 + 0.1
@@ -341,7 +341,8 @@ case "rig-frame" where args.count >= 2:
         }
     } catch { fail("rig-frame: \(error)") }
 case "export" where args.count >= 3:
-    // export <in.mcpjc> <out.mp4|out.m4a> [--loudness [--loudness-target -14]] [--embed-subtitles] [--range a:b|project] [--preset <組み込み名 または保存したプリセット名>] [--bitrate 8(Mbps)] [--size WxH] [--fps 29.97] [--codec h264|hevc|prores422|prores422hq|prores422lt|prores422proxy|prores4444]
+    // export <in.mcpjc> <out.mp4|out.m4a> [--loudness [--loudness-target -14]] [--embed-subtitles] [--range a:b|project] [--preset <組み込み名 または保存したプリセット名>] [--bitrate 8(Mbps)] [--size WxH] [--fps 29.97] [--codec h264|hevc|prores422|prores422hq|prores422lt|prores422proxy|prores4444] [--container mp4|mov]
+    // --container は H.264 / HEVC の入れ物(既定 mp4)。ProRes は常に .mov。プリセットを当てるとプリセット側(mp4)が優先。
     // --embed-subtitles で字幕を MP4 内の字幕トラック(mov_text)として埋め込む(既定は従来どおり埋め込まない。ProRes の .mov では埋め込まない)
     // --preset はプロジェクトの写しに当てるだけ(入力ファイルは変えない)。--size / --codec は、プリセットの前に当てる。
     do {
@@ -349,6 +350,13 @@ case "export" where args.count >= 3:
         if let s = optValue("--size") { let sz = parseSize(s); p = p.scaledForResolution(newWidth: sz.0, newHeight: sz.1) }
         if let f = optValue("--fps") { p.fps = parseFps(f) }
         if let c = optValue("--codec") { guard ["h264", "hevc"].contains(c) || OutputPlan.isProRes(c) else { fail("--codec は h264 / hevc / prores422 / prores422hq / prores422lt / prores422proxy / prores4444(ProRes は .mov に書く)") }; p.codec = c }
+        if let c = optValue("--container") { guard let x = OutputContainer(rawValue: c.lowercased()) else { fail("--container は mp4 か mov(MKV は AVFoundation で書けません)") }; p.container = x }
+        // --container を明示したらそちらを優先(出力先の拡張子と食い違うときは注意を出す)。省略時は出力先の拡張子に合わせる。
+        let containerExplicit = optValue("--container") != nil
+        let outExt = URL(fileURLWithPath: args[2]).pathExtension.lowercased()
+        if containerExplicit, !OutputPlan.isProRes(p.codec), ["mp4", "mov"].contains(outExt), outExt != p.container.rawValue {
+            FileHandle.standardError.write(Data("注意: --container \(p.container.rawValue) を指定したので、出力先が .\(outExt) でも中身は \(p.container.title) になります\n".utf8))
+        }
         if OutputPlan.isProRes(p.codec), !args[2].lowercased().hasSuffix(".mov") { FileHandle.standardError.write(Data("注意: ProRes の出力先は .mov にしてください\n".utf8)) }
         if let b = optValue("--bg") { guard b == Project.transparentBackground || parseHexColor(b) != nil else { fail("--bg は #rrggbb か transparent") }; p.bg = b }
         var preset: ExportPreset?
@@ -382,7 +390,7 @@ case "export" where args.count >= 3:
         }
         let subtitleEmbed: SubtitleEmbedSettings = args.contains("--embed-subtitles") ? .japanese : .disabled
         let range = parseRange(p)
-        try await runExport(p, to: URL(fileURLWithPath: args[2]), preset: preset, spec: spec, bitrateMbps: bitrate, range: range, loudness: loudness, subtitleEmbed: subtitleEmbed)
+        try await runExport(p, to: URL(fileURLWithPath: args[2]), preset: preset, spec: spec, bitrateMbps: bitrate, range: range, loudness: loudness, subtitleEmbed: subtitleEmbed, containerFollowsOutputExtension: !containerExplicit)
     } catch { fail("書き出せませんでした: \(error.localizedDescription)") }
 case "loudness" where args.count >= 2:
     // loudness <project> [--range a:b|project]: 書き出しと同じミックスダウンを BS.1770 で測る(読み取りのみ・自動では音量を変えない)
@@ -398,10 +406,10 @@ case "loudness" where args.count >= 2:
         if let d = r.differenceToYouTube() { print("YouTube 目安(-14 LUFS)との差: \(String(format: "%+.1f", d)) dB(目安だけ。自動では音量を変えません)") }
     } catch { fail("測れませんでした: \(error.localizedDescription)") }
 case "sequence" where args.count >= 2:
-    // sequence <project> --out <dir> [--format png|jpeg] [--name base] [--range a:b|project] [--fps 30] [--size WxH]
+    // sequence <project> --out <dir> [--format png|jpeg|heic|tiff] [--name base] [--range a:b|project] [--fps 30] [--size WxH]
     guard let outPath = optValue("--out") else { fail("--out(出力先のフォルダ)が必要です") }
     let fmt: StillFormat
-    if let f = optValue("--format") { guard let x = StillFormat(cliName: f) else { fail("--format は png か jpeg") }; fmt = x } else { fmt = .png }
+    if let f = optValue("--format") { guard let x = StillFormat(cliName: f) else { fail("--format は png / jpeg / heic / tiff のどれか") }; fmt = x } else { fmt = .png }
     do {
         var p = try Project.load(from: URL(fileURLWithPath: args[1]))
         if let s = optValue("--size") { let sz = parseSize(s); p = p.scaledForResolution(newWidth: sz.0, newHeight: sz.1) }
@@ -992,5 +1000,5 @@ case "smoke":
         try await runExport(p, to: URL(fileURLWithPath: outPath))
     } catch { fail("書き出せませんでした: \(error.localizedDescription)") }
 default:
-    fail("usage:\n  moviecut-cli info <file.ymproj>\n  moviecut-cli new <out.ymproj>\n  moviecut-cli export <in.mcpjc> <out.mp4|out.m4a> [--range a:b|project] [--preset youtube1080|youtube1080p60|youtube4k|short|shorts|tiktok|reels|x720|x1080|light|audio|<保存したプリセット名>] [--bitrate 8(Mbps)] [--size WxH] [--fps 29.97] [--codec h264|hevc|prores422|prores422hq|prores422lt|prores422proxy|prores4444] [--bg #rrggbb|transparent] [--loudness [--loudness-target -14(LUFS)]]\n  moviecut-cli smoke --out <mp4> [--size WxH] [--fps 23.976] [--codec h264|hevc] [--blur] [--tone] [--save-project p.ymproj]\n  moviecut-cli speak (--voicevox <id> [--speed --pitch --intonation --pre --post --pause] | --voice <preset> [--speed]) --text <t> --out <wav>\n  moviecut-cli speakers | deps | script <script.txt> --out <p.ymproj> [--template <既存プロジェクト>] [--clean] [--size WxH] [--fps 29.97] [--bg #rrggbb|transparent] [--char <キャラ名>] [--dict <辞書.txt>] [--pre 0.03] [--post 0.03] [--pause 0.65] [--subtitle-y 0.68]\n  moviecut-cli rig-frame <フォルダ|.psd> --out <png> [--mouth あ|い|う|え|お|open|closed] [--blink] [--pick 眉=2,目=5] [--expr 名前] [--height 1080] [--bench N] [--list]\n  moviecut-cli migrate <旧形式.mcpjc> <出力.mcpjc>   (キャラの立ち絵を立ち絵素材+クリップへ移す)\n  moviecut-cli psd-info <file.psd>\n  moviecut-cli svg-info <file.svg>\n  moviecut-cli midi-info <file.mid>\n  moviecut-cli seq-info <フォルダ>\n  moviecut-cli frame <in.ymproj> --t <sec> --out <png|jpg> [--size WxH] [--bench N]\n  moviecut-cli gif <in.mcpjc> --out <x.gif> [--fps 10] [--width 480] [--range a:b|project]\n  moviecut-cli apng <in.mcpjc> --out <x.png> [--fps 15] [--width 480] [--loop 0] [--bg transparent] [--range a:b|project]\n  moviecut-cli export-ymmp <in.mcpjc> <out.ymmp>\n  moviecut-cli export-web <in.mcpjc> <out.webm|out.mp4|out.webp|out.mov> [--format webm-vp9|webm-av1|mp4-av1|webp|dnxhr-lb|dnxhr-sq|dnxhr-hq|dnxhr-hqx|dnxhr-444] [--range a:b|project] [--crf 32] [--loudness [--loudness-target -14(LUFS)]]\n  moviecut-cli export-pngwav <in.mcpjc> --out <dir> [--name base] [--range a:b|project] [--loudness [--loudness-target -14]]\n  moviecut-cli export-exo <in.mcpjc> <out.exo>\n  moviecut-cli export-fcpxml <in.mcpjc> <out.xml>\n  moviecut-cli export-edl <in.mcpjc> <out.edl>\n  moviecut-cli export-otio <in.mcpjc> <out.otio>\n  moviecut-cli import-fcpxml <in.xml> <out.mcpjc>\n  moviecut-cli import-otio <in.otio> <out.mcpjc>\n  moviecut-cli import-prproj <in.prproj> <out.mcpjc>\n  moviecut-cli sequence <in.mcpjc> --out <dir> [--format png|jpeg] [--name base] [--range a:b|project] [--fps 30] [--size WxH]\n  moviecut-cli addvideo <in.ymproj> <clip.mp4> <out.ymproj>\n  moviecut-cli addimage <in.ymproj> <image.png> <out.ymproj> [--start 0] [--duration 5]\n  moviecut-cli genclips <N> <out.ymproj>\n  moviecut-cli silence <project|media> [--threshold -40] [--min 0.4] [--pad 0.1]\n  moviecut-cli scenes <project|media> [--threshold 0.35] [--interval 0.25] [--min 0.5]\n  moviecut-cli beats <project|media> [--all]\n  moviecut-cli subs <project> --out <x.srt|x.vtt>\n  moviecut-cli subtitle-check <project>\n  moviecut-cli transcribe <media|project> --out <x.srt|x.vtt|x.txt> [--clip 0] [--locale ja-JP] [--engine apple|whisper]\n  moviecut-cli chapters <project> [--color red|orange|yellow|green|blue|purple|gray|teal]\n  moviecut-cli loudness <project> [--range a:b|project]\n  moviecut-cli project-info <project>   (JSON。読み取り専用)\n  moviecut-cli ai script --theme <t> [--chars キャラ1,キャラ3] [--lines 12] --provider-cmd \"claude -p\" [--timeout 120] [--out x.txt] [--show-prompt]")
+    fail("usage:\n  moviecut-cli info <file.ymproj>\n  moviecut-cli new <out.ymproj>\n  moviecut-cli export <in.mcpjc> <out.mp4|out.m4a> [--range a:b|project] [--preset youtube1080|youtube1080p60|youtube4k|short|shorts|tiktok|reels|x720|x1080|light|audio|<保存したプリセット名>] [--bitrate 8(Mbps)] [--size WxH] [--fps 29.97] [--codec h264|hevc|prores422|prores422hq|prores422lt|prores422proxy|prores4444] [--container mp4|mov] [--bg #rrggbb|transparent] [--loudness [--loudness-target -14(LUFS)]]\n  moviecut-cli smoke --out <mp4> [--size WxH] [--fps 23.976] [--codec h264|hevc] [--blur] [--tone] [--save-project p.ymproj]\n  moviecut-cli speak (--voicevox <id> [--speed --pitch --intonation --pre --post --pause] | --voice <preset> [--speed]) --text <t> --out <wav>\n  moviecut-cli speakers | deps | script <script.txt> --out <p.ymproj> [--template <既存プロジェクト>] [--clean] [--size WxH] [--fps 29.97] [--bg #rrggbb|transparent] [--char <キャラ名>] [--dict <辞書.txt>] [--pre 0.03] [--post 0.03] [--pause 0.65] [--subtitle-y 0.68]\n  moviecut-cli rig-frame <フォルダ|.psd> --out <png> [--mouth あ|い|う|え|お|open|closed] [--blink] [--pick 眉=2,目=5] [--expr 名前] [--height 1080] [--bench N] [--list]\n  moviecut-cli migrate <旧形式.mcpjc> <出力.mcpjc>   (キャラの立ち絵を立ち絵素材+クリップへ移す)\n  moviecut-cli psd-info <file.psd>\n  moviecut-cli svg-info <file.svg>\n  moviecut-cli midi-info <file.mid>\n  moviecut-cli seq-info <フォルダ>\n  moviecut-cli frame <in.ymproj> --t <sec> --out <png|jpg> [--size WxH] [--bench N]\n  moviecut-cli gif <in.mcpjc> --out <x.gif> [--fps 10] [--width 480] [--range a:b|project]\n  moviecut-cli apng <in.mcpjc> --out <x.png> [--fps 15] [--width 480] [--loop 0] [--bg transparent] [--range a:b|project]\n  moviecut-cli export-ymmp <in.mcpjc> <out.ymmp>\n  moviecut-cli export-web <in.mcpjc> <out.webm|out.mp4|out.webp|out.mov> [--format webm-vp9|webm-av1|mp4-av1|webp|dnxhr-lb|dnxhr-sq|dnxhr-hq|dnxhr-hqx|dnxhr-444] [--range a:b|project] [--crf 32] [--loudness [--loudness-target -14(LUFS)]]\n  moviecut-cli export-pngwav <in.mcpjc> --out <dir> [--name base] [--range a:b|project] [--loudness [--loudness-target -14]]\n  moviecut-cli export-exo <in.mcpjc> <out.exo>\n  moviecut-cli export-fcpxml <in.mcpjc> <out.xml>\n  moviecut-cli export-edl <in.mcpjc> <out.edl>\n  moviecut-cli export-otio <in.mcpjc> <out.otio>\n  moviecut-cli import-fcpxml <in.xml> <out.mcpjc>\n  moviecut-cli import-otio <in.otio> <out.mcpjc>\n  moviecut-cli import-prproj <in.prproj> <out.mcpjc>\n  moviecut-cli sequence <in.mcpjc> --out <dir> [--format png|jpeg|heic|tiff] [--name base] [--range a:b|project] [--fps 30] [--size WxH]\n  moviecut-cli addvideo <in.ymproj> <clip.mp4> <out.ymproj>\n  moviecut-cli addimage <in.ymproj> <image.png> <out.ymproj> [--start 0] [--duration 5]\n  moviecut-cli genclips <N> <out.ymproj>\n  moviecut-cli silence <project|media> [--threshold -40] [--min 0.4] [--pad 0.1]\n  moviecut-cli scenes <project|media> [--threshold 0.35] [--interval 0.25] [--min 0.5]\n  moviecut-cli beats <project|media> [--all]\n  moviecut-cli subs <project> --out <x.srt|x.vtt>\n  moviecut-cli subtitle-check <project>\n  moviecut-cli transcribe <media|project> --out <x.srt|x.vtt|x.txt> [--clip 0] [--locale ja-JP] [--engine apple|whisper]\n  moviecut-cli chapters <project> [--color red|orange|yellow|green|blue|purple|gray|teal]\n  moviecut-cli loudness <project> [--range a:b|project]\n  moviecut-cli project-info <project>   (JSON。読み取り専用)\n  moviecut-cli ai script --theme <t> [--chars キャラ1,キャラ3] [--lines 12] --provider-cmd \"claude -p\" [--timeout 120] [--out x.txt] [--show-prompt]")
 }

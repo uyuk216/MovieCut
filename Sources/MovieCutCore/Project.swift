@@ -47,6 +47,8 @@ public struct Project: Codable, Equatable {
     /// 書き出し範囲のイン点 / アウト点(秒)。設定したときだけファイルに書く。
     public var rangeIn: Double? = nil
     public var rangeOut: Double? = nil
+    /// H.264 / HEVC のコンテナ("mp4" / "mov")。既定の mp4 のときはファイルに書かない(従来のファイルと完全一致)。ProRes は常に .mov。
+    public var container: OutputContainer = .mp4
     /// 素材の探し直し用の目印(キーは元の素材のパス)。パッケージ保存のときだけ入る。空のときは書かない。
     public var mediaHints: [String: MediaHint] = [:]
     /// 素材のフィンガープリント(キーは元の素材のパス)。再リンクで中身まで確かめるために使う。空のときは書かない(無いプロジェクトもそのまま読める)。
@@ -97,7 +99,7 @@ public struct Project: Codable, Equatable {
     /// 知らないキー(保持して書き戻す)
     public var extra: [String: JSONValue] = [:]
 
-    static let knownKeys: Set<String> = ["formatVersion", "scriptText", "width", "height", "fps", "bg", "codec", "voicevoxUrl", "aquestalkCommand", "characters", "tracks", "markers", "reviewComments", "rangeIn", "rangeOut", "mediaHints", "mediaFingerprints", "proxyLinks", "proxyAssets", "mediaPool", "mediaMetadata", "smartCollections", "targetTrackId", "multicams", "tachies", "readingDictionary", "subtitleY", "scenes", "camera", "transcriptScripts"]
+    static let knownKeys: Set<String> = ["formatVersion", "scriptText", "width", "height", "fps", "bg", "codec", "container", "voicevoxUrl", "aquestalkCommand", "characters", "tracks", "markers", "reviewComments", "rangeIn", "rangeOut", "mediaHints", "mediaFingerprints", "proxyLinks", "proxyAssets", "mediaPool", "mediaMetadata", "smartCollections", "targetTrackId", "multicams", "tachies", "readingDictionary", "subtitleY", "scenes", "camera", "transcriptScripts"]
 
     public init() {}
 
@@ -111,6 +113,7 @@ public struct Project: Codable, Equatable {
         fps = Self.decodeFps(l)
         bg = l.string("bg") ?? bg
         codec = l.string("codec") ?? codec
+        container = OutputContainer(stored: l.string("container"))
         voicevoxUrl = l.string("voicevoxUrl") ?? voicevoxUrl
         aquestalkCommand = l.string("aquestalkCommand") ?? aquestalkCommand
         // Electron 版: 空配列・欠落のときは既定に戻す
@@ -162,6 +165,7 @@ public struct Project: Codable, Equatable {
         if f == f.rounded() { try c.encode(Int(f), forKey: AnyKey("fps")) } else { try c.encode(f, forKey: AnyKey("fps")) }
         try c.encode(bg, forKey: AnyKey("bg"))
         try c.encode(codec, forKey: AnyKey("codec"))
+        if container != .mp4 { try c.encode(container.rawValue, forKey: AnyKey("container")) }
         try c.encode(voicevoxUrl, forKey: AnyKey("voicevoxUrl"))
         try c.encode(aquestalkCommand, forKey: AnyKey("aquestalkCommand"))
         try c.encode(characters, forKey: AnyKey("characters"))

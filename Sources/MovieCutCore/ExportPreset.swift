@@ -53,6 +53,7 @@ public struct ExportSpec: Equatable, Sendable {
         guard !audioOnly else { return project }
         var p = project.scaledForResolution(newWidth: width, newHeight: height)
         p.codec = codec
+        p.container = .mp4   // プリセットが優先: 指定のコンテナは持ち込まない(提案名・実際の中身ともプリセットの .mp4)
         p.fps = fps.resolve(project.fps)
         return p
     }
@@ -145,9 +146,13 @@ public enum ExportJob {
     }
 
     /// `spec`(保存したプリセットなど)があればそれを優先する。`bitrateMbps` は仕様の値より優先する(`--bitrate`)。
-    public static func run(project: Project, preset: ExportPreset?, spec: ExportSpec? = nil, bitrateMbps: Double? = nil, range: ExportRange? = nil, to url: URL, assets: RenderAssets = RenderAssets(), loudness: LoudnessNormalizationSettings = .disabled, pluginEffectProviders: [any VideoEffectProviding] = [], vst3Provider: (any AudioEffectProviding)? = nil, subtitleEmbed: SubtitleEmbedSettings = .disabled, audioChannels: ExportAudioChannels = .stereo, progress: ((Double) -> Void)? = nil) async throws {
+    public static func run(project: Project, preset: ExportPreset?, spec: ExportSpec? = nil, bitrateMbps: Double? = nil, range: ExportRange? = nil, to url: URL, assets: RenderAssets = RenderAssets(), loudness: LoudnessNormalizationSettings = .disabled, pluginEffectProviders: [any VideoEffectProviding] = [], vst3Provider: (any AudioEffectProviding)? = nil, subtitleEmbed: SubtitleEmbedSettings = .disabled, audioChannels: ExportAudioChannels = .stereo, containerFollowsOutputExtension: Bool = false, progress: ((Double) -> Void)? = nil) async throws {
         let chosen = spec ?? preset?.spec
-        let p = chosen?.apply(to: project) ?? project
+        var p = chosen?.apply(to: project) ?? project
+        // 出力先を明示する呼び出し(CLI・自動化)は、拡張子に合わせたコンテナで書く(プリセットの MP4 固定よりも拡張子を優先)。
+        if containerFollowsOutputExtension, chosen?.audioOnly != true {
+            p.container = OutputPlan.container(forOutputURL: url, codec: p.codec, fallback: p.container)
+        }
         let audioOnly = chosen?.audioOnly ?? false
         if audioOnly {
             try await AudioExporter.export(project: p, range: range, to: url, loudness: loudness, vst3Provider: vst3Provider, audioChannels: audioChannels, progress: progress)

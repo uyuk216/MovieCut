@@ -84,16 +84,41 @@ public enum ExportRangeEditing {
 // MARK: - 画像の形式と連番の名前
 
 public enum StillFormat: String, CaseIterable {
-    case png, jpeg
+    case png, jpeg, heic, tiff
 
-    public var fileExtension: String { self == .png ? "png" : "jpg" }
-    public var title: String { self == .png ? "PNG" : "JPEG" }
-    var utType: UTType { self == .png ? .png : .jpeg }
+    public var fileExtension: String {
+        switch self {
+        case .png: return "png"
+        case .jpeg: return "jpg"
+        case .heic: return "heic"
+        case .tiff: return "tiff"
+        }
+    }
+    public var title: String {
+        switch self {
+        case .png: return "PNG"
+        case .jpeg: return "JPEG"
+        case .heic: return "HEIC"
+        case .tiff: return "TIFF"
+        }
+    }
+    var utType: UTType {
+        switch self {
+        case .png: return .png
+        case .jpeg: return .jpeg
+        case .heic: return .heic
+        case .tiff: return .tiff
+        }
+    }
+    /// 保存パネルに渡す、選べる形式の一覧。
+    public static var contentTypes: [UTType] { allCases.map(\.utType) }
 
     public init?(cliName: String) {
         switch cliName.lowercased() {
         case "png": self = .png
         case "jpg", "jpeg": self = .jpeg
+        case "heic": self = .heic
+        case "tif", "tiff": self = .tiff
         default: return nil
         }
     }
@@ -116,8 +141,10 @@ public enum ImageSequenceNaming {
 
 public enum StillExporter {
     public static let jpegQuality = 0.92
+    /// HEIC も JPEG と同じ品質で書く(非可逆の形式は品質を揃える)。
+    public static let heicQuality = jpegQuality
 
-    /// 1 コマを描いて、PNG / JPEG で書く(プロジェクトの解像度・ビューアと同じ `Renderer`)。
+    /// 1 コマを描いて、PNG / JPEG / HEIC / TIFF で書く(プロジェクトの解像度・ビューアと同じ `Renderer`)。
     public static func write(project: Project, assets: RenderAssets = RenderAssets(), at t: Double, format: StillFormat, to url: URL,
                              pluginEffectProviders: [any VideoEffectProviding] = []) throws {
         guard project.width > 0, project.height > 0 else { throw ExportError.noOutputSize(width: project.width, height: project.height) }
@@ -132,6 +159,7 @@ public enum StillExporter {
         }
         var props: [CFString: Any] = [:]
         if format == .jpeg { props[kCGImageDestinationLossyCompressionQuality] = jpegQuality }
+        if format == .heic { props[kCGImageDestinationLossyCompressionQuality] = heicQuality }
         CGImageDestinationAddImage(dest, img, props as CFDictionary)
         guard CGImageDestinationFinalize(dest) else { throw ExportError.writerFailed(nil) }
     }

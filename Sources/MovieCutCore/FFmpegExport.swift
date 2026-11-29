@@ -275,6 +275,15 @@ public enum FFmpegVideoExporter {
     /// 中間 MP4 のビットレート(再エンコード前提なので高め。最終画質は crf で決まる)。
     public static let intermediateBitrate = 40_000_000
 
+    /// 中間ファイル用のプロジェクト。コーデックは H.264(DNxHR は ProRes)、コンテナは MP4 固定
+    /// (プロジェクトが MOV でも中間は MP4。DNxHR の ProRes は `resolvedContainer` で MOV になるので影響しない)。
+    static func intermediateProject(from project: Project, dnxProfile: DNxHRProfile?) -> Project {
+        var p = project
+        p.codec = dnxProfile.map { DNxExport.intermediateCodec(for: $0) } ?? "h264"
+        p.container = .mp4
+        return p
+    }
+
     /// 書き出し。進み具合は中間書き出しが 0〜0.7、変換が 0.7〜1。
     /// `loudness` は通常書き出し(MP4 等)と同じ設定で、中間 MP4 の書き出しにそのまま渡す(F-3)。
     /// 既定は無効 = 従来どおり(中間ファイルに正規化をかけない)。
@@ -313,8 +322,7 @@ public enum FFmpegVideoExporter {
         // DNxHR の中間は ProRes(他の形式は従来どおり H.264 の MP4)。
         // H.264 中間だと HQX / 444 のビット深度・色差が変換前に落ちてしまうため。
         let intermediate = tmpDir.appendingPathComponent(format.dnxProfile == nil ? "intermediate.mp4" : "intermediate.\(DNxExport.intermediateFileExtension)")
-        var intermediateProject = project
-        intermediateProject.codec = format.dnxProfile.map { DNxExport.intermediateCodec(for: $0) } ?? "h264"
+        let intermediateProject = Self.intermediateProject(from: project, dnxProfile: format.dnxProfile)
         try await Exporter(project: intermediateProject, assets: assets, range: range, videoBitrate: intermediateBitrate, loudness: loudness, pluginEffectProviders: pluginEffectProviders, vst3Provider: vst3Provider)
             .export(to: intermediate) { v in progress?(v * 0.7) }
         if Task.isCancelled { throw CancellationError() }
