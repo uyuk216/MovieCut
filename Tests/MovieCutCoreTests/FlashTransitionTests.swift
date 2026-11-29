@@ -161,6 +161,69 @@ final class FlashTransitionTests: XCTestCase {
         XCTAssertEqual(Int(b[centre]) + Int(b[centre + 1]) + Int(b[centre + 2]), 0, accuracy: 4)
     }
 
+    // MARK: カメラ付き・減算ブレンドとの両立(Opus 指摘の回帰)
+
+    func renderProject(_ p: Project, _ t: Double) throws -> [UInt8] {
+        pixels(try XCTUnwrap(Renderer(project: p, assets: RenderAssets()).renderImage(t: t)))
+    }
+
+    func cameraProject(_ clips: [Clip], zoomedIn: Bool) -> Project {
+        var p = Project(); p.width = W; p.height = H; p.bg = "#000000"; p.characters = []
+        var tr = Track(name: "L1"); tr.clips = clips; p.tracks = [tr]
+        var cam = CameraSettings()
+        if zoomedIn { cam.fov = 30; cam.x = 0.6; cam.y = 0.55 } else { cam.fov = 120 }
+        p.camera = cam
+        return p
+    }
+
+    /// カメラ(ズーム+パン)付きでも、dip が 0 を超えた瞬間に絵の位置・大きさが飛ばない。
+    func testDipDoesNotApplyCameraTwice() throws {
+        let green = try solid("g.png", r: 10, g: 200, b: 10, w: 16, h: 9)
+        // dip なし(トランジション無し)と、dip がごく小さい(u=0.9 → 量 0.1)の絵の占める画素を比べる
+        let plain = try renderProject(cameraProject([clip(green, scale: 0.5)], zoomedIn: true), 0.9)
+        let dipped = try renderProject(cameraProject([clip(green, tin: lin(.whiteOut), scale: 0.5)], zoomedIn: true), 0.9)
+        func footprint(_ d: [UInt8]) -> [Bool] { (0..<(d.count / 4)).map { Int(d[$0 * 4 + 1]) > 60 } }
+        let a = footprint(plain), b = footprint(dipped)
+        XCTAssertGreaterThan(a.filter { $0 }.count, 50, "絵が映っている")
+        let diff = zip(a, b).filter { $0 != $1 }.count
+        XCTAssertLessThanOrEqual(diff, 4, "dip の有無で絵の範囲がずれた(画素差 \(diff))")
+    }
+
+    /// カメラで縮小(ズームアウト)して、キャンバスの外へはみ出したクリップ部分にも色が乗る。
+    func testDipColorsPartOutsideCanvasWhenCameraZoomsOut() throws {
+        let red = try solid("r.png", r: 200, g: 30, b: 60)
+        let d = try renderProject(cameraProject([clip(red, tin: lin(.whiteOut), scale: 2)], zoomedIn: false), 0)
+        var white = 0
+        for i in 0..<(d.count / 4) {
+            let r = Int(d[i * 4]), g = Int(d[i * 4 + 1]), bl = Int(d[i * 4 + 2])
+            XCTAssertLessThanOrEqual(max(r, g, bl) - min(r, g, bl), 4, "画素 \(i) に元の赤が残っている (\(r),\(g),\(bl))")
+            if r > 250 { white += 1 }
+        }
+        XCTAssertGreaterThan(white, 100, "白く抜けている")
+    }
+
+    /// 減算ブレンドのクリップでも色へ抜ける。下地 = 灰 200、上 = 灰 100 の減算 → 通常は 200-100+255 → 255(白)。
+    /// ホワイトアウト中心(上が白)は下地そのまま、ブラックアウト中心(上が黒)は白。
+    func testDipWorksWithSubtractBlend() throws {
+        let base = try solid("base.png", r: 60, g: 60, b: 60)
+        let top = try solid("top.png", r: 200, g: 200, b: 200)
+        func center(_ k: TransitionKind?, _ t: Double) throws -> Int {
+            var b = clip(base); b.id = "base"
+            var c = clip(top, tin: k.map { lin($0) }); c.blendMode = .subtract
+            var p = Project(); p.width = W; p.height = H; p.bg = "#000000"; p.characters = []
+            var t1 = Track(name: "L1"); t1.clips = [b]
+            var t2 = Track(name: "L2"); t2.clips = [c]
+            p.tracks = [t1, t2]
+            return Int(try renderProject(p, t)[4 * (W / 2 + W * (H / 2))])
+        }
+        let plain = try center(nil, 0)
+        XCTAssertEqual(plain, 115, accuracy: 3, "減算(dip なし): 60-200+255")
+        XCTAssertEqual(try center(.whiteOut, 0), 60, accuracy: 3, "上が白へ → 下地そのまま")
+        XCTAssertEqual(try center(.blackOut, 0), 255, accuracy: 3, "上が黒へ → 白")
+        let half = try center(.whiteOut, 0.5)
+        XCTAssertGreaterThan(half, 60 + 5); XCTAssertLessThan(half, plain - 5, "中間は白へ寄っている途中")
+    }
+
     // MARK: 種類の登録・保存と復元
 
     func testKindRegistrationAndRoundTrip() throws {
