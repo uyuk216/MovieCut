@@ -193,6 +193,29 @@ extension ProjectModel {
         return true
     }
 
+    /// クリップ ▸ ビートでアニメーション: 選択クリップの範囲のマーカー(拍)から、拍パルス・シェイクのキーを書く。1 回の Undo。
+    /// 拍が無い・付けられないときは何も積まず、理由をステータスに出す。
+    @discardableResult
+    func applyBeatKeyframe(_ preset: BeatKeyframePreset) -> Bool {
+        guard !isLocked, let c = selectedClip else { return false }
+        let beats = BeatKeyframes.markerBeats(in: project, clip: c)
+        var probe = c
+        switch preset.apply(to: &probe, beats: beats) {
+        case .applied: break
+        case .noBeats:
+            statusText = "クリップの範囲にマーカー（拍）がありません。先に「ビートにマーカーを打つ」かマーカーを置いてください"
+            return false
+        case .unsupported:
+            statusText = "画像・動画・文字のクリップを選んでください"
+            return false
+        case .tooManyKeys:
+            statusText = "キーが多すぎます。クリップを短くしてください"
+            return false
+        }
+        setClipProperty({ _ = preset.apply(to: &$0, beats: beats) }, name: preset.undoName, clipId: c.id)
+        return true
+    }
+
     // MARK: タイムラインの菱形(まとめて動かす)
 
     /// 時刻 `from` の全項目のキーを `to`(クリップの頭からの秒)へ動かした Project(ドラッグ中の `updateGesture` 用)。`base` から作り直す。
