@@ -100,6 +100,7 @@ extension AppMenuSpec {
         case .textAnim(let k): return k.isScroll ? "文字クリップを選んでください（字幕はスクロールしません）" : "文字クリップか字幕を選んでください"
         case .toggleVertical: return "文字クリップか字幕を選んでください"
         case .togglePerChar: return "文字クリップか字幕を選び、先に文字アニメーション（スクロール以外）を付けてください"
+        case .splitLayout: return "映像か画像のクリップを選んでください（複数選ぶと、選んだ順にセルへ並びます）"
         case .pip: return "画像か映像のクリップを選んでください"
         case .speed, .toggleReverse: return "速度を変えられるクリップを選んでください"
         case .freezeFrame: return "再生位置が映像クリップの上にありません"
