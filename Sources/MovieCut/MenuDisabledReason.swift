@@ -109,6 +109,8 @@ extension AppMenuSpec {
         case .silenceCut: return "音のあるクリップを選んでください"
         case .scaleDuplicate: return "音のあるクリップを1つ選んでください（ロックされたレイヤー・フリーズは対象外）"
         case .beatPlace: return s.canPitchLayout ? "クリップの位置以降にマーカーがありません（先に「ビートにマーカーを打つ」かマーカーを置いてください）" : "音のあるクリップを1つ選んでください（ロックされたレイヤー・フリーズは対象外）"
+        case .intervalPlace: return "音のあるクリップを1つ選んでください（ロックされたレイヤー・フリーズは対象外）"
+        case .sequencePlace: return s.sequencePlaceVoiceOnly ? "ボイスは量産配置の対象外です（音声・映像・画像などのクリップを選んでください）" : "並べたいクリップを選んでください（ロックされたレイヤーのクリップ・ボイスは使えません）"
         case .beatKeyframe(let p): return s.canAnimatePreset ? (p.needsBeats && !s.hasBeatsInClip ? "クリップの範囲にマーカーがありません（先に「ビートにマーカーを打つ」かマーカーを置いてください）" : "") : "画像・動画・文字のクリップを選んでください"
         case .beatCut(let t):
             if !s.canBeatCut { return "映像・画像・音声のクリップを選んでください" }

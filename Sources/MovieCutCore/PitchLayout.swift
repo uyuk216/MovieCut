@@ -100,26 +100,30 @@ public enum PitchLayout {
     /// 音程は 1 つごとに `pitchStep` 半音ずつ変わる(0 なら同じ音)。上限は `limit`(0 以下 = 全部)。±24 を超える音は後ろを作らない。
     public static func beatPlan(clip c: Clip, times: [Double], pitchStep: Double, limit: Int) -> (steps: [PitchStep], truncated: Int) {
         let cap = limit > 0 ? min(limit, maxCount) : maxCount
-        let ts = Array(times.prefix(cap))
+        var ts = Array(times.prefix(cap))
         let base = c.audioFx?.pitchSemitones ?? 0
+        // 音程の範囲を超える手前までを実際に作る。長さは作る列の中で決める(作らない次の位置までは伸ばさない = 最後は元の長さ)
+        let all = ts.count
+        if let i = ts.indices.first(where: {
+            let total = base + Double($0) * pitchStep
+            return total < AudioFx.pitchRange.lowerBound - 1e-9 || total > AudioFx.pitchRange.upperBound + 1e-9
+        }) { ts = Array(ts.prefix(i)) }
         var steps: [PitchStep] = []
-        var cut = 0
         for (i, t) in ts.enumerated() {
-            let total = base + Double(i) * pitchStep
-            if total < AudioFx.pitchRange.lowerBound - 1e-9 || total > AudioFx.pitchRange.upperBound + 1e-9 { cut = ts.count - i; break }
             let gap = i + 1 < ts.count ? ts[i + 1] - t : c.duration
-            steps.append(PitchStep(start: t, duration: min(c.duration, gap), pitch: total - base))
+            steps.append(PitchStep(start: t, duration: min(c.duration, gap), pitch: Double(i) * pitchStep))
         }
-        return (steps, cut)
+        return (steps, all - ts.count)
     }
 
     // MARK: 反映
 
     /// 計画をプロジェクトに反映する。1 つ目の音は元のクリップ(位置・長さ・音程を変える)、残りは新しいコピー。
     /// 元のクリップのレイヤーで全部が重ならないなら、そのレイヤーの元のクリップの後ろに入れる。
-    /// 塞がっているなら、元のクリップはそのままにして、全部を空いているレイヤー(無ければ一番上に新しいレイヤー)にコピーとして置く。
+    /// 塞がっているなら、元のクリップはそのままにして、全部を空いているレイヤー(無ければ一番上に新しいレイヤー)にコピーとして置く。`keepOriginalOnMove` なら、元のクリップごと空きレイヤーへ移して 1 つ目にし(位置・長さ・音程は `steps[0]`)、複製は 2 つ目から。
     /// 計画が空・ロック・音の無いクリップなら nil。何も変わらなければ nil。
-    public static func apply(in project: Project, clipId: String, steps: [PitchStep], truncated: Int = 0) -> Result? {
+    /// `keepOriginalOnMove`: 塞がっていて別レイヤーに逃がすとき、元のクリップを(逃がし先へ移して)`steps[0]` に合わせ 1 つ目にする(合計が計画の個数になる)。
+    public static func apply(in project: Project, clipId: String, steps: [PitchStep], truncated: Int = 0, keepOriginalOnMove: Bool = false) -> Result? {
         guard !steps.isEmpty, let loc = ClipEditing.locate(clipId, in: project) else { return nil }
         let original = project.tracks[loc.track].clips[loc.index]
         guard supports(original, in: project) else { return nil }
@@ -127,6 +131,7 @@ public enum PitchLayout {
 
         func make(_ s: PitchStep, fresh: Bool) -> Clip {
             var k = fresh ? CompoundEditing.freshIds(original, dropScriptLink: true) : original
+            if fresh { k.group = nil }   // 複製は元のグループに入れない(元をクリックして複製全員が選ばれるのを防ぐ。`ClipEditing.duplicate` と同じ)
             let before = k.audioFx?.pitchSemitones ?? 0
             k.start = s.start
             k.duration = s.duration
@@ -146,13 +151,20 @@ public enum PitchLayout {
             p.tracks[loc.track].clips.insert(contentsOf: newClips, at: loc.index + 1)
         } else {
             moved = true
-            newClips = steps.map { make($0, fresh: true) }
-            let lo = steps.map(\.start).min()!, hi = steps.map(end).max()!
-            if let ti = p.tracks.indices.first(where: { !p.tracks[$0].isLocked && ClipEditing.isFree(p.tracks[$0], start: lo, end: hi) }) {
-                p.tracks[ti].clips.append(contentsOf: newClips)
+            // 逃がすときも元のクリップが 1 つ目: 元ごと移し、位置・長さ・音程を steps[0] に合わせる。複製は 2 つ目から
+            let placed = keepOriginalOnMove ? Array(steps.dropFirst()) : steps
+            if !keepOriginalOnMove && placed.isEmpty { return nil }
+            newClips = placed.map { make($0, fresh: true) }
+            var all = newClips
+            if keepOriginalOnMove { all.insert(make(steps[0], fresh: false), at: 0) }
+            let lo = all.map(\.start).min()!, hi = all.map { $0.start + $0.duration }.max()!
+            let target = p.tracks.indices.first(where: { !p.tracks[$0].isLocked && ClipEditing.isFree(p.tracks[$0], start: lo, end: hi) })
+            if keepOriginalOnMove { p.tracks[loc.track].clips.remove(at: loc.index) }
+            if let ti = target {
+                p.tracks[ti].clips.append(contentsOf: all)
             } else {
                 var t = Track(name: "レイヤー\(p.tracks.count + 1)")
-                t.clips = newClips
+                t.clips = all
                 p.tracks.append(t)
             }
         }

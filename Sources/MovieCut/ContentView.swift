@@ -94,6 +94,8 @@ struct ContentView: View {
         .sheet(isPresented: $model.showDictionarySheet) { ReadingDictionarySheet(model: model) }
         .sheet(isPresented: $model.showScaleSheet) { ScaleDuplicateSheet(model: model) }
         .sheet(isPresented: $model.showBeatPlaceSheet) { BeatPlaceSheet(model: model) }
+        .sheet(isPresented: $model.showIntervalPlaceSheet) { IntervalPlaceSheet(model: model) }
+        .sheet(isPresented: $model.showSequencePlaceSheet) { SequencePlaceSheet(model: model) }
         .sheet(isPresented: $model.showFillerSheet) { FillerCutSheet(model: model) }
         .sheet(isPresented: $model.showRemixSheet) { RemixSheet(model: model) }
         .sheet(isPresented: $model.showTranscriptEditSheet) { TranscriptEditSheet(model: model) }
