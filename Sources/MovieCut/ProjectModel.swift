@@ -326,6 +326,7 @@ final class ProjectModel: ObservableObject {
     var videoCropInitial: (start: Double, end: Double)?
     var sequencePlaceClipIds: Set<String> = []
     @Published var showFillerSheet = false
+    @Published var thumbnailMaker: ThumbnailMakerSession?
     var fillerClipId: String?
     /// 「Remixツール…」のシートと、その対象のクリップ。
     @Published var showRemixSheet = false
