@@ -32,6 +32,33 @@ final class BeatKeyframeTests: XCTestCase {
         XCTAssertNil(c.keyframes["rotation"]); XCTAssertNil(c.keyframes["opacity"])
     }
 
+    /// 拍が開始のごく近く(丸めると 0 になる位置)でも、キーの時刻が重複しない。
+    func testPulseBeatJustAfterStartHasNoDuplicateKeyTimes() {
+        var c = clip()
+        BeatKeyframes.applyPulse(to: &c, beats: [1e-7, 1], options: .init(strength: 0.2, rotationDegrees: 3, opacityDip: 0.3))
+        for key in ["scale", "rotation", "opacity"] {
+            let ts = c.keyframes[key]!.map(\.t)
+            XCTAssertEqual(ts.count, Set(ts).count, "\(key) に重複した時刻")
+            XCTAssertEqual(ts, ts.sorted())
+        }
+        XCTAssertEqual(Animation.value(of: "scale", in: c, at: 0), 1.2, accuracy: 1e-9, "頭の拍が勝つ")
+    }
+
+    /// 速度変更・逆再生でも、拍はタイムライン基準なのでキーは拍に合う。
+    func testPulseKeysAlignOnSpeedChangedAndReversedClips() {
+        for (speed, reverse) in [(2.0, false), (0.5, false), (1.0, true), (2.0, true)] {
+            var c = clip(start: 10, dur: 2)
+            c.speed = speed; c.reverse = reverse
+            let beats = BeatKeyframes.relativeBeats(projectTimes: [10.5, 11, 11.5], clip: c)
+            XCTAssertEqual(beats, [0.5, 1, 1.5])
+            guard case .applied = BeatKeyframes.applyPulse(to: &c, beats: beats, options: .init(strength: 0.2)) else { return XCTFail() }
+            for b in beats {
+                XCTAssertEqual(Animation.value(of: "scale", in: c, at: b), 1.2, accuracy: 1e-9, "speed \(speed) reverse \(reverse) 拍 \(b)")
+            }
+            XCTAssertEqual(Animation.value(of: "scale", in: c, at: 0.25), 1, accuracy: 1e-9)
+        }
+    }
+
     func testPulseStrengthChangesPeak() {
         var a = clip(), b = clip()
         BeatKeyframes.applyPulse(to: &a, beats: [1], options: .init(strength: 0.1))
