@@ -38,9 +38,9 @@ public enum BeatKeyframes {
     }
 
     static func put(_ clip: inout Clip, _ key: String, _ list: [Keyframe]) {
-        clip.keyframes[key] = Animation.normalized(list).map {
-            Keyframe(t: KeyframeEditing.round6($0.t), v: Animation.clamp(key, $0.v, type: clip.type), ease: $0.ease)
-        }
+        // 丸めてから重複を統合する(拍が頭のごく近くだと、丸めて同じ時刻になるため)
+        let rounded = list.map { Keyframe(t: KeyframeEditing.round6($0.t), v: Animation.clamp(key, $0.v, type: clip.type), ease: $0.ease) }
+        clip.keyframes[key] = Animation.normalized(rounded)
     }
 
     // MARK: 拍パルス
