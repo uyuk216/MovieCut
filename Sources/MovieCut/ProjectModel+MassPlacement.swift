@@ -45,11 +45,14 @@ extension ProjectModel {
     /// 選んだクリップを複製して `start`(秒)から並べる。元のクリップは動かさない。全体で 1 回の Undo。
     @discardableResult
     func applySequencePlace(clipIds: Set<String>, start: Double, options: MassPlacement.SequenceOptions) -> Bool {
-        guard !isLocked, let r = MassPlacement.sequence(in: project, clipIds: clipIds, start: start, options: options) else { return false }
+        guard !isLocked else { return false }
+        let skippedVoices = MassPlacement.excludedVoiceCount(in: project, clipIds: clipIds)
+        guard let r = MassPlacement.sequence(in: project, clipIds: clipIds, start: start, options: options) else { return false }
         guard edit(Self.sequencePlaceUndoName, { $0 = r.project }) else { return false }
         if let first = r.newIds.first { setSelection(ClipSelection(ids: Set(r.newIds), primary: first)) }
         var msg = "\(r.newIds.count) 個のクリップを複製して並べました"
         if r.movedToOtherLayer > 0 { msg += "。元のレイヤーが塞がっていた \(r.movedToOtherLayer) 個は別のレイヤーに置きました" }
+        if skippedVoices > 0 { msg += "（ボイス \(skippedVoices) 個は対象外）" }
         statusText = msg
         return true
     }

@@ -115,6 +115,16 @@ final class MassPlacementAppTests: XCTestCase {
         XCTAssertFalse(m.effectiveUndoManager.canUndo)
     }
 
+    /// N2: ボイスが素材から外れたときは、ステータスにその個数を出す(黙って外さない)。
+    func testSequencePlaceStatusMentionsSkippedVoices() {
+        let m = makeModel()
+        XCTAssertTrue(m.applySequencePlace(clipIds: ["a", "v"], start: 10, options: .init(count: 2)))
+        XCTAssertTrue(m.statusText.contains("ボイス 1 個は対象外"), m.statusText)
+        let n = makeModel()
+        XCTAssertTrue(n.applySequencePlace(clipIds: ["a"], start: 10, options: .init(count: 2)))
+        XCTAssertFalse(n.statusText.contains("ボイス"))
+    }
+
     func testLockedLayerAndNothingToDoRefuse() {
         let m = makeModel()
         m.project.tracks[0].locked = true
