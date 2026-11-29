@@ -313,6 +313,11 @@ final class ProjectModel: ObservableObject {
     @Published var showIntervalPlaceSheet = false
     var intervalPlaceClipId: String?
     @Published var showSequencePlaceSheet = false
+    /// 「画像を切り抜いて素材にする…」のシートと、その対象(元の画像・大きさ・初期の範囲)。
+    @Published var showImageCropSheet = false
+    var imageCropSource: URL?
+    var imageCropSize: (width: Int, height: Int) = (0, 0)
+    var imageCropInitial: ImageCrop.PixelRect?
     var sequencePlaceClipIds: Set<String> = []
     @Published var showFillerSheet = false
     var fillerClipId: String?

@@ -64,6 +64,8 @@ public struct DataLocations: Sendable {
     public var exportPresets: URL { root.appendingPathComponent("export-presets.json") }
     public var recovery: URL { root.appendingPathComponent("Recovery", isDirectory: true) }
     public var qrCodes: URL { root.appendingPathComponent("QRCodes", isDirectory: true) }
+    /// 画像の切り抜き(X1)で書き出した画像の置き場所。
+    public var imageCrops: URL { root.appendingPathComponent("ImageCrops", isDirectory: true) }
     public var aiImages: URL { root.appendingPathComponent("AIImages", isDirectory: true) }
     /// 生成メディア(API)で作った動画・音声・音楽の置き場所(画像は従来どおり `aiImages`)。
     public var generatedMedia: URL { root.appendingPathComponent("GeneratedMedia", isDirectory: true) }
@@ -82,7 +84,7 @@ public struct DataLocations: Sendable {
 
     /// 版が持つフォルダ・ファイルの全部(重なり検査・説明用)。
     public var allPaths: [URL] {
-        [fonts, proxies, voices, templates, exportPresets, recovery, qrCodes, aiImages, generatedMedia, psdCache, cutouts, versions, builtinMedia, inputCache, transcriptCache, shortcutsInbox]
+        [fonts, proxies, voices, templates, exportPresets, recovery, qrCodes, imageCrops, aiImages, generatedMedia, psdCache, cutouts, versions, builtinMedia, inputCache, transcriptCache, shortcutsInbox]
     }
 
     /// 設定(UserDefaults)の置き場。personal は従来の `.standard`。

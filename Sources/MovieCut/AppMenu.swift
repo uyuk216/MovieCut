@@ -156,6 +156,8 @@ enum MenuCommand: Hashable {
     case sceneSplit
     // ビートにマーカーを打つ(選んでいる音のクリップ。ショートカットは持たない)
     case beatMarkers, scaleDuplicate, beatPlace, intervalPlace, sequencePlace
+    // 画像の切り抜き(静止画クリップの一部を新しい素材にする。ショートカットは持たない)
+    case imageCrop
     // Remixツール(選んでいる音楽クリップを目標尺へつなぎ直す。ショートカットは持たない)
     case remix
     // 手ぶれ補正の切り替え(映像クリップ。ショートカットは持たない)
@@ -453,6 +455,7 @@ struct MenuState: Equatable {
     var canAudioAutoSync = false     // 動画 1 つと音声 1 つを選んでいる(音で自動同期できる)
     var canPitchLayout = false       // 音程を変えて並べられるクリップ(音のある・ロックでない)を選んでいる
     var canIntervalPlace = false     // 等間隔に並べられる(音のある・ロックでないクリップを 1 つ選んでいる)
+    var canImageCrop = false         // 切り抜ける静止画クリップを 1 つ選んでいる
     var canSequencePlace = false     // 複数素材の一括配置に使えるクリップ(ロックでない・長さがある・ボイスでない)を選んでいる
     var sequencePlaceVoiceOnly = false // 選んでいるのがボイスだけ(量産配置の対象外。無効理由の出し分け用)
     var canBeatPlace = false         // 上に加えて、クリップの位置以降にマーカーがある
@@ -536,6 +539,7 @@ struct MenuState: Equatable {
         canMakeProxies = !m.videoSourcePaths.isEmpty
         selectionCount = m.selectedClipIDs.count
         canSplitLayout = !SplitLayout.orderedTargets(in: m.project, clipIds: LayerEditing.editableIds(m.selectedClipIDs, in: m.project)).isEmpty
+        canImageCrop = m.imageCropTarget != nil
         canSequencePlace = !MassPlacement.materials(in: m.project, clipIds: m.selectedClipIDs).isEmpty
         sequencePlaceVoiceOnly = !canSequencePlace && m.selectedClipIDs.contains { id in m.project.allClips.contains { $0.id == id && $0.type == .voice } }
         splitLayoutLockedOut = !canSplitLayout && !SplitLayout.orderedTargets(in: m.project, clipIds: m.selectedClipIDs).isEmpty
@@ -1623,6 +1627,10 @@ enum AppMenuSpec {
     static func scaleDuplicateItem(_ s: MenuState) -> MenuItemSpec {
         MenuItemSpec(command: .scaleDuplicate, title: "選択クリップを音階で複製…", shortcut: nil, enabled: s.canEdit && s.canPitchLayout, checked: nil, hint: "音MAD")
     }
+    /// クリップ ▸ 画像を切り抜いて素材にする…(X1。静止画クリップの範囲を数値で決め、新しい画像として素材に取り込む。1 回の Undo)。
+    static func imageCropItem(_ s: MenuState) -> MenuItemSpec {
+        MenuItemSpec(command: .imageCrop, title: "画像を切り抜いて素材にする…", shortcut: nil, enabled: s.canEdit && s.canImageCrop, checked: nil, hint: "音MAD")
+    }
     /// クリップ ▸ 等間隔にクリップを並べる…(T3。秒・コマ・マーカーおきで N 個。1 回の Undo。ショートカットは持たない)。
     static func intervalPlaceItem(_ s: MenuState) -> MenuItemSpec {
         MenuItemSpec(command: .intervalPlace, title: "等間隔にクリップを並べる…", shortcut: nil, enabled: s.canEdit && s.canIntervalPlace, checked: nil, hint: "音MAD")
@@ -1758,7 +1766,7 @@ enum AppMenuSpec {
 
     /// 私たちが足す項目すべて(重複するショートカットが無いかの確認用)。
     static func all(_ s: MenuState) -> [MenuItemSpec] {
-        [about, checkForUpdates, settings(s), videoSettings(s)] + file(s) + recentItems(s) + [recentClear(s), welcomeToggle(s)] + mediaSubtitleItems(s) + chapterColorItems(s) + [ aiScript(s), aiSettings(s), textGenerationSettingsItem(s), imageGenerationSettingsItem(s), aiChapters(s), aiTitles(s), exportCurrent(s)] + rangeItems(s) + imageExportItems(s) + [gifExport(s), apngExport(s), ymmpExport(s), webVideoExport(s), pngWavExport(s), exoExport(s), fcpXmlExport(s), edlExport(s), otioExport(s), otioImport(s)] + pluginExportItems(s) + exportPresets(s, custom: CustomExportPresetStore.load(from: CustomExportPresetStore.defaultURL())) + exportQueueItems(s) + [loudnessItem(s), trackMixerItem(s), clipListItem(s), noteListItem(s)] + scriptStoryboardItems(s) + scriptCSVItems(s) + [makeProxies(s), manageProxiesItem(s)] + [] + clipMenu(s).flatMap { $0 } + multicamItems(s) + keyframeItems(s) + animationItems(s) + beatKeyframeItems(s) + beatCutItems(s) + transitionKindItems(s, edge: .in) + transitionKindItems(s, edge: .out) + transitionActions(s) + transitionQuick(s) + effectKindItems(s) + pluginEffectItems(s) + effectPresetItems(s) + effectActions(s) + faceBlurItems(s) + textStyleItems(s) + textStyleAllItems(s) + textAnimItems(s) + [textVerticalItem(s), textPerCharItem(s), textCounterItem(s), dictionaryItem(s), scriptTableItem(s), dialogueSuggestionsItem(s), aiRoughCutItem(s), saveItemTemplateItem(s)] + itemTemplateApplyItems(s) + itemTemplateCreateItems(s) + pipItems(s) + splitLayoutItems(s) + speedItems(s) + [freezeFrameItem(s)] + audioItems(s) + [sceneSplitItem(s), silenceCutItem(s)] + rangeDeleteItems(s) + [audioAutoSyncItem(s), beatMarkersItem(s), remixItem(s), scaleDuplicateItem(s), beatPlaceItem(s), intervalPlaceItem(s), sequencePlaceItem(s), fillerCutItem(s), transcriptEditItem(s), speakerDiarizationItem(s), lutLoadItem(s), colorTransferItem(s), autoWhiteBalanceItem(s)] + editAdd(s) + clipboardItems(s) + [findReplace(s)] + layerItems(s) + [layerDeleteItem(s)] + layerHeightItems(s) + playback(s) + trimLoopWidthItems(s)
+        [about, checkForUpdates, settings(s), videoSettings(s)] + file(s) + recentItems(s) + [recentClear(s), welcomeToggle(s)] + mediaSubtitleItems(s) + chapterColorItems(s) + [ aiScript(s), aiSettings(s), textGenerationSettingsItem(s), imageGenerationSettingsItem(s), aiChapters(s), aiTitles(s), exportCurrent(s)] + rangeItems(s) + imageExportItems(s) + [gifExport(s), apngExport(s), ymmpExport(s), webVideoExport(s), pngWavExport(s), exoExport(s), fcpXmlExport(s), edlExport(s), otioExport(s), otioImport(s)] + pluginExportItems(s) + exportPresets(s, custom: CustomExportPresetStore.load(from: CustomExportPresetStore.defaultURL())) + exportQueueItems(s) + [loudnessItem(s), trackMixerItem(s), clipListItem(s), noteListItem(s)] + scriptStoryboardItems(s) + scriptCSVItems(s) + [makeProxies(s), manageProxiesItem(s)] + [] + clipMenu(s).flatMap { $0 } + multicamItems(s) + keyframeItems(s) + animationItems(s) + beatKeyframeItems(s) + beatCutItems(s) + transitionKindItems(s, edge: .in) + transitionKindItems(s, edge: .out) + transitionActions(s) + transitionQuick(s) + effectKindItems(s) + pluginEffectItems(s) + effectPresetItems(s) + effectActions(s) + faceBlurItems(s) + textStyleItems(s) + textStyleAllItems(s) + textAnimItems(s) + [textVerticalItem(s), textPerCharItem(s), textCounterItem(s), dictionaryItem(s), scriptTableItem(s), dialogueSuggestionsItem(s), aiRoughCutItem(s), saveItemTemplateItem(s)] + itemTemplateApplyItems(s) + itemTemplateCreateItems(s) + pipItems(s) + splitLayoutItems(s) + speedItems(s) + [freezeFrameItem(s)] + audioItems(s) + [sceneSplitItem(s), silenceCutItem(s)] + rangeDeleteItems(s) + [audioAutoSyncItem(s), beatMarkersItem(s), remixItem(s), scaleDuplicateItem(s), beatPlaceItem(s), intervalPlaceItem(s), sequencePlaceItem(s), imageCropItem(s), fillerCutItem(s), transcriptEditItem(s), speakerDiarizationItem(s), lutLoadItem(s), colorTransferItem(s), autoWhiteBalanceItem(s)] + editAdd(s) + clipboardItems(s) + [findReplace(s)] + layerItems(s) + [layerDeleteItem(s)] + layerHeightItems(s) + playback(s) + trimLoopWidthItems(s)
             + gotoEnds(s) + gotoNeighbours(s) + [gotoTime(s)] + markerItems(s) + markerColorItems(s) + markerList(s) + reviewCommentItems(s) + reviewCommentList(s)
             + zoom(s) + resolutions(s) + recentResolutions(s) + [customResolution(s), swapResolution(s)] + fpsItems(s) + recentFpsItems(s) + [customFps(s)] + codecItems(s) + backgroundItems(s)
             + dockPanels(s) + dockLayouts(s) + previewBackgroundItems(s) + previewTierItems(s) + [previewGuidesVisibilityItem(s)] + guideItems(s) + [previewSnapItem(s), previewProxy(s), proxyAutoCreateItem(s), fullScreen(s)] + help.flatMap { $0 }
@@ -2042,6 +2050,7 @@ enum AppMenu {
             case .beatPlace: m.openBeatPlaceSheet()
             case .intervalPlace: m.openIntervalPlaceSheet()
             case .sequencePlace: m.openSequencePlaceSheet()
+            case .imageCrop: m.openImageCropSheet()
             case .fillerCut: m.openFillerSheet()
             case .transcriptEdit: m.openTranscriptEditSheet()
             case .speakerDiarization: m.openDiarizationSheet()
