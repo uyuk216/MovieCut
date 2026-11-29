@@ -435,7 +435,8 @@ struct MenuState: Equatable {
     var perCharInterval: Double?     // 1 文字ずつ動かす間隔(無ければ nil)
     var textAnimKind: TextAnimKind = .none
     var hasCounter = false           // 選択中の文字クリップにカウントダウンが付いている
-    var canSplitLayout = false       // 選んでいるクリップに映像・画像がある(画面分割)
+    var canSplitLayout = false       // ロックされていない映像・画像を選んでいる(画面分割。モデル側の対象判定と同じ)
+    var splitLayoutLockedOut = false // 映像・画像は選んでいるが、すべてロックされたレイヤー上(無効理由の出し分け用)
     var canPip = false               // 映像に見える素材(画像・動画・文字)を選んでいる
     var textStyleChoices: [TextStyleChoice] = []
     struct TextStyleChoice: Equatable { var id: String; var name: String; var builtin: Bool }
@@ -531,7 +532,8 @@ struct MenuState: Equatable {
         hasTextClips = m.project.allClips.contains { $0.type == .text }
         canMakeProxies = !m.videoSourcePaths.isEmpty
         selectionCount = m.selectedClipIDs.count
-        canSplitLayout = !SplitLayout.orderedTargets(in: m.project, clipIds: m.selectedClipIDs).isEmpty
+        canSplitLayout = !SplitLayout.orderedTargets(in: m.project, clipIds: LayerEditing.editableIds(m.selectedClipIDs, in: m.project)).isEmpty
+        splitLayoutLockedOut = !canSplitLayout && !SplitLayout.orderedTargets(in: m.project, clipIds: m.selectedClipIDs).isEmpty
         canPasteClips = m.canPasteClips
         hasClips = !m.project.allClips.isEmpty
         hasNotes = m.project.allClips.contains { $0.note != nil }
@@ -1465,7 +1467,7 @@ enum AppMenuSpec {
         PipCorner.allCases.map { MenuItemSpec(command: .pip($0), title: $0.label, shortcut: nil, enabled: s.canEdit && s.canPip, checked: nil) }
     }
 
-    /// クリップ ▸ 画面分割: 余白なし(上段)と余白あり(下段)。複数選んだ映像・画像を選択順にセルへ。1 回の Undo。
+    /// クリップ ▸ 画面分割: 余白なし(上段)と余白あり(下段)。複数選んだ映像・画像を、トラック番号→開始時刻の順にセルへ(選択順ではない)。1 回の Undo。
     static func splitLayoutItems(_ s: MenuState) -> [MenuItemSpec] {
         [false, true].flatMap { gap in
             SplitPreset.allCases.map {

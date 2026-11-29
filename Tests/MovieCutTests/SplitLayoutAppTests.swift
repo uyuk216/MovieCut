@@ -55,4 +55,29 @@ final class SplitLayoutAppTests: XCTestCase {
         s.canSplitLayout = false
         XCTAssertTrue(AppMenuSpec.splitLayoutItems(s).allSatisfy { !$0.enabled })
     }
+
+    /// ロックされたレイヤーの映像だけを選んだときは、モデル側(ロックを除く)と同じく無効になり、理由もロックと分かる。
+    func testMenuDisabledWhenOnlyLockedVideoSelected() {
+        let m = makeModel()
+        m.project.tracks[0].locked = true
+        m.setSelection(ClipSelection(ids: ["a"], primary: "a"))
+        let s = MenuState(model: m)
+        XCTAssertFalse(s.canSplitLayout)
+        let spec = AppMenuSpec.splitLayoutItems(s)[0]
+        XCTAssertFalse(spec.enabled)
+        XCTAssertTrue(AppMenuSpec.disabledReason(for: spec, state: s)?.contains("ロック") ?? false)
+    }
+
+    /// ロック映像 + 非ロック音声: 「映像か画像を選んで」ではなくロックが原因と分かる文言になる。
+    func testMenuReasonMentionsLockWhenLockedVideoAndUnlockedAudio() {
+        let m = makeModel()
+        var t2 = Track(); var au = Clip(); au.id = "au"; au.type = .audio; au.src = "/tmp/x.wav"; au.start = 0; au.duration = 3
+        t2.clips = [au]
+        m.project.tracks.append(t2)
+        m.project.tracks[0].locked = true
+        m.setSelection(ClipSelection(ids: ["a", "au"], primary: "a"))
+        let s = MenuState(model: m)
+        XCTAssertFalse(s.canSplitLayout)
+        XCTAssertTrue(AppMenuSpec.disabledReason(for: AppMenuSpec.splitLayoutItems(s)[0], state: s)?.contains("ロック") ?? false)
+    }
 }
