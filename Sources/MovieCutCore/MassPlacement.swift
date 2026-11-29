@@ -40,7 +40,7 @@ public enum MassPlacement {
         return s >= minSeconds ? s : nil
     }
 
-    /// 等間隔に並べる計画。1 つ目はクリップの今の位置。個数は `maxCount` までに抑える。
+    /// 等間隔に並べる計画。1 つ目は、`seconds`/`frames` ならクリップの今の位置、`markers` ならクリップの頭以降の最初のマーカー(拍の位置に合わせる)。個数は `maxCount` までに抑える。
     /// `seconds`/`frames`: 開始から `value` 秒(コマ)ごと。`markers`: クリップの位置以降のマーカーを `value` 個おき(1 = 毎拍)に使う。
     /// 各クリップの長さは次との間隔を超えない(重ならない)。最後は元の長さ。音程は 1 つごとに `pitchStep` 半音(±24 を超えたら後ろは作らない)。
     public static func intervalPlan(clip c: Clip, in project: Project, value: Double, unit: IntervalUnit, count: Int,
@@ -59,6 +59,12 @@ public enum MassPlacement {
             times = (0..<n).map { c.start + Double($0) * gap }
         }
         return PitchLayout.beatPlan(clip: c, times: times, pitchStep: pitchStep, limit: n)
+    }
+
+    /// 等間隔の計画を反映する。元のクリップが 1 つ目で、合計が計画の個数。
+    /// 元のレイヤーが塞がっていて別レイヤーに逃がすときは、元のクリップを動かさず 1 つ目として残し、複製は 2 つ目から(1 つ目が同じ時刻に二重にならない)。
+    public static func applyInterval(in project: Project, clipId: String, plan: (steps: [PitchStep], truncated: Int)) -> PitchLayout.Result? {
+        PitchLayout.apply(in: project, clipId: clipId, steps: plan.steps, truncated: plan.truncated, keepOriginalOnMove: true)
     }
 
     // MARK: 複数素材
@@ -92,12 +98,13 @@ public enum MassPlacement {
         public var movedToOtherLayer: Int
     }
 
-    /// 素材にできるクリップ(ロックされていない・長さがある)だけを、時間順に。
+    /// 素材にできるクリップ(ロックされていない・長さがある・ボイスでない)だけを、時間順に。
+    /// ボイスは対象外: ボイス入りのレイヤーは塞がり扱い(`ClipEditing.isFree`)なので、複製が 1 個ごとに新しいレイヤーへ逃げてしまう。
     public static func materials(in project: Project, clipIds: Set<String>) -> [Clip] {
         let ids = LayerEditing.editableIds(clipIds, in: project)
         var order: [(c: Clip, track: Int, index: Int)] = []
         for (ti, tr) in project.tracks.enumerated() {
-            for (ci, c) in tr.clips.enumerated() where ids.contains(c.id) && c.duration > 0 { order.append((c, ti, ci)) }
+            for (ci, c) in tr.clips.enumerated() where ids.contains(c.id) && c.duration > 0 && c.type != .voice { order.append((c, ti, ci)) }
         }
         order.sort { a, b in
             if a.c.start != b.c.start { return a.c.start < b.c.start }
@@ -148,6 +155,7 @@ public enum MassPlacement {
         var moved = 0
         for src in picked {
             var k = CompoundEditing.freshIds(src, dropScriptLink: true)
+            k.group = nil   // 複製は元のグループに入れない(元をクリックして複製全員が選ばれるのを防ぐ)
             var dur = fittedDuration(src, length: options.length)
             if let st = options.step { dur = min(dur, st) }
             k.start = cursor

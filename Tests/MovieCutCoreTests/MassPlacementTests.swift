@@ -163,4 +163,65 @@ final class MassPlacementTests: XCTestCase {
         XCTAssertEqual(r.movedToOtherLayer, 2)
         XCTAssertEqual(r.project.tracks[0].clips.count, 2, "元のレイヤーは増えない")
     }
+
+    // MARK: Opus 指摘の回帰
+
+    /// 指摘1: 複製は元のクリップのグループに入れない(元をクリックして複製全員が選ばれるのを防ぐ)。
+    func testSequenceCopiesDoNotJoinSourceGroup() {
+        var a = clip("a", start: 0, dur: 1); a.group = "g1"
+        var b = clip("b", start: 3, dur: 1); b.group = "g1"
+        let p = project([a, b])
+        let r = MassPlacement.sequence(in: p, clipIds: ["a", "b"], start: 20, options: .init(count: 4))!
+        for id in r.newIds { XCTAssertNil(r.project.allClips.first { $0.id == id }!.group, "複製はグループなし") }
+        XCTAssertEqual(r.project.allClips.first { $0.id == "a" }!.group, "g1", "元のグループは変えない")
+    }
+
+    func testIntervalCopiesDoNotJoinSourceGroup() {
+        var c = clip("a", start: 0, dur: 0.25); c.group = "g1"
+        let p = project([c])
+        let plan = MassPlacement.intervalPlan(clip: c, in: p, value: 0.5, unit: .seconds, count: 4)
+        let r = PitchLayout.apply(in: p, clipId: "a", steps: plan.steps)!
+        for id in r.newIds { XCTAssertNil(r.project.allClips.first { $0.id == id }!.group) }
+        XCTAssertEqual(r.project.allClips.first { $0.id == "a" }!.group, "g1")
+    }
+
+    /// 指摘2: ボイスは量産配置の素材にしない(ボイスのレイヤーは塞がり扱いで 1 個ごとにレイヤーが増えるため)。
+    func testMaterialsExcludeVoiceClips() {
+        let p = project([clip("a", start: 0, dur: 1), clip("v", start: 5, dur: 1, type: .voice)])
+        XCTAssertEqual(MassPlacement.materials(in: p, clipIds: ["a", "v"]).map(\.id), ["a"])
+        XCTAssertTrue(MassPlacement.materials(in: p, clipIds: ["v"]).isEmpty, "ボイスだけなら対象なし(メニュー無効)")
+        XCTAssertNil(MassPlacement.sequence(in: p, clipIds: ["v"], start: 0, options: .init(count: 8)))
+    }
+
+    /// 指摘3: 元のレイヤーが塞がっていて逃がすとき、元のクリップを 1 つ目とし、合計が N 個(元 + 複製 N−1)。
+    func testIntervalBlockedLayerKeepsOriginalAsFirstAndTotalsN() {
+        let c = clip("a", start: 0, dur: 0.5)
+        var p = project([c, clip("b", start: 1, dur: 0.5)])
+        p.tracks[0].clips.sort { $0.start < $1.start }
+        let plan = MassPlacement.intervalPlan(clip: c, in: p, value: 1, unit: .seconds, count: 3)
+        let r = MassPlacement.applyInterval(in: p, clipId: "a", plan: plan)!
+        XCTAssertTrue(r.movedToOtherLayer)
+        XCTAssertEqual(r.newIds.count, 2, "複製は N−1 個")
+        XCTAssertEqual(starts(r.project, track: 1), [1, 2], "step[0] は置かない(元のクリップが 1 つ目)")
+        XCTAssertEqual(r.project.allClips.filter { $0.src == "a.wav" }.count, 3, "合計 N 個")
+        XCTAssertEqual(r.project.allClips.filter { $0.src == "a.wav" && $0.start == 0 }.count, 1, "0 秒は二重にならない")
+    }
+
+    func testIntervalInPlaceStillUsesOriginalAsFirst() {
+        let c = clip("a", start: 0, dur: 0.25)
+        let p = project([c])
+        let plan = MassPlacement.intervalPlan(clip: c, in: p, value: 0.5, unit: .seconds, count: 4)
+        let r = MassPlacement.applyInterval(in: p, clipId: "a", plan: plan)!
+        XCTAssertFalse(r.movedToOtherLayer)
+        XCTAssertEqual(starts(r.project), [0, 0.5, 1, 1.5])
+    }
+
+    /// 指摘5: 音程の範囲で途中が切れても、実際に作った最後のクリップは元の長さ。
+    func testBeatPlanLastCreatedClipKeepsOriginalLengthWhenTruncated() {
+        let c = clip("a", start: 0, dur: 0.5)
+        let plan = MassPlacement.intervalPlan(clip: c, in: project([c]), value: 0.1, unit: .seconds, count: 4, pitchStep: 12)
+        XCTAssertEqual(plan.steps.map(\.pitch), [0, 12, 24])
+        XCTAssertEqual(plan.truncated, 1)
+        XCTAssertEqual(plan.steps.map(\.duration), [0.1, 0.1, 0.5], "最後は元の長さ")
+    }
 }
