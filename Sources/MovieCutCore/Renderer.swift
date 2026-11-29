@@ -32,6 +32,8 @@ struct ClipPose {
     var pixelate = 0.0
     /// トランジションの境界ぼかしの帯(0〜0.5)。
     var feather = 0.0
+    /// トランジションの「色へ抜ける」量(クリップ自身の画素を白/黒へ寄せる)。
+    var dip: TransitionDip?
 
     init(_ c: Clip, at t: Double) {
         if c.keyframes.isEmpty {
@@ -57,6 +59,7 @@ struct ClipPose {
         pixelate = max(pixelate, s.pixelateAdd)
         feather = max(feather, s.feather)
         transitionMoves = s.movesGeometry
+        dip = s.dip
     }
 
     /// 回転・反転が無い(切り抜きは絵そのものを切るので関係ない)。文字は拡大・切り抜きも「無し」のとき。
@@ -212,7 +215,9 @@ public struct Renderer {
                         }
                     }
                     // 減算だけは CGContext にモードが無いので、台紙を分けて画素合成する(他のモード・未設定は従来どおり)
-                    if c.blendMode == .subtract {
+                    if let dip = pose.dip, dip.amount > 0, c.blendMode != .subtract {
+                        drawDippedClip(c, pose: pose, mask: mask, dip: dip, t: t, ctx: ctx, W: W, H: H)
+                    } else if c.blendMode == .subtract {
                         drawSubtractClip(c, pose: pose, mask: mask, t: t, ctx: ctx, W: W, H: H)
                     } else {
                         if let m = mask {
@@ -342,6 +347,28 @@ public struct Renderer {
             ctx.restoreGState()
         }
         if featherActive { ctx.restoreGState() }
+    }
+
+    /// 色へ抜けるトランジション: クリップだけを透明な台紙へ描き、自身の不透明な部分を白/黒へ寄せてから本物の ctx へ重ねる。
+    /// 透明な部分は透明のまま(sourceAtop)。マスクとブレンドモードは台紙を重ねる側へ付ける。
+    func drawDippedClip(_ c: Clip, pose: ClipPose, mask: TransitionMask?, dip: TransitionDip, t: Double, ctx: CGContext, W: Double, H: Double) {
+        let cw = ctx.width, ch = ctx.height
+        guard cw > 0, ch > 0, let layer = Renderer.makeContext(width: cw, height: ch) else { return }
+        layer.concatenate(ctx.ctm)
+        layer.interpolationQuality = .high
+        drawClipStack(c, pose: pose, mask: nil, t: t, ctx: layer, W: W, H: H, layerSourceOver: true)
+        let a = CGFloat(min(max(dip.amount, 0), 1)), v: CGFloat = dip.white ? 1 : 0
+        layer.saveGState()
+        layer.setBlendMode(.sourceAtop)
+        layer.setFillColor(CGColor(srgbRed: v, green: v, blue: v, alpha: a))
+        layer.fill(CGRect(x: 0, y: 0, width: W, height: H))
+        layer.restoreGState()
+        guard let image = layer.makeImage() else { return }
+        ctx.saveGState()
+        if let m = mask { clip(ctx, mask: m, W: W, H: H) }
+        if let blendMode = c.blendMode { ctx.setBlendMode(blendMode.cgBlendMode) }
+        drawCG(ctx, image, CGRect(x: 0, y: 0, width: W, height: H))
+        ctx.restoreGState()
     }
 
     /// 減算ブレンド: CGContext に減算が無いため、(1) このクリップだけを透明な台紙へ通常合成で描き、
