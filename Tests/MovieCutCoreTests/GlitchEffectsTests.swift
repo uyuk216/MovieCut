@@ -132,7 +132,7 @@ final class GlitchEffectsTests: XCTestCase {
         let rgb = [ResolvedEffect(kind: .rgbShift, values: ["amount": 10, "direction": 0], color: "#000000")]
         XCTAssertEqual(EffectPipeline.margin(of: rgb, scale: 2), 20, accuracy: 1e-9)
         let gl = [ResolvedEffect(kind: .glitch, values: ["amount": 8, "bands": 6, "seed": 1, "fixed": 0], color: "#000000")]
-        XCTAssertEqual(EffectPipeline.margin(of: gl, scale: 2), 16, accuracy: 1e-9)
+        XCTAssertEqual(EffectPipeline.margin(of: gl, scale: 2), 17, accuracy: 1e-9, "(8*2).rounded() + 1(帯ずれの丸めの余裕)")
     }
 
     func testRGBShiftKeepsFringeOutsideTransparentShape() {
@@ -151,6 +151,41 @@ final class GlitchEffectsTests: XCTestCase {
         // 赤だけの縁は、半透明の赤(premultiplied で r=128, a=128)。
         XCTAssertLessThanOrEqual(abs(ch(o, 27, 15, 0) - 128), 2); XCTAssertLessThanOrEqual(abs(ch(o, 27, 15, 3) - 128), 2)
         XCTAssertLessThanOrEqual(ch(o, 27, 15, 1), 1)
+    }
+
+    /// 透明な背景に、色付き(r,g,b 不透明)の正方形(x 15..<25, y 10..<20)を置いた絵。
+    func coloredSquareImage(r: UInt8, g: UInt8, b: UInt8) -> CGImage {
+        var d = [UInt8](repeating: 0, count: Self.w * Self.h * 4)
+        for y in 10..<20 { for x in 15..<25 { let i = (y * Self.w + x) * 4; d[i] = r; d[i + 1] = g; d[i + 2] = b; d[i + 3] = 255 } }
+        let ctx = CGContext(data: &d, width: Self.w, height: Self.h, bitsPerComponent: 8, bytesPerRow: Self.w * 4,
+                            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        return ctx.makeImage()!
+    }
+
+    func testRGBShiftRedShapeHasNoBlackFringe() {
+        let o = runOn(coloredSquareImage(r: 255, g: 0, b: 0), .rgbShift, ["amount": 4, "direction": 0])
+        // 青がずれる左外(x=12)は、青チャンネルが 0 の図形なので何も出ない(透明のまま。黒い縁を出さない)。
+        XCTAssertEqual(ch(o, 12, 15, 3), 0, "左外は透明のまま"); XCTAssertEqual(ch(o, 12, 15, 2), 0)
+        // 赤がずれる右外(x=27)には赤の縁。
+        XCTAssertEqual(ch(o, 27, 15, 0), 255); XCTAssertEqual(ch(o, 27, 15, 1), 0); XCTAssertEqual(ch(o, 27, 15, 3), 255)
+        // 図形の中は元のまま。
+        XCTAssertEqual(ch(o, 20, 15, 0), 255); XCTAssertEqual(ch(o, 20, 15, 3), 255)
+    }
+
+    func testMarginCoversRenderedShiftAtFractionalScale() {
+        let scale = 0.667
+        let rgb = [ResolvedEffect(kind: .rgbShift, values: ["amount": 7, "direction": 0], color: "#000000")]
+        XCTAssertGreaterThanOrEqual(EffectPipeline.margin(of: rgb, scale: scale), (7 * scale).rounded())
+        for amount in [3.0, 5.0, 7.0, 9.0, 11.0, 13.0] {
+            let fx = [ResolvedEffect(kind: .rgbShift, values: ["amount": amount, "direction": 0], color: "#000000")]
+            XCTAssertGreaterThanOrEqual(EffectPipeline.margin(of: fx, scale: scale), (amount * scale).rounded(), "rgbShift amount \(amount)")
+            let gl = [ResolvedEffect(kind: .glitch, values: ["amount": amount, "bands": 6, "seed": 1, "fixed": 0], color: "#000000")]
+            // 描画の最大ずれ = 帯ずれの丸め((rng*2-1)*maxShift を丸める)。maxShift を丸めた値以上を申告する。
+            XCTAssertGreaterThanOrEqual(EffectPipeline.margin(of: gl, scale: scale), (amount * scale).rounded(), "glitch amount \(amount)")
+        }
+        // 小数 scale で、丸めた最大ずれ(amount*scale を切り上げ側へ丸めた値)にも届く。
+        let gl = [ResolvedEffect(kind: .glitch, values: ["amount": 7, "bands": 6, "seed": 1, "fixed": 0], color: "#000000")]
+        XCTAssertGreaterThanOrEqual(EffectPipeline.margin(of: gl, scale: scale), (7 * scale).rounded() + 1)
     }
 
     func testGlitchFixedIgnoresTime() {

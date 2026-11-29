@@ -158,8 +158,10 @@ public enum EffectPipeline {
             case .outline: m += e.v("width") * scale
             case .edgeBlur: m += 3 * e.v("radius") * scale
             case .echo: m += e.v("distance") * e.v("count") * scale
-            case .rgbShift: m += e.v("amount").rounded() * scale
-            case .glitch: m += e.v("amount") * scale
+            // 描画側(applyOne → RGBShift)と同じ丸め順序: (amount × scale) を丸める。
+            case .rgbShift: m += (e.v("amount") * scale).rounded()
+            // 帯ずれは (乱数 × maxShift) を丸めるので、最大ずれは maxShift を丸めた値より最大 1px 大きくなり得る。その余裕分を +1 する。
+            case .glitch: m += (e.v("amount") * scale).rounded() + 1
             default: break
             }
         }
