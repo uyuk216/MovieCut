@@ -358,7 +358,6 @@ public struct Renderer {
         layer.concatenate(ctx.ctm)
         layer.interpolationQuality = .high
         drawClipStack(c, pose: pose, mask: nil, t: t, ctx: layer, W: W, H: H, layerSourceOver: true)
-        let a = CGFloat(min(max(dip.amount, 0), 1)), v: CGFloat = dip.white ? 1 : 0
         applyDip(layer, dip)
         guard let image = layer.makeImage() else { return }
         ctx.saveGState()
