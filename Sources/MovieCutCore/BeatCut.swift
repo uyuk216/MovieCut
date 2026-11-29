@@ -1,10 +1,10 @@
 import Foundation
 
 /// 音MAD 向けの「拍でカット」(T2)。選んだクリップを、範囲内のマーカー(拍。V7 と同じ取り方)すべてで分割し、
-/// 必要なら各カット点に色へ抜ける系・クロスディゾルブのトランジションを付ける。UI にも Undo にも依存しない純粋な計算。
+/// 必要なら各カット点に色へ抜ける系・クロスフェードのトランジションを付ける。UI にも Undo にも依存しない純粋な計算。
 /// 分割は手動カットと同じ `ClipEditing.split`(キーフレーム・効果の振り分けもそのまま)。
 public enum BeatCut {
-    /// 付けられるトランジション(色へ抜ける 3 種 + クロスディゾルブ = フェード)。
+    /// 付けられるトランジション(色へ抜ける 3 種 + クロスフェード = フェード)。
     public enum CutTransition: String, CaseIterable, Sendable {
         case whiteOut, blackOut, flash, crossDissolve
 
@@ -18,7 +18,7 @@ public enum BeatCut {
         }
         public var title: String {
             switch self {
-            case .crossDissolve: return "クロスディゾルブ"
+            case .crossDissolve: return "クロスフェード"
             default: return kind.label
             }
         }
