@@ -242,6 +242,21 @@ final class MassPlacementTests: XCTestCase {
         for i in line.indices.dropFirst() { XCTAssertLessThanOrEqual(line[i - 1].start + line[i - 1].duration, line[i].start + 1e-9, "重ならない") }
     }
 
+    /// A2: 計画が 1 つだけ＋塞がったレイヤー。複製は 0 個で、元のクリップだけが計画の位置で逃がし先へ移る。
+    func testIntervalSingleStepBlockedLayerMovesOnlyOriginal() {
+        let c = clip("a", start: 0.2, dur: 0.5)
+        var p = project([c, clip("b", start: 0.5, dur: 1)])
+        p.tracks[0].clips.sort { $0.start < $1.start }
+        let plan = MassPlacement.intervalPlan(clip: c, in: p, value: 1, unit: .seconds, count: 1)
+        XCTAssertEqual(plan.steps.count, 1)
+        let r = MassPlacement.applyInterval(in: p, clipId: "a", plan: plan)!
+        XCTAssertTrue(r.movedToOtherLayer)
+        XCTAssertTrue(r.newIds.isEmpty, "複製は 0 個")
+        XCTAssertFalse(r.project.tracks[0].clips.contains { $0.id == "a" }, "元のレイヤーに残らない")
+        XCTAssertEqual(r.project.tracks[1].clips.first { $0.id == "a" }?.start, plan.steps[0].start, "計画の位置")
+        XCTAssertEqual(r.project.allClips.filter { $0.src == "a.wav" }.count, 1, "合計 1 個")
+    }
+
     func testIntervalInPlaceStillUsesOriginalAsFirst() {
         let c = clip("a", start: 0, dur: 0.25)
         let p = project([c])
