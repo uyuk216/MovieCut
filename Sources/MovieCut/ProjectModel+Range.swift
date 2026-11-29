@@ -127,11 +127,11 @@ extension ProjectModel {
     func chooseAndExportStill() {
         guard canExport else { return }
         let panel = NSSavePanel()
-        panel.allowedContentTypes = [.png, .jpeg]
+        panel.allowedContentTypes = StillFormat.contentTypes
         panel.nameFieldStringValue = documentName + ".png"
         panel.canCreateDirectories = true
-        panel.title = L10n.t("現在のフレームを画像で書き出す(PNG / JPEG)")
-        panel.message = L10n.t("拡張子で形式が決まります(.png / .jpg)")
+        panel.title = L10n.t("現在のフレームを画像で書き出す(PNG / JPEG / HEIC / TIFF)")
+        panel.message = L10n.t("拡張子で形式が決まります(.png / .jpg / .heic / .tiff)")
         let run: (NSApplication.ModalResponse) -> Void = { [weak self] resp in
             guard resp == .OK, let url = panel.url, let self else { return }
             Task { @MainActor in
@@ -146,7 +146,7 @@ extension ProjectModel {
         min(project.frameRate.snapped(currentTime), max(0, project.endTime - project.frameRate.frameDuration))
     }
 
-    /// 今の再生位置のコマを `url` に書く(形式は拡張子。.jpg / .jpeg 以外は PNG)。
+    /// 今の再生位置のコマを `url` に書く(形式は拡張子。未知の拡張子は PNG)。
     @discardableResult
     func exportStill(to url: URL) -> Bool {
         guard canExport else { return false }
