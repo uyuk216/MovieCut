@@ -62,4 +62,17 @@ final class ThumbnailMakerAppTests: XCTestCase {
         m.setThumbnailMakerTime(-5)
         XCTAssertEqual(m.thumbnailMaker!.time, 0)
     }
+
+    func testStaleTimeIsClampedAtUseWhenTheProjectGotShorter() throws {
+        let m = model()
+        m.openThumbnailMaker()
+        m.thumbnailMaker?.time = 5.5   // 開いた後に尺が縮んだ状態(範囲外の時刻が残っている)
+        m.project.tracks[0].clips[0].duration = 2
+        XCTAssertGreaterThanOrEqual(m.thumbnailMaker!.time, m.project.endTime)
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("thumbmaker-stale-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        XCTAssertNotNil(m.thumbnailMakerPreview())
+        XCTAssertTrue(m.exportMadeThumbnail(to: dir.appendingPathComponent("o.png")))
+    }
 }

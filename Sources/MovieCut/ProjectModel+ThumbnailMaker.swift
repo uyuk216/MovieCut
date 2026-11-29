@@ -34,8 +34,13 @@ extension ProjectModel {
     /// 時刻の数値指定(コマに合わせ、範囲の中に収める)。
     func setThumbnailMakerTime(_ t: Double) {
         guard thumbnailMaker != nil else { return }
+        thumbnailMaker?.time = clampedThumbnailTime(t)
+    }
+
+    /// 時刻をコマに合わせて現在のプロジェクト範囲に収める(設定時・プレビュー・書き出しの直前で共通)。
+    private func clampedThumbnailTime(_ t: Double) -> Double {
         let last = max(0, project.endTime - project.frameRate.frameDuration)
-        thumbnailMaker?.time = min(max(0, project.frameRate.snapped(t)), last)
+        return min(max(0, project.frameRate.snapped(t)), last)
     }
 
     /// 既存の採点(`ThumbnailCandidateFinder`)で候補を探して、セッションに入れる。
@@ -50,7 +55,7 @@ extension ProjectModel {
     /// シート用のプレビュー(出力と同じ処理)。
     func thumbnailMakerPreview() -> CGImage? {
         guard let s = thumbnailMaker, project.width > 0, project.height > 0,
-              let frame = Renderer(project: project, assets: RenderAssets(), pluginEffectProviders: AppServices.pluginEffectProviders).renderImage(t: s.time) else { return nil }
+              let frame = Renderer(project: project, assets: RenderAssets(), pluginEffectProviders: AppServices.pluginEffectProviders).renderImage(t: clampedThumbnailTime(s.time)) else { return nil }
         return ThumbnailMaker.make(frame: frame, spec: s.spec, background: parseHexColor(project.bg))
     }
 
@@ -76,7 +81,7 @@ extension ProjectModel {
         guard canExport, let s = thumbnailMaker else { return false }
         let format = StillFormat(pathExtension: url.pathExtension) ?? s.format
         do {
-            try ThumbnailMaker.write(project: project, at: s.time, spec: s.spec, format: format, to: url, pluginEffectProviders: AppServices.pluginEffectProviders)
+            try ThumbnailMaker.write(project: project, at: clampedThumbnailTime(s.time), spec: s.spec, format: format, to: url, pluginEffectProviders: AppServices.pluginEffectProviders)
             statusText = "サムネイル（\(s.size.width)×\(s.size.height)）を \(url.lastPathComponent) に書き出しました"
             thumbnailMaker = nil
             return true
