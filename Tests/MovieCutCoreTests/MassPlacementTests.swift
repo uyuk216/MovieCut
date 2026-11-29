@@ -202,9 +202,44 @@ final class MassPlacementTests: XCTestCase {
         let r = MassPlacement.applyInterval(in: p, clipId: "a", plan: plan)!
         XCTAssertTrue(r.movedToOtherLayer)
         XCTAssertEqual(r.newIds.count, 2, "複製は N−1 個")
-        XCTAssertEqual(starts(r.project, track: 1), [1, 2], "step[0] は置かない(元のクリップが 1 つ目)")
+        XCTAssertEqual(starts(r.project, track: 1), [0, 1, 2], "元のクリップごと逃がし先に移り 1 つ目になる")
+        XCTAssertEqual(r.project.tracks[1].clips.first { $0.start == 0 }?.id, "a")
+        XCTAssertFalse(r.project.tracks[0].clips.contains { $0.id == "a" })
         XCTAssertEqual(r.project.allClips.filter { $0.src == "a.wav" }.count, 3, "合計 N 個")
         XCTAssertEqual(r.project.allClips.filter { $0.src == "a.wav" && $0.start == 0 }.count, 1, "0 秒は二重にならない")
+    }
+
+    /// N1: マーカーおき＋塞がったレイヤー。元は最初のマーカーの位置・長さで逃がし先に置かれ、元のレイヤーには残らない。
+    func testIntervalMarkersBlockedLayerMovesOriginalToFirstMarker() {
+        let c = clip("a", start: 0.9, dur: 0.4)
+        var p = project([c, clip("b", start: 1.2, dur: 1)], markers: [1, 2, 3])
+        p.tracks[0].clips.sort { $0.start < $1.start }
+        let plan = MassPlacement.intervalPlan(clip: c, in: p, value: 1, unit: .markers, count: 3)
+        XCTAssertEqual(plan.steps.map(\.start), [1, 2, 3])
+        let r = MassPlacement.applyInterval(in: p, clipId: "a", plan: plan)!
+        XCTAssertTrue(r.movedToOtherLayer)
+        XCTAssertFalse(r.project.tracks[0].clips.contains { $0.id == "a" }, "元は元のレイヤーに残らない")
+        XCTAssertEqual(r.project.tracks[0].clips.count, 1)
+        let moved = r.project.tracks[1].clips.first { $0.id == "a" }
+        XCTAssertEqual(moved?.start, 1, "元が 1 つ目 = 最初のマーカー")
+        XCTAssertEqual(moved?.duration, 0.4)
+        XCTAssertEqual(starts(r.project, track: 1), [1, 2, 3], "2 つ目以降も拍どおり")
+        XCTAssertEqual(r.newIds.count, 2)
+    }
+
+    /// N1: 秒おき＋元が間隔より長い＋塞がったレイヤー。元は計画どおり短くなり、2 つ目と重ならない。
+    func testIntervalBlockedLayerShortensLongOriginalToStep() {
+        let c = clip("a", start: 0, dur: 2)
+        var p = project([c, clip("b", start: 1.2, dur: 1)])
+        p.tracks[0].clips.sort { $0.start < $1.start }
+        let plan = MassPlacement.intervalPlan(clip: c, in: p, value: 0.5, unit: .seconds, count: 4)
+        let r = MassPlacement.applyInterval(in: p, clipId: "a", plan: plan)!
+        XCTAssertTrue(r.movedToOtherLayer)
+        let line = r.project.tracks[1].clips.sorted { $0.start < $1.start }
+        XCTAssertEqual(line.map(\.start), [0, 0.5, 1, 1.5])
+        XCTAssertEqual(line.first?.id, "a")
+        XCTAssertEqual(line.first?.duration, 0.5, "間隔より長いぶんは短くなる")
+        for i in line.indices.dropFirst() { XCTAssertLessThanOrEqual(line[i - 1].start + line[i - 1].duration, line[i].start + 1e-9, "重ならない") }
     }
 
     func testIntervalInPlaceStillUsesOriginalAsFirst() {

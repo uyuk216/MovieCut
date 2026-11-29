@@ -120,9 +120,9 @@ public enum PitchLayout {
 
     /// 計画をプロジェクトに反映する。1 つ目の音は元のクリップ(位置・長さ・音程を変える)、残りは新しいコピー。
     /// 元のクリップのレイヤーで全部が重ならないなら、そのレイヤーの元のクリップの後ろに入れる。
-    /// 塞がっているなら、元のクリップはそのままにして、全部(`keepOriginalOnMove` なら 2 つ目から)を空いているレイヤー(無ければ一番上に新しいレイヤー)にコピーとして置く。
+    /// 塞がっているなら、元のクリップはそのままにして、全部を空いているレイヤー(無ければ一番上に新しいレイヤー)にコピーとして置く。`keepOriginalOnMove` なら、元のクリップごと空きレイヤーへ移して 1 つ目にし(位置・長さ・音程は `steps[0]`)、複製は 2 つ目から。
     /// 計画が空・ロック・音の無いクリップなら nil。何も変わらなければ nil。
-    /// `keepOriginalOnMove`: 塞がっていて別レイヤーに逃がすとき、元のクリップを 1 つ目として残し、`steps[0]` は置かない(合計が計画の個数になる)。
+    /// `keepOriginalOnMove`: 塞がっていて別レイヤーに逃がすとき、元のクリップを(逃がし先へ移して)`steps[0]` に合わせ 1 つ目にする(合計が計画の個数になる)。
     public static func apply(in project: Project, clipId: String, steps: [PitchStep], truncated: Int = 0, keepOriginalOnMove: Bool = false) -> Result? {
         guard !steps.isEmpty, let loc = ClipEditing.locate(clipId, in: project) else { return nil }
         let original = project.tracks[loc.track].clips[loc.index]
@@ -151,15 +151,20 @@ public enum PitchLayout {
             p.tracks[loc.track].clips.insert(contentsOf: newClips, at: loc.index + 1)
         } else {
             moved = true
+            // 逃がすときも元のクリップが 1 つ目: 元ごと移し、位置・長さ・音程を steps[0] に合わせる。複製は 2 つ目から
             let placed = keepOriginalOnMove ? Array(steps.dropFirst()) : steps
-            guard !placed.isEmpty else { return nil }
+            if !keepOriginalOnMove && placed.isEmpty { return nil }
             newClips = placed.map { make($0, fresh: true) }
-            let lo = placed.map(\.start).min()!, hi = placed.map(end).max()!
-            if let ti = p.tracks.indices.first(where: { !p.tracks[$0].isLocked && ClipEditing.isFree(p.tracks[$0], start: lo, end: hi) }) {
-                p.tracks[ti].clips.append(contentsOf: newClips)
+            var all = newClips
+            if keepOriginalOnMove { all.insert(make(steps[0], fresh: false), at: 0) }
+            let lo = all.map(\.start).min()!, hi = all.map { $0.start + $0.duration }.max()!
+            let target = p.tracks.indices.first(where: { !p.tracks[$0].isLocked && ClipEditing.isFree(p.tracks[$0], start: lo, end: hi) })
+            if keepOriginalOnMove { p.tracks[loc.track].clips.remove(at: loc.index) }
+            if let ti = target {
+                p.tracks[ti].clips.append(contentsOf: all)
             } else {
                 var t = Track(name: "レイヤー\(p.tracks.count + 1)")
-                t.clips = newClips
+                t.clips = all
                 p.tracks.append(t)
             }
         }

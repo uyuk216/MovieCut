@@ -62,7 +62,7 @@ public enum MassPlacement {
     }
 
     /// 等間隔の計画を反映する。元のクリップが 1 つ目で、合計が計画の個数。
-    /// 元のレイヤーが塞がっていて別レイヤーに逃がすときは、元のクリップを動かさず 1 つ目として残し、複製は 2 つ目から(1 つ目が同じ時刻に二重にならない)。
+    /// 元のレイヤーが塞がっていて別レイヤーに逃がすときは、元のクリップごと空きレイヤーへ移し、計画の 1 つ目(位置・長さ・音程)に合わせる。複製は 2 つ目から(1 つ目が二重にならない)。
     public static func applyInterval(in project: Project, clipId: String, plan: (steps: [PitchStep], truncated: Int)) -> PitchLayout.Result? {
         PitchLayout.apply(in: project, clipId: clipId, steps: plan.steps, truncated: plan.truncated, keepOriginalOnMove: true)
     }
@@ -112,6 +112,12 @@ public enum MassPlacement {
             return a.index < b.index
         }
         return order.map(\.c)
+    }
+
+    /// 選んだもののうち、ボイスなので素材から外れたクリップの数(ステータスで知らせる用)。
+    public static func excludedVoiceCount(in project: Project, clipIds: Set<String>) -> Int {
+        let ids = LayerEditing.editableIds(clipIds, in: project)
+        return project.allClips.filter { ids.contains($0.id) && $0.duration > 0 && $0.type == .voice }.count
     }
 
     /// 並べる素材の順(個数ぶん)。`count` は `maxCount` までに抑える。
