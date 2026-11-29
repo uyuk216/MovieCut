@@ -42,13 +42,13 @@ final class VideoCropTests: XCTestCase {
 
     /// 4 秒・10 fps・160x90。秒ごとに色が違う(0 秒=赤 / 1=緑 / 2=青 / 3=黄)。音声つきなら 440Hz の音を最初の 2 秒だけ鳴らす(あとは無音)。
     /// `keyInterval` は H.264 のキーフレーム間隔(コマ数)。
-    func makeVideo(_ name: String = "src.mov", audio: Bool = false, keyInterval: Int = 10) async throws -> URL {
+    func makeVideo(_ name: String = "src.mov", audio: Bool = false, keyInterval: Int = 10, codec: AVVideoCodecType = .h264) async throws -> URL {
         let url = dir.appendingPathComponent(name)
         let w = 160, h = 90, fps = 10, seconds = 4
         let writer = try AVAssetWriter(outputURL: url, fileType: name.hasSuffix(".mp4") ? .mp4 : .mov)
         let vIn = AVAssetWriterInput(mediaType: .video, outputSettings: [
-            AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: w, AVVideoHeightKey: h,
-            AVVideoCompressionPropertiesKey: [AVVideoMaxKeyFrameIntervalKey: keyInterval, AVVideoAllowFrameReorderingKey: false]])
+            AVVideoCodecKey: codec, AVVideoWidthKey: w, AVVideoHeightKey: h]
+            .merging(codec == .h264 ? [AVVideoCompressionPropertiesKey: [AVVideoMaxKeyFrameIntervalKey: keyInterval, AVVideoAllowFrameReorderingKey: false]] : [:]) { a, _ in a })
         let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: vIn, sourcePixelBufferAttributes: [
             kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA, kCVPixelBufferWidthKey as String: w, kCVPixelBufferHeightKey as String: h])
         writer.add(vIn)
@@ -216,9 +216,27 @@ final class VideoCropTests: XCTestCase {
         let out = dir.appendingPathComponent("out", isDirectory: true)
         let r = try await VideoCrop.export(source: src, start: 2.0, end: 3.5, to: out)
         let d = try await AVURLAsset(url: r.url).load(.duration).seconds
-        print("SPARSE passthrough=\(r.passthrough) duration=\(d)")
+        XCTAssertTrue(r.passthrough, "疎なキーフレームでもパススルーで書ける")
         XCTAssertEqual(d, 1.5, accuracy: 0.15)
         let c = try centerColor(r.url, at: 0.05)
         XCTAssertGreaterThan(c.2, c.0 + 80, "頭のコマは 2 秒目の色(青): \(c)")
+    }
+
+    func testFallsBackToReencodeWhenPassthroughCannotBeWritten() async throws {
+        // ProRes は mp4 コンテナに入らない。中身が ProRes の .mov を .m4v の名前にして、パススルー(mp4)を失敗させる
+        let mov = try await makeVideo("prores.mov", codec: .proRes422)
+        let src = dir.appendingPathComponent("prores.m4v")
+        try FileManager.default.moveItem(at: mov, to: src)
+        let out = dir.appendingPathComponent("out", isDirectory: true)
+        let r = try await VideoCrop.export(source: src, start: 1.0, end: 3.0, to: out)
+        XCTAssertFalse(r.passthrough, "再エンコードに落ちる")
+        XCTAssertEqual(r.url.pathExtension, "mp4")
+        let d = try await AVURLAsset(url: r.url).load(.duration).seconds
+        XCTAssertEqual(d, 2.0, accuracy: 0.15, "指定した区間の長さ")
+        let c0 = try centerColor(r.url, at: 0.2), c1 = try centerColor(r.url, at: 1.5)
+        XCTAssertGreaterThan(c0.1, c0.0 + 80, "頭は緑: \(c0)")
+        XCTAssertGreaterThan(c1.2, c1.0 + 80, "後半は青: \(c1)")
+        let files = try FileManager.default.contentsOfDirectory(atPath: out.path)
+        XCTAssertEqual(files.count, 1, "途中のファイルは残さない: \(files)")
     }
 }
