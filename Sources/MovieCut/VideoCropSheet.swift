@@ -37,7 +37,7 @@ struct VideoCropSheet: View {
                     Text(e.errorDescription ?? "").foregroundStyle(.orange)
                 }
             }.font(.callout)
-            Text(L10n.t("再エンコードなしで切り出すため、開始位置は直前のキーフレームの都合で少し前後することがあります。")).font(.caption).foregroundStyle(.secondary)
+            Text(L10n.t("再エンコードなしで切り出しても、アプリ内では開始位置が保たれます。編集リストを無視するプレーヤーでは、頭に数コマ余分に見えることがあります。")).font(.caption).foregroundStyle(.secondary)
             HStack {
                 Spacer()
                 Button(L10n.t("キャンセル")) { model.showVideoCropSheet = false }.keyboardShortcut(.cancelAction)
