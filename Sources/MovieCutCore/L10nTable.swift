@@ -153,6 +153,7 @@ enum L10nTable {
         "クリップを貼り付け": "Paste Clips",
         "クロスフェードにする": "Make Cross Fade",
         "サムネイル候補を書き出す…": "Export Thumbnail Candidates…",
+        "サムネイルを作成…": "Make Thumbnail…",
         "サムネイル画像を書き出す…": "Export Thumbnail…",
         "スコープ…": "Scopes…",
         "スリップ編集…": "Slip Edit…",
