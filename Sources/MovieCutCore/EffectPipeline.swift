@@ -78,6 +78,7 @@ public enum EffectPipeline {
         case .bevelAlpha: return v("size") < eps || (v("highlight") < eps && v("shadow") < eps)
         case .bevelEmboss: return v("depth") < eps || v("strength") < eps
         case .radialBlur: return v("amount") < eps
+        case .mirror: return MirrorEffect.isIdentity(direction: v("direction"), split: v("split"))
         }
     }
 
@@ -372,6 +373,8 @@ public enum EffectPipeline {
             // 量は割合ベースの量なので px と違い拡縮しない(中心からの距離そのものが解像度で伸びる)。
             let c = CGPoint(x: bounds.minX + e.v("centerX") * bounds.width, y: bounds.maxY - e.v("centerY") * bounds.height)
             return RadialBlur.apply(img, center: c, amount: e.v("amount"), mode: RadialBlur.mode(value: e.v("mode")))
+        case .mirror:
+            return MirrorEffect.apply(img, bounds: bounds, direction: MirrorEffect.direction(value: e.v("direction")), split: e.v("split"))
         case .lut:
             guard let p = e.path, let c = LUTCache.shared.cube(atPath: p) else { return img }
             return LUTApply.apply(img, lut: c.lut, dimension: c.dimension, data: c.data, intensity: e.v("intensity"))

@@ -4,7 +4,7 @@ import Foundation
 
 /// エフェクトの引数 1 つ分の仕様(範囲・既定値・インスペクタの刻み)。
 public struct EffectParamSpec: Equatable, Sendable {
-    public enum Unit: Sendable { case plain, percent, px, degrees, mode, toggle, aperture, radialMode }
+    public enum Unit: Sendable { case plain, percent, px, degrees, mode, toggle, aperture, radialMode, mirrorDirection }
     public let key: String
     public let label: String
     public let range: ClosedRange<Double>
@@ -50,6 +50,8 @@ public enum EffectKind: String, CaseIterable, Sendable {
     case bevelAlpha, bevelEmboss
     /// 放射ブラー(棚卸し残り候補): 中心点からの放射(ズーム)方向のブラー。方式で回転も選べる。基盤は 。
     case radialBlur
+    /// ミラー(音MAD向け): 境界の片側を、反対側へ鏡像で複写する。方向 4 種(左→右・右→左・上→下・下→上)と分割位置。基盤は `MirrorEffect`。
+    case mirror
 
     public var label: String {
         switch self {
@@ -101,6 +103,7 @@ public enum EffectKind: String, CaseIterable, Sendable {
         case .bevelAlpha: return "ベベル（アルファ）"
         case .bevelEmboss: return "ベベル＆エンボス"
         case .radialBlur: return "放射ブラー"
+        case .mirror: return "ミラー"
         }
     }
 
@@ -194,6 +197,7 @@ public enum EffectKind: String, CaseIterable, Sendable {
                                    Self.p("softness", "柔らかさ（px）", 0, 40, 2, 1, .px), Self.p("strength", "強さ", 0, 1, 0.8, 0.01, .percent)]
         case .radialBlur: return [Self.p("amount", "量", 0, 100, 0, 1), Self.p("centerX", "中心X", 0, 1, 0.5, 0.01),
                                   Self.p("centerY", "中心Y", 0, 1, 0.5, 0.01), Self.p("mode", "方式", 0, 1, 0, 1, .radialMode)]
+        case .mirror: return [Self.p("direction", "方向", 0, 3, 0, 1, .mirrorDirection), Self.p("split", "分割位置", 0, 1, 0.5, 0.01, .percent)]
         }
     }
 
