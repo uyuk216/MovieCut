@@ -8,6 +8,8 @@ public struct ResolvedEffect: Equatable, Sendable {
     public var values: [String: Double]
     public var color: String
     public var path: String? = nil
+    /// クリップ頭からの時刻(秒)。時刻で絵が変わるグリッチだけに入れる(他は 0 のまま = 描画キャッシュの鍵を変えない)。
+    public var time: Double = 0
 
     public func v(_ key: String) -> Double { values[key] ?? kind.spec(key)?.defaultValue ?? 0 }
 }
@@ -79,6 +81,8 @@ public enum EffectPipeline {
         case .bevelEmboss: return v("depth") < eps || v("strength") < eps
         case .radialBlur: return v("amount") < eps
         case .mirror: return MirrorEffect.isIdentity(direction: v("direction"), split: v("split"))
+        case .rgbShift: return v("amount") < eps
+        case .glitch: return v("amount") < eps
         }
     }
 
@@ -95,7 +99,7 @@ public enum EffectPipeline {
         }
         if isIdentity(kind, { vals[$0] ?? 0 }) { return nil }
         if kind == .lut || kind == .colorTransfer, (e.path ?? "").isEmpty { return nil }
-        return ResolvedEffect(kind: kind, values: vals, color: e.colorOrDefault, path: e.path)
+        return ResolvedEffect(kind: kind, values: vals, color: e.colorOrDefault, path: e.path, time: kind == .glitch ? r : 0)
     }
 
     /// プラグインエフェクト 1 件の解決。担当プロバイダが無ければ nil(従来どおり「知らない種類は何もしない」)。
@@ -375,6 +379,11 @@ public enum EffectPipeline {
             return RadialBlur.apply(img, center: c, amount: e.v("amount"), mode: RadialBlur.mode(value: e.v("mode")))
         case .mirror:
             return MirrorEffect.apply(img, bounds: bounds, direction: MirrorEffect.direction(value: e.v("direction")), split: e.v("split"))
+        case .rgbShift:
+            return RGBShift.apply(img, amount: e.v("amount") * scale, direction: RGBShift.direction(value: e.v("direction")))
+        case .glitch:
+            return GlitchEffect.apply(img, bounds: bounds, bands: Int(e.v("bands").rounded()), maxShift: e.v("amount") * scale,
+                                      seed: Int(e.v("seed").rounded()), tick: GlitchEffect.tick(atClipTime: e.time))
         case .lut:
             guard let p = e.path, let c = LUTCache.shared.cube(atPath: p) else { return img }
             return LUTApply.apply(img, lut: c.lut, dimension: c.dimension, data: c.data, intensity: e.v("intensity"))
