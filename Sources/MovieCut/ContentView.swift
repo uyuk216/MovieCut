@@ -97,6 +97,7 @@ struct ContentView: View {
         .sheet(isPresented: $model.showIntervalPlaceSheet) { IntervalPlaceSheet(model: model) }
         .sheet(isPresented: $model.showSequencePlaceSheet) { SequencePlaceSheet(model: model) }
         .sheet(isPresented: $model.showImageCropSheet) { ImageCropSheet(model: model) }
+        .sheet(isPresented: $model.showVideoCropSheet) { VideoCropSheet(model: model) }
         .sheet(isPresented: $model.showFillerSheet) { FillerCutSheet(model: model) }
         .sheet(isPresented: $model.showRemixSheet) { RemixSheet(model: model) }
         .sheet(isPresented: $model.showTranscriptEditSheet) { TranscriptEditSheet(model: model) }

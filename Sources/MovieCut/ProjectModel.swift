@@ -318,6 +318,11 @@ final class ProjectModel: ObservableObject {
     var imageCropSource: URL?
     var imageCropSize: (width: Int, height: Int) = (0, 0)
     var imageCropInitial: ImageCrop.PixelRect?
+    /// 「動画を切り出して素材にする…」(X2)のシートと、その対象(元の動画・長さ・初期の範囲(素材の秒))。
+    @Published var showVideoCropSheet = false
+    var videoCropSource: URL?
+    var videoCropSourceDuration: Double = 0
+    var videoCropInitial: (start: Double, end: Double)?
     var sequencePlaceClipIds: Set<String> = []
     @Published var showFillerSheet = false
     var fillerClipId: String?
