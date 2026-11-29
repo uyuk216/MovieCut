@@ -65,7 +65,7 @@ final class MorphCutTests: XCTestCase {
         XCTAssertEqual(TransitionKind.morphCut.label, "モーフカット")
         XCTAssertEqual(TransitionKind.morphCut.category, .effect)
         for k in TransitionKind.allCases { XCTAssertEqual(k.isMorphCut, k == .morphCut) }
-        XCTAssertEqual(TransitionKind.allCases.count, 44)
+        XCTAssertEqual(TransitionKind.allCases.count, 47)
     }
 
     // MARK: 2. 状態

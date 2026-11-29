@@ -32,6 +32,8 @@ struct ClipPose {
     var pixelate = 0.0
     /// トランジションの境界ぼかしの帯(0〜0.5)。
     var feather = 0.0
+    /// トランジションの「色へ抜ける」量(クリップ自身の画素を白/黒へ寄せる)。
+    var dip: TransitionDip?
 
     init(_ c: Clip, at t: Double) {
         if c.keyframes.isEmpty {
@@ -57,6 +59,7 @@ struct ClipPose {
         pixelate = max(pixelate, s.pixelateAdd)
         feather = max(feather, s.feather)
         transitionMoves = s.movesGeometry
+        dip = s.dip
     }
 
     /// 回転・反転が無い(切り抜きは絵そのものを切るので関係ない)。文字は拡大・切り抜きも「無し」のとき。
@@ -212,8 +215,11 @@ public struct Renderer {
                         }
                     }
                     // 減算だけは CGContext にモードが無いので、台紙を分けて画素合成する(他のモード・未設定は従来どおり)
+                    // 色へ抜ける(dip)は減算でも効かせる(減算側は台紙へ色を塗ってから合成する)
                     if c.blendMode == .subtract {
                         drawSubtractClip(c, pose: pose, mask: mask, t: t, ctx: ctx, W: W, H: H)
+                    } else if let dip = pose.dip, dip.amount > 0 {
+                        drawDippedClip(c, pose: pose, mask: mask, dip: dip, t: t, ctx: ctx, W: W, H: H)
                     } else {
                         if let m = mask {
                             ctx.saveGState()
@@ -344,6 +350,45 @@ public struct Renderer {
         if featherActive { ctx.restoreGState() }
     }
 
+    /// 色へ抜けるトランジション: クリップだけを透明な台紙へ描き、自身の不透明な部分を白/黒へ寄せてから本物の ctx へ重ねる。
+    /// 透明な部分は透明のまま(sourceAtop)。マスクとブレンドモードは台紙を重ねる側へ付ける。
+    func drawDippedClip(_ c: Clip, pose: ClipPose, mask: TransitionMask?, dip: TransitionDip, t: Double, ctx: CGContext, W: Double, H: Double) {
+        let cw = ctx.width, ch = ctx.height
+        guard cw > 0, ch > 0, let layer = Renderer.makeContext(width: cw, height: ch) else { return }
+        layer.concatenate(ctx.ctm)
+        layer.interpolationQuality = .high
+        drawClipStack(c, pose: pose, mask: nil, t: t, ctx: layer, W: W, H: H, layerSourceOver: true)
+        applyDip(layer, dip)
+        guard let image = layer.makeImage() else { return }
+        ctx.saveGState()
+        if let m = mask { clip(ctx, mask: m, W: W, H: H) }
+        if let blendMode = c.blendMode { ctx.setBlendMode(blendMode.cgBlendMode) }
+        drawDeviceImage(ctx, image)
+        ctx.restoreGState()
+    }
+
+    /// 台紙の不透明な部分を dip の色へ寄せる(透明な部分はそのまま)。
+    /// 台紙はデバイス座標で全面を塗る: カメラで縮小してもキャンバスの外へはみ出した部分まで色が乗る。
+    func applyDip(_ layer: CGContext, _ dip: TransitionDip) {
+        let a = CGFloat(min(max(dip.amount, 0), 1)), v: CGFloat = dip.white ? 1 : 0
+        layer.saveGState()
+        layer.concatenate(layer.ctm.inverted())
+        layer.setBlendMode(.sourceAtop)
+        layer.setFillColor(CGColor(srgbRed: v, green: v, blue: v, alpha: a))
+        layer.fill(CGRect(x: 0, y: 0, width: layer.width, height: layer.height))
+        layer.restoreGState()
+    }
+
+    /// デバイス座標(ctx と同じ画素サイズ)の台紙を、変換なしでそのまま重ねる。
+    /// 台紙は ctx の CTM(上下反転・カメラ変換)を引き継いで描いてあるので、
+    /// CTM のまま描き戻すと変換が二重にかかる。クリップ(切り抜き)はユーザー空間のままかけてあるので保たれる。
+    func drawDeviceImage(_ ctx: CGContext, _ image: CGImage) {
+        ctx.saveGState()
+        ctx.concatenate(ctx.ctm.inverted())
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: ctx.width, height: ctx.height))
+        ctx.restoreGState()
+    }
+
     /// 減算ブレンド: CGContext に減算が無いため、(1) このクリップだけを透明な台紙へ通常合成で描き、
     /// (2) いまキャンバスにある絵を下地として `SubtractBlend` で画素合成して書き戻す。
     /// プレビュー(renderImage)も書き出し(ピクセルバッファへの render)も BGRA 事前乗算の
@@ -362,6 +407,8 @@ public struct Renderer {
         }
         drawClipStack(c, pose: pose, mask: mask, t: t, ctx: layer, W: W, H: H, layerSourceOver: true)
         if mask != nil { layer.restoreGState() }
+        // 色へ抜ける: 台紙の不透明な部分を白/黒へ寄せてから下地と合成する(通常ブレンドの dip と同じ見た目の順序)
+        if let dip = pose.dip, dip.amount > 0 { applyDip(layer, dip) }
 
         // 合成してよい範囲: 呼び出し側にキャンバスより小さい切り抜き(複合の直接描画で親の
         // トランジションマスクが付いている場合など)があれば、その範囲を CTM で写した画素範囲だけに絞る。
@@ -405,7 +452,7 @@ public struct Renderer {
               let resultImage = resultCtx.makeImage() else { return }
         ctx.saveGState()
         ctx.setBlendMode(.copy)
-        drawCG(ctx, resultImage, CGRect(x: 0, y: 0, width: W, height: H))
+        drawDeviceImage(ctx, resultImage)
         ctx.restoreGState()
     }
 
