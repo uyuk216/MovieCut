@@ -144,6 +144,8 @@ enum MenuCommand: Hashable {
     case textStyleApply(String), textStyleApplyAll(String), textAnim(TextAnimKind), toggleCounter, toggleVertical, togglePerChar
     // 配置(ピクチャー・イン・ピクチャーの角)
     case pip(PipCorner)
+    // 画面分割(V6。分割の種類・余白あり)
+    case splitLayout(SplitPreset, Bool)
     // 速度・逆再生・フリーズフレーム
     case speed(Double), toggleReverse, freezeFrame
     // 音声(ノーマライズ・音量の段階・エフェクトを外す)
@@ -433,6 +435,8 @@ struct MenuState: Equatable {
     var perCharInterval: Double?     // 1 文字ずつ動かす間隔(無ければ nil)
     var textAnimKind: TextAnimKind = .none
     var hasCounter = false           // 選択中の文字クリップにカウントダウンが付いている
+    var canSplitLayout = false       // ロックされていない映像・画像を選んでいる(画面分割。モデル側の対象判定と同じ)
+    var splitLayoutLockedOut = false // 映像・画像は選んでいるが、すべてロックされたレイヤー・クリップ上(無効理由の出し分け用)
     var canPip = false               // 映像に見える素材(画像・動画・文字)を選んでいる
     var textStyleChoices: [TextStyleChoice] = []
     struct TextStyleChoice: Equatable { var id: String; var name: String; var builtin: Bool }
@@ -528,6 +532,8 @@ struct MenuState: Equatable {
         hasTextClips = m.project.allClips.contains { $0.type == .text }
         canMakeProxies = !m.videoSourcePaths.isEmpty
         selectionCount = m.selectedClipIDs.count
+        canSplitLayout = !SplitLayout.orderedTargets(in: m.project, clipIds: LayerEditing.editableIds(m.selectedClipIDs, in: m.project)).isEmpty
+        splitLayoutLockedOut = !canSplitLayout && !SplitLayout.orderedTargets(in: m.project, clipIds: m.selectedClipIDs).isEmpty
         canPasteClips = m.canPasteClips
         hasClips = !m.project.allClips.isEmpty
         hasNotes = m.project.allClips.contains { $0.note != nil }
@@ -1461,6 +1467,15 @@ enum AppMenuSpec {
         PipCorner.allCases.map { MenuItemSpec(command: .pip($0), title: $0.label, shortcut: nil, enabled: s.canEdit && s.canPip, checked: nil) }
     }
 
+    /// クリップ ▸ 画面分割: 余白なし(上段)と余白あり(下段)。複数選んだ映像・画像を、トラック番号→開始時刻の順にセルへ(選択順ではない)。1 回の Undo。
+    static func splitLayoutItems(_ s: MenuState) -> [MenuItemSpec] {
+        [false, true].flatMap { gap in
+            SplitPreset.allCases.map {
+                MenuItemSpec(command: .splitLayout($0, gap), title: $0.label + (gap ? "（余白あり）" : ""), shortcut: nil, enabled: s.canEdit && s.canSplitLayout, checked: nil, hint: "音MAD")
+            }
+        }
+    }
+
     /// テキスト ▸ カウントダウンにする(チェックで付いている表示。ショートカットは付けない)。
     static func textCounterItem(_ s: MenuState) -> MenuItemSpec {
         MenuItemSpec(command: .toggleCounter, title: "カウントダウンにする", shortcut: nil, enabled: s.canEdit && s.isTextClip, checked: s.isTextClip ? s.hasCounter : nil)
@@ -1729,7 +1744,7 @@ enum AppMenuSpec {
 
     /// 私たちが足す項目すべて(重複するショートカットが無いかの確認用)。
     static func all(_ s: MenuState) -> [MenuItemSpec] {
-        [about, checkForUpdates, settings(s), videoSettings(s)] + file(s) + recentItems(s) + [recentClear(s), welcomeToggle(s)] + mediaSubtitleItems(s) + chapterColorItems(s) + [ aiScript(s), aiSettings(s), textGenerationSettingsItem(s), imageGenerationSettingsItem(s), aiChapters(s), aiTitles(s), exportCurrent(s)] + rangeItems(s) + imageExportItems(s) + [gifExport(s), apngExport(s), ymmpExport(s), webVideoExport(s), pngWavExport(s), exoExport(s), fcpXmlExport(s), edlExport(s), otioExport(s), otioImport(s)] + pluginExportItems(s) + exportPresets(s, custom: CustomExportPresetStore.load(from: CustomExportPresetStore.defaultURL())) + exportQueueItems(s) + [loudnessItem(s), trackMixerItem(s), clipListItem(s), noteListItem(s)] + scriptStoryboardItems(s) + scriptCSVItems(s) + [makeProxies(s), manageProxiesItem(s)] + [] + clipMenu(s).flatMap { $0 } + multicamItems(s) + keyframeItems(s) + animationItems(s) + beatKeyframeItems(s) + beatCutItems(s) + transitionKindItems(s, edge: .in) + transitionKindItems(s, edge: .out) + transitionActions(s) + transitionQuick(s) + effectKindItems(s) + pluginEffectItems(s) + effectPresetItems(s) + effectActions(s) + faceBlurItems(s) + textStyleItems(s) + textStyleAllItems(s) + textAnimItems(s) + [textVerticalItem(s), textPerCharItem(s), textCounterItem(s), dictionaryItem(s), scriptTableItem(s), dialogueSuggestionsItem(s), aiRoughCutItem(s), saveItemTemplateItem(s)] + itemTemplateApplyItems(s) + itemTemplateCreateItems(s) + pipItems(s) + speedItems(s) + [freezeFrameItem(s)] + audioItems(s) + [sceneSplitItem(s), silenceCutItem(s)] + rangeDeleteItems(s) + [audioAutoSyncItem(s), beatMarkersItem(s), remixItem(s), scaleDuplicateItem(s), beatPlaceItem(s), fillerCutItem(s), transcriptEditItem(s), speakerDiarizationItem(s), lutLoadItem(s), colorTransferItem(s), autoWhiteBalanceItem(s)] + editAdd(s) + clipboardItems(s) + [findReplace(s)] + layerItems(s) + [layerDeleteItem(s)] + layerHeightItems(s) + playback(s) + trimLoopWidthItems(s)
+        [about, checkForUpdates, settings(s), videoSettings(s)] + file(s) + recentItems(s) + [recentClear(s), welcomeToggle(s)] + mediaSubtitleItems(s) + chapterColorItems(s) + [ aiScript(s), aiSettings(s), textGenerationSettingsItem(s), imageGenerationSettingsItem(s), aiChapters(s), aiTitles(s), exportCurrent(s)] + rangeItems(s) + imageExportItems(s) + [gifExport(s), apngExport(s), ymmpExport(s), webVideoExport(s), pngWavExport(s), exoExport(s), fcpXmlExport(s), edlExport(s), otioExport(s), otioImport(s)] + pluginExportItems(s) + exportPresets(s, custom: CustomExportPresetStore.load(from: CustomExportPresetStore.defaultURL())) + exportQueueItems(s) + [loudnessItem(s), trackMixerItem(s), clipListItem(s), noteListItem(s)] + scriptStoryboardItems(s) + scriptCSVItems(s) + [makeProxies(s), manageProxiesItem(s)] + [] + clipMenu(s).flatMap { $0 } + multicamItems(s) + keyframeItems(s) + animationItems(s) + beatKeyframeItems(s) + beatCutItems(s) + transitionKindItems(s, edge: .in) + transitionKindItems(s, edge: .out) + transitionActions(s) + transitionQuick(s) + effectKindItems(s) + pluginEffectItems(s) + effectPresetItems(s) + effectActions(s) + faceBlurItems(s) + textStyleItems(s) + textStyleAllItems(s) + textAnimItems(s) + [textVerticalItem(s), textPerCharItem(s), textCounterItem(s), dictionaryItem(s), scriptTableItem(s), dialogueSuggestionsItem(s), aiRoughCutItem(s), saveItemTemplateItem(s)] + itemTemplateApplyItems(s) + itemTemplateCreateItems(s) + pipItems(s) + splitLayoutItems(s) + speedItems(s) + [freezeFrameItem(s)] + audioItems(s) + [sceneSplitItem(s), silenceCutItem(s)] + rangeDeleteItems(s) + [audioAutoSyncItem(s), beatMarkersItem(s), remixItem(s), scaleDuplicateItem(s), beatPlaceItem(s), fillerCutItem(s), transcriptEditItem(s), speakerDiarizationItem(s), lutLoadItem(s), colorTransferItem(s), autoWhiteBalanceItem(s)] + editAdd(s) + clipboardItems(s) + [findReplace(s)] + layerItems(s) + [layerDeleteItem(s)] + layerHeightItems(s) + playback(s) + trimLoopWidthItems(s)
             + gotoEnds(s) + gotoNeighbours(s) + [gotoTime(s)] + markerItems(s) + markerColorItems(s) + markerList(s) + reviewCommentItems(s) + reviewCommentList(s)
             + zoom(s) + resolutions(s) + recentResolutions(s) + [customResolution(s), swapResolution(s)] + fpsItems(s) + recentFpsItems(s) + [customFps(s)] + codecItems(s) + backgroundItems(s)
             + dockPanels(s) + dockLayouts(s) + previewBackgroundItems(s) + previewTierItems(s) + [previewGuidesVisibilityItem(s)] + guideItems(s) + [previewSnapItem(s), previewProxy(s), proxyAutoCreateItem(s), fullScreen(s)] + help.flatMap { $0 }
@@ -1980,6 +1995,7 @@ enum AppMenu {
             case .toggleVertical: m.toggleVerticalSelected()
             case .togglePerChar: m.togglePerCharSelected()
             case .pip(let k): m.setPipCorner(k)
+            case .splitLayout(let k, let gap): m.applySplitLayout(k, gap: gap)
             case .speed(let v): m.setSpeedSelected(v)
             case .toggleReverse: m.toggleReverseSelected()
             case .freezeFrame: m.freezeFrameSelected()

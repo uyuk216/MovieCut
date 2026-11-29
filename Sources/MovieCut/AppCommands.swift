@@ -135,6 +135,12 @@ struct AppCommands: Commands {
                 Menu(L10n.t("アニメーション")) { items(AppMenuSpec.animationItems(s), run) }
                 Menu(L10n.t("ビートでアニメーション")) { items(AppMenuSpec.beatKeyframeItems(s), run) }
                 Menu(L10n.t("ビートでカット")) { items(AppMenuSpec.beatCutItems(s), run) }
+                Menu(L10n.t("画面分割")) {
+                    let all = AppMenuSpec.splitLayoutItems(s)
+                    items(Array(all.prefix(SplitPreset.allCases.count)), run)
+                    Divider()
+                    items(Array(all.suffix(SplitPreset.allCases.count)), run)
+                }
                 Menu(L10n.t("配置")) { items(AppMenuSpec.pipItems(s), run) }
                 Divider()
                 Menu(L10n.t("トランジション")) {
