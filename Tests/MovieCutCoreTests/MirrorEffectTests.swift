@@ -171,4 +171,88 @@ final class MirrorEffectTests: XCTestCase {
         XCTAssertEqual(mid[0].v("split"), 0.5, accuracy: 1e-9, "分割位置はキーフレームで補間される")
         XCTAssertEqual(mid[0].v("direction"), 3)
     }
+
+    // MARK: 境界の丸め・端の仕様(Opus 指摘の回帰)
+
+    /// 任意サイズの非対称パターン(画素ごとに色が違う)。
+    func pattern(_ w: Int, _ h: Int) -> CGImage {
+        var d = [UInt8](repeating: 255, count: w * h * 4)
+        for y in 0..<h { for x in 0..<w {
+            let i = (y * w + x) * 4
+            d[i] = UInt8((x * 5) % 256); d[i + 1] = UInt8((y * 9) % 256); d[i + 2] = UInt8((x * 7 + y * 3) % 256)
+        } }
+        let ctx = CGContext(data: &d, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        return ctx.makeImage()!
+    }
+
+    /// 画像は (0,0,w,h) に置き、鏡の計算に使う bounds だけを任意にして適用する。
+    func applyWith(_ src: CGImage, bounds: CGRect, direction: Int, split: Double) -> [UInt8] {
+        let fx = [ResolvedEffect(kind: .mirror, values: ["direction": Double(direction), "split": split], color: "#000000")]
+        let ext = CGRect(x: 0, y: 0, width: src.width, height: src.height)
+        let out = EffectPipeline.apply(CIImage(cgImage: src), effects: fx, bounds: bounds, scale: 1)
+        return rgba(EffectPipeline.makeImage(out, from: ext)!)
+    }
+
+    /// 出力どうしの画素単位の対称性: 境界 b(左端/上端から)で 出力(b−1−i) == 出力(b+i)。
+    func assertSymmetric(_ out: [UInt8], w: Int, h: Int, direction: Int, b: Int, _ msg: String, line: UInt = #line) {
+        func p(_ x: Int, _ y: Int) -> [UInt8] { let i = (y * w + x) * 4; return Array(out[i..<i + 4]) }
+        let horizontal = direction < 2
+        let len = horizontal ? w : h
+        for i in 0..<min(b, len - b) {
+            for t in 0..<(horizontal ? h : w) {
+                let (a, c) = horizontal ? (p(b - 1 - i, t), p(b + i, t)) : (p(t, b - 1 - i), p(t, b + i))
+                XCTAssertEqual(a, c, "\(msg) i=\(i) t=\(t)", line: line)
+                if a != c { return }
+            }
+        }
+    }
+
+    func testSymmetryWithFractionalBoundsOrigin() {
+        let w = Self.w, h = Self.h
+        let src = patternImage()
+        for (ox, oy) in [(0.3, 0.3), (0.7, 0.2), (459.5 - 459, 0.25), (0.45, 0.6)] {
+            let bounds = CGRect(x: ox, y: oy, width: Double(w), height: Double(h))
+            for dir in 0...3 {
+                let horizontal = dir < 2
+                let offset = (0.5 * Double(horizontal ? w : h)).rounded()
+                // CI 座標の境界(丸め後)→ 左端/上端からの画素数 b
+                let b: Int = horizontal ? Int((ox + offset).rounded()) : h - Int((oy + Double(h) - offset).rounded())
+                let out = applyWith(src, bounds: bounds, direction: dir, split: 0.5)
+                assertSymmetric(out, w: w, h: h, direction: dir, b: b, "origin=(\(ox),\(oy)) dir=\(dir)")
+            }
+        }
+    }
+
+    func testSymmetryWithOddSizeAndFractionalOrigin() {
+        let w = 41, h = 31
+        let src = pattern(w, h)
+        for (ox, oy) in [(0.0, 0.0), (0.3, 0.3), (0.6, 0.35)] {
+            let bounds = CGRect(x: ox, y: oy, width: Double(w), height: Double(h))
+            for dir in 0...3 {
+                for split in [0.5, 0.3] {
+                    let horizontal = dir < 2
+                    let len = horizontal ? w : h
+                    let offset = (split * Double(len)).rounded()
+                    let b: Int = horizontal ? Int((ox + offset).rounded()) : h - Int((oy + Double(h) - offset).rounded())
+                    let out = applyWith(src, bounds: bounds, direction: dir, split: split)
+                    assertSymmetric(out, w: w, h: h, direction: dir, b: b, "odd origin=(\(ox),\(oy)) dir=\(dir) split=\(split)")
+                }
+            }
+        }
+    }
+
+    func testZeroKeptSideIsIdentity() {
+        // 残す側が空になる端(左→右・上→下は split=0、右→左・下→上は split=1)は何もしない
+        let src = patternImage(); let base = rgba(src)
+        for (dir, split) in [(0, 0.0), (2, 0.0), (1, 1.0), (3, 1.0), (0, 0.001), (3, 0.999)] {
+            XCTAssertEqual(apply(src, ["direction": Double(dir), "split": split]), base, "dir=\(dir) split=\(split)")
+            let frac = CGRect(x: 0.3, y: 0.3, width: Double(Self.w), height: Double(Self.h))
+            XCTAssertEqual(applyWith(src, bounds: frac, direction: dir, split: split), base, "小数 bounds dir=\(dir) split=\(split)")
+        }
+        let odd = pattern(41, 31), oddBase = rgba(odd)
+        for (dir, split) in [(0, 0.0), (2, 0.0), (1, 1.0), (3, 1.0)] {
+            XCTAssertEqual(applyWith(odd, bounds: CGRect(x: 0, y: 0, width: 41, height: 31), direction: dir, split: split), oddBase, "奇数 dir=\(dir) split=\(split)")
+        }
+    }
 }

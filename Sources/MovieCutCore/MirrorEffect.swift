@@ -6,7 +6,8 @@ import CoreImage
 /// ミラー(音MAD向け): 境界線の片側の絵を、反対側へ鏡像にして埋める。
 /// - 方向(引数 `direction`、0〜3): 左→右(左側を右へ)・右→左・上→下(上側を下へ)・下→上。
 /// - 分割位置(引数 `split`、0〜1): 境界の位置。左右は左端から、上下は上端からの割合。
-/// 境界は画素の格子に丸める(`round(split × 幅 or 高さ)`)ので、境界をまたいで画素単位で正確に対称になる。
+/// 境界は画素の格子に丸める(`round(split × 幅 or 高さ)`、さらに bounds の原点が小数でも格子に丸める)ので、境界をまたいで画素単位で正確に対称になる。
+/// 丸めた境界が端になり、残す側の絵が空になるとき(左→右・上→下の分割位置 0、右→左・下→上の分割位置 1 付近)は何もしない。
 /// 鏡像側が元の絵より広くなる(分割位置が 0.5 から離れる)と、元の絵の外は端の画素を延ばして埋める。
 public enum MirrorEffect {
     public enum Direction: Int, CaseIterable, Sendable {
@@ -48,8 +49,13 @@ public enum MirrorEffect {
         let horizontal = direction.isHorizontal
         let length = horizontal ? bounds.width : bounds.height
         let offset = CGFloat((s * Double(length)).rounded())   // 境界までの画素数(画面の左端/上端から)
+        // 残す側(左→右・上→下は端から境界まで、右→左・下→上は境界から反対の端まで)が空なら何もしない。
+        let kept = (direction == .leftToRight || direction == .topToBottom) ? offset : CGFloat(length) - offset
+        guard kept > 0 else { return image }
         // CI 座標(左下原点・y 上向き)での境界線。上下は上端(maxY)から数える。
-        let line: CGFloat = horizontal ? bounds.minX + offset : bounds.maxY - offset
+        // bounds の原点は小数のことがある(Renderer が中心位置から作る)ので、境界線自体も画素の格子に丸める。
+        // 軸が格子からずれると反転先が画素中心を外れ、補間で鏡像側がぼける。
+        let line: CGFloat = (horizontal ? bounds.minX + offset : bounds.maxY - offset).rounded()
         // x' = 2·line − x(上下は y)の反転。整数の境界なら画素 p は画素 2·line − 1 − p に写る。
         let flip: CGAffineTransform = horizontal
             ? CGAffineTransform(translationX: 2 * line, y: 0).scaledBy(x: -1, y: 1)
