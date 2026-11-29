@@ -328,16 +328,17 @@ public enum AudioFxEditing {
         edit(&c) { fx in fx.normalize = AudioFx.Normalize(targetDb: targetDb, mode: .peak) }
     }
 
-    /// 音声エフェクト(EQ・コンプレッサー・リバーブ・ノーマライズ)とパンをすべて外す。音量・フェードはそのまま。
+    /// 音声エフェクト(EQ・コンプレッサー・リバーブ・ノーマライズ)とパン(静的な値とキー)をすべて外す。音量・フェードはそのまま。
     @discardableResult
     public static func clearAll(_ c: inout Clip) -> Bool {
         guard supports(c) else { return false }
         var changed = false
         if c.audioFx != nil { c.audioFx = nil; changed = true }
         if c.pan != nil { c.pan = nil; changed = true }
+        if c.keyframes[Animation.panKey] != nil { c.keyframes[Animation.panKey] = nil; changed = true }   // キーがあると静的パンは使われない
         return changed
     }
 
     /// 外せるものがある(メニューの有効判定)。
-    public static func hasAnyFx(_ c: Clip) -> Bool { c.audioFx != nil || c.pan != nil }
+    public static func hasAnyFx(_ c: Clip) -> Bool { c.audioFx != nil || c.pan != nil || c.hasPanKeys }
 }

@@ -95,6 +95,7 @@ extension ProjectModel {
     static func undoName(forKey key: String) -> String {
         if let f = clipField(forKey: key) { return f.undoName }
         if EffectKey.parse(key) != nil { return "エフェクトの変更" }
+        if key == Animation.panKey { return ProjectModel.panUndoName }
         return key == "rotation" ? "回転の変更" : "値の変更"
     }
 
@@ -107,6 +108,9 @@ extension ProjectModel {
                 KeyframeEditing.setValue(&c, key: key, value, at: min(max(t - c.start, 0), c.duration), tolerance: tol)
             } else if let f = Self.clipField(forKey: key) {
                 f.apply(value, to: &c)
+            } else if key == Animation.panKey {
+                // パンは数値項目(ClipField)ではなく静的な `pan`。キーが無い間は従来どおり設定値を書く(0 は未設定に戻す)
+                _ = AudioFxEditing.setPan(&c, value)
             } else {
                 KeyframeEditing.setValue(&c, key: key, value, at: 0, tolerance: tol)
             }

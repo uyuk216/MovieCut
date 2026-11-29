@@ -664,6 +664,7 @@ public struct Clip: Codable, Equatable, Identifiable {
         case "h": return hOrDefault
         case "strength": return strengthOrDefault
         case "volume": return volumeOrDefault
+        case "pan": return panOrDefault
         default:
             if let (kind, axis) = WarpKey.parse(key) {
                 switch kind {
@@ -693,6 +694,7 @@ public struct Clip: Codable, Equatable, Identifiable {
         case "h": h = v
         case "strength": strength = v
         case "volume": volume = v
+        case "pan": pan = v == 0 ? nil : v
         default:
             if let (kind, axis) = WarpKey.parse(key) {
                 switch kind {

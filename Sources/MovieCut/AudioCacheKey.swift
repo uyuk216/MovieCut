@@ -28,6 +28,7 @@ struct AudioCacheKey: Hashable {
             if c.hasDuck, Clip.supportsDuck(c) { extras += "|duck=\(c.duck!.cacheToken)" }
             if c.type == .audio, c.isTreatedAsVoice { extras += "|voice" }   // 声の指定は BGM のダッキングを変えるので鍵に入れる
             if c.hasVolumeKeys { extras += "|vk=" + (c.keyframes["volume"] ?? []).map { "\($0.t):\($0.v):\($0.ease.token)" }.joined(separator: ",") }
+            if c.hasPanKeys { extras += "|pk=" + (c.keyframes[Animation.panKey] ?? []).map { "\($0.t):\($0.v):\($0.ease.token)" }.joined(separator: ",") }
             if let mix, !mix.isIdentity { extras += "|mix=\(mix.l),\(mix.r)" }
             if c.channelModeOrDefault != .downmix { extras += "|ch=\(c.channelModeOrDefault.rawValue)" }
             return extras

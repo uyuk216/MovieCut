@@ -48,14 +48,33 @@ struct AudioFxPanel: View {
                    end: { model.commitGesture(undo) })
     }
 
+    /// パン。キーフレームで動かせる(キーがあればここのキーを編集、無ければ静的なパンを書く)。
+    private func panSlider(_ c: Clip) -> some View {
+        let key = Animation.panKey
+        let rel = model.currentTime - c.start, tol = model.keyTolerance
+        let control: KeyframeControl? = Animation.keys(for: c).contains(key)
+            ? KeyframeControl(
+                state: model.keyState(key, of: c),
+                canPrev: KeyframeEditing.previousKeyTime(c, key: key, before: rel, tolerance: tol) != nil,
+                canNext: KeyframeEditing.nextKeyTime(c, key: key, after: rel, tolerance: tol) != nil,
+                toggle: { model.toggleKeyframe(key, clipId: clipId) },
+                prev: { model.seekKeyframe(forward: false, key: key) },
+                next: { model.seekKeyframe(forward: true, key: key) },
+                ease: KeyframeEditing.segmentEase(c, key: key, at: rel, tolerance: tol),
+                setEase: { model.setKeyEase(key, $0, clipId: clipId) })
+            : nil
+        return LiveSlider(label: "パン", key: control, value: model.animatedValue(key, of: c), range: -1...1, step: 0.01, format: Self.panText,
+                          begin: { model.beginGesture() },
+                          change: { model.liveKeyed(key, $0, clipId: clipId) },
+                          end: { model.commitGesture(ProjectModel.panUndoName) })
+    }
+
     var body: some View {
         if let c = clip, AudioFxEditing.supports(c) {
             VStack(alignment: .leading, spacing: 8) {
                 EssentialSoundPanel(model: model, clipId: clipId)
                 InspectorSubsection("inspector.audioFx.basic") {
-                fxSlider("パン", value: c.panOrDefault, range: -1...1, step: 0.01, format: Self.panText, undo: ProjectModel.panUndoName) {
-                    _ = AudioFxEditing.setPan(&$0, $1)
-                }
+                panSlider(c)
                 InspectorField(label: L10n.t("素材チャンネル")) {
                     Picker("", selection: Binding(get: { c.channelModeOrDefault }, set: { v in
                         model.setAudioFx({ _ = AudioFxEditing.setChannelMode(&$0, v) }, name: ProjectModel.channelModeUndoName, clipId: clipId)

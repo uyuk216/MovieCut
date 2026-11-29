@@ -217,6 +217,8 @@ public enum Animation {
     public static let blurRegionKeys = ["x", "y", "w", "h", "strength"]
     /// 音量(音声・ボイス・動画)。値は倍率(1 = 等倍、0〜2)。
     public static let volumeKey = "volume"
+    /// パン(音声・ボイス・動画のクリップ)。値は −1(左いっぱい)〜 1(右いっぱい)、0 = 中央。音量の次に並べる。
+    public static let panKey = "pan"
 
     /// そのクリップの種類で動かせる項目(クリップごとのぼかし "blur" を持つ画像・動画・文字は blur も)。
     /// メッシュ/パペット変形があるクリップは、格子点・ピンの項目(`WarpKey`)も含む(音量の前に入れる)。
@@ -227,9 +229,9 @@ public enum Animation {
         case .visualizer: base = ["x", "y", "w", "h"]
         case .shape: base = ["x", "y", "w", "h", "rotation", "opacity"]
         case .adjustment: base = ["opacity"] + clip.effectKeys
-        case .video: base = transformKeys + ["blur"] + clip.effectKeys + [volumeKey]
+        case .video: base = transformKeys + ["blur"] + clip.effectKeys + [volumeKey, panKey]
         case .image, .text, .compound, .tachie: base = transformKeys + ["blur"] + clip.effectKeys
-        case .audio, .voice: base = clip.isFreeze ? [] : [volumeKey]
+        case .audio, .voice: base = clip.isFreeze ? [] : [volumeKey, panKey]
         default: base = []
         }
         let wk = clip.warpAnimatableKeys
@@ -297,6 +299,7 @@ public enum Animation {
         case "opacity": return 0...1
         case "blur", "strength": return 0...300
         case "volume": return 0...2
+        case "pan": return -1...1
         default: return -1e9...1e9
         }
     }
@@ -341,6 +344,7 @@ public enum Animation {
         case "h": return "高さ"
         case "strength": return "ぼかしの強さ"
         case "volume": return "音量"
+        case "pan": return "パン"
         default: return key
         }
     }

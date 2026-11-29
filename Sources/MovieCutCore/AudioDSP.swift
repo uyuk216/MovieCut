@@ -517,27 +517,47 @@ final class VolumeEnvelope {
     private let sr: Double
     private var seg = 0
 
-    init?(_ raw: [Keyframe]?, sr: Double) {
+    private let range: ClosedRange<Double>
+
+    /// `range` は値の丸め先(音量 = 0〜2。パンの包絡線は −1〜1 で使う)。
+    init?(_ raw: [Keyframe]?, sr: Double, range: ClosedRange<Double> = 0...2) {
         guard let raw, !raw.isEmpty else { return nil }
         keys = Animation.normalized(raw)
         guard !keys.isEmpty else { return nil }
         self.sr = sr
+        self.range = range
     }
 
     /// クリップの頭から `pos` 番目のサンプルでの倍率(0〜2)。
-    func gain(at pos: Int) -> Float {
+    func gain(at pos: Int) -> Float { Float(value(at: pos)) }
+
+    /// クリップの頭から `pos` 番目のサンプルでの値(範囲に丸め済み)。
+    func value(at pos: Int) -> Double {
         let t = Double(pos) / sr
-        guard keys.count > 1, let first = keys.first, let last = keys.last else { return Self.clamp(keys[0].v) }
-        if t <= first.t { return Self.clamp(first.v) }
-        if t >= last.t { return Self.clamp(last.v) }
+        guard keys.count > 1, let first = keys.first, let last = keys.last else { return clamp(keys[0].v) }
+        if t <= first.t { return clamp(first.v) }
+        if t >= last.t { return clamp(last.v) }
         while seg > 0 && keys[seg].t > t { seg -= 1 }
         while seg + 1 < keys.count - 1 && keys[seg + 1].t <= t { seg += 1 }
         let a = keys[seg], b = keys[seg + 1]
         let span = b.t - a.t
-        guard span > 0 else { return Self.clamp(b.v) }
+        guard span > 0 else { return clamp(b.v) }
         let k = a.ease.apply((t - a.t) / span)
-        return Self.clamp(a.v + (b.v - a.v) * k)
+        return clamp(a.v + (b.v - a.v) * k)
     }
 
-    private static func clamp(_ v: Double) -> Float { Float(min(max(v, 0), 2)) }
+    private func clamp(_ v: Double) -> Double { min(max(v, range.lowerBound), range.upperBound) }
+}
+
+/// パンのキーフレームを、サンプルごとの左右ゲインにする(補間は音量の包絡線と同じ。値は `AudioPan.gains` へ渡す)。
+final class PanEnvelope {
+    private let env: VolumeEnvelope
+
+    init?(_ raw: [Keyframe]?, sr: Double) {
+        guard let e = VolumeEnvelope(raw, sr: sr, range: -1...1) else { return nil }
+        env = e
+    }
+
+    /// クリップの頭から `pos` 番目のサンプルでの左右ゲイン。
+    func gains(at pos: Int) -> (l: Float, r: Float) { AudioPan.gains(env.value(at: pos)) }
 }

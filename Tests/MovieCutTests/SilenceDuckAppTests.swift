@@ -122,6 +122,24 @@ final class SilenceDuckAppTests: XCTestCase {
         XCTAssertEqual(k0, AudioCacheKey.make(for: p, fileDate: date))
     }
 
+    func testPanKeysChangePlaybackMixKey() {
+        var p = makeModel([clip("bgm", .audio, start: 0, dur: 5)]).project
+        let date: (String) -> Date? = { _ in Date(timeIntervalSinceReferenceDate: 1000) }
+        let k0 = AudioCacheKey.make(for: p, fileDate: date)
+        p.tracks[0].clips[0].keyframes["pan"] = [Keyframe(t: 0, v: -1), Keyframe(t: 4, v: 1)]
+        let k1 = AudioCacheKey.make(for: p, fileDate: date)
+        XCTAssertNotEqual(k0, k1, "キーを付けると変わる")
+        XCTAssertEqual(k1, AudioCacheKey.make(for: p, fileDate: date), "同じなら同じ")
+        p.tracks[0].clips[0].keyframes["pan"] = [Keyframe(t: 0, v: -1), Keyframe(t: 3, v: 1)]
+        let k2 = AudioCacheKey.make(for: p, fileDate: date)
+        XCTAssertNotEqual(k1, k2, "時刻")
+        p.tracks[0].clips[0].keyframes["pan"] = [Keyframe(t: 0, v: -1), Keyframe(t: 3, v: 0.5)]
+        let k3 = AudioCacheKey.make(for: p, fileDate: date)
+        XCTAssertNotEqual(k2, k3, "値")
+        p.tracks[0].clips[0].keyframes["pan"] = [Keyframe(t: 0, v: -1), Keyframe(t: 3, v: 0.5, ease: .easeIn)]
+        XCTAssertNotEqual(k3, AudioCacheKey.make(for: p, fileDate: date), "イージング")
+    }
+
     func testTreatAsVoiceChangesPlaybackMixKey() {
         var p = makeModel([clip("bgm", .audio, start: 0, dur: 5), clip("rec", .audio, start: 1, dur: 2)]).project
         p.tracks[0].clips[0].duck = Duck()
