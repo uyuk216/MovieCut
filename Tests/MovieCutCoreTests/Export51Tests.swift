@@ -247,6 +247,36 @@ final class Export51Tests: XCTestCase {
         for k in 2..<6 { assertOnly(ch[k], tones: [:], accuracy: 0.02, "パンは L/R だけ: ch\(k)") }
     }
 
+    /// パンのキー(右いっぱいで一定)。L は消え、R は √2 倍。
+    private func hardRightPanKeys() -> [Keyframe] { [Keyframe(t: 0, v: 1), Keyframe(t: Self.duration, v: 1)] }
+
+    func testPanKeysInMultiBranchAffectOnlyLeftRight() throws {
+        let src = try writeToneWAV("multipan51.wav", freqs: Self.freqs)
+        var (p, c) = audioProject(src)
+        c.keyframes["pan"] = hardRightPanKeys()
+        p.tracks[0].clips = [c]
+        let out = tmp.appendingPathComponent("multipan51-out.wav")
+        _ = try AudioMixer.mixdownSurround51(project: p, to: out)
+        let ch = try readChannels(out)
+        assertOnly(ch[0], tones: [:], accuracy: 0.02, "右いっぱいなら L は消える")
+        assertOnly(ch[1], tones: [1: Double(Self.amp) * 2.0.squareRoot()], accuracy: 0.03, "R は √2 倍")
+        for c in 2..<6 { assertOnly(ch[c], tones: [c: Double(Self.amp)], accuracy: 0.02, "パンは L/R だけ: ch\(c) はそのまま") }
+    }
+
+    func testPanKeysInStereoBranchAffectOnlyLeftRight() throws {
+        let src = try writeToneWAV("stereopan51.wav", freqs: [440, 660])
+        var (p, c) = audioProject(src)
+        c.audioFx = AudioFx(eq: AudioFx.EQ(low: 6))   // エフェクト付き → .stereo 分岐
+        c.keyframes["pan"] = hardRightPanKeys()
+        p.tracks[0].clips = [c]
+        let out = tmp.appendingPathComponent("stereopan51-out.wav")
+        _ = try AudioMixer.mixdownSurround51(project: p, to: out)
+        let ch = try readChannels(out)
+        assertOnly(ch[0], tones: [:], accuracy: 0.02, "右いっぱいなら L は消える")
+        XCTAssertGreaterThan(amps(ch[1])[1], Double(Self.amp) * 1.2, "R は大きくなる(√2 倍付近)")
+        for k in 2..<6 { assertOnly(ch[k], tones: [:], accuracy: 0.02, "他のチャンネルには出ない: ch\(k)") }
+    }
+
     func testClipWithAudioFxIsTreatedAsStereoContribution() throws {
         let src = try writeToneWAV("fx51.wav", freqs: Self.freqs)
         var (p, c) = audioProject(src)

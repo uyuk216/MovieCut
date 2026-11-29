@@ -194,6 +194,40 @@ final class PanAutomationTests: XCTestCase {
         XCTAssertTrue(c.hasPanKeys)
     }
 
+    // MARK: 「音声エフェクトをすべて外す」とパンのキー
+
+    func testHasAnyFxSeesPanKeysOnly() {
+        var c = clip("/a.wav")
+        XCTAssertFalse(AudioFxEditing.hasAnyFx(c))
+        c.keyframes["pan"] = [Keyframe(t: 0, v: -1), Keyframe(t: 1, v: 1)]
+        XCTAssertTrue(AudioFxEditing.hasAnyFx(c), "パンのキーだけでもメニューが押せる")
+    }
+
+    func testClearAllRemovesPanKeysAndStaticPanAndFx() throws {
+        var c = clip(try tone(), duration: 2)
+        c.audioFx = AudioFx(eq: AudioFx.EQ(low: 6))
+        c.pan = 0.5
+        c.keyframes["pan"] = [Keyframe(t: 0, v: -1), Keyframe(t: 2, v: -1)]
+        c.keyframes["volume"] = [Keyframe(t: 0, v: 0.5), Keyframe(t: 2, v: 1)]
+        XCTAssertTrue(AudioFxEditing.clearAll(&c))
+        XCTAssertNil(c.audioFx); XCTAssertNil(c.pan)
+        XCTAssertNil(c.keyframes["pan"]); XCTAssertFalse(c.hasPanKeys)
+        XCTAssertNotNil(c.keyframes["volume"], "音量のキーは外さない")
+        XCTAssertFalse(AudioFxEditing.hasAnyFx(c))
+        XCTAssertFalse(AudioFxEditing.clearAll(&c))
+    }
+
+    func testClearAllOnPanKeysOnlyClipRemovesPanEffectInMix() throws {
+        var c = clip(try tone(), duration: 2)
+        c.keyframes["pan"] = [Keyframe(t: 0, v: -1), Keyframe(t: 2, v: -1)]   // 左いっぱい
+        let before = try mix(project([c]), "before.caf")
+        XCTAssertLessThan(rms(window(before.r, 0.5, 1.5)), 0.001)
+        XCTAssertTrue(AudioFxEditing.clearAll(&c))
+        let after = try mix(project([c]), "after.caf")
+        XCTAssertEqual(rms(window(after.l, 0.5, 1.5)), rms(window(after.r, 0.5, 1.5)), accuracy: 0.001, "パンが外れて左右が同じになる")
+        XCTAssertGreaterThan(rms(window(after.r, 0.5, 1.5)), 0.05)
+    }
+
     // MARK: 保存と復元
 
     func testPanKeyframesRoundTrip() throws {
