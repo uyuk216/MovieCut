@@ -1630,10 +1630,11 @@ enum AppMenuSpec {
     static func scaleDuplicateItem(_ s: MenuState) -> MenuItemSpec {
         MenuItemSpec(command: .scaleDuplicate, title: "選択クリップを音階で複製…", shortcut: nil, enabled: s.canEdit && s.canPitchLayout, checked: nil, hint: "音MAD")
     }
-    /// クリップ ▸ 画像を切り抜いて素材にする…(X1。静止画クリップの範囲を数値で決め、新しい画像として素材に取り込む。1 回の Undo)。
+    /// クリップ ▸ 動画の区間を切り出して素材にする…(X2。素材の秒で区間を指定し、新しい動画ファイルとして素材に取り込む。1 回の Undo)。
     static func videoCropItem(_ s: MenuState) -> MenuItemSpec {
         MenuItemSpec(command: .videoCrop, title: "動画の区間を切り出して素材にする…", shortcut: nil, enabled: s.canEdit && s.canVideoCrop, checked: nil, hint: "音MAD")
     }
+    /// クリップ ▸ 画像を切り抜いて素材にする…(X1。静止画クリップの範囲を数値で決め、新しい画像として素材に取り込む。1 回の Undo)。
     static func imageCropItem(_ s: MenuState) -> MenuItemSpec {
         MenuItemSpec(command: .imageCrop, title: "画像を切り抜いて素材にする…", shortcut: nil, enabled: s.canEdit && s.canImageCrop, checked: nil, hint: "音MAD")
     }
