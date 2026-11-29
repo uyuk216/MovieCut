@@ -83,6 +83,37 @@ final class ThumbnailMakerTests: XCTestCase {
         XCTAssertGreaterThan(reds, 100, "reds=\(reds) sample=\(Array(p[(540 * 1080 + 540) * 4..<(540 * 1080 + 540) * 4 + 4]))")
     }
 
+    /// 大きさ最大・複数行でも、全行が画像の中(上下の余白の内側)に収まる(縦方向も縮める)。
+    func testManyLinesAtMaxSizeStayInsideTheImage() throws {
+        let f = frame(160, 90)
+        let rows = 5
+        for pos in [ThumbnailTextPosition.top, .middle, .bottom] {
+            let t = ThumbnailText(text: Array(repeating: "■■■", count: rows).joined(separator: "\n"), position: pos,
+                                  sizeRatio: ThumbnailText.sizeRatioRange.upperBound, outline: false)
+            let img = try XCTUnwrap(ThumbnailMaker.make(frame: f, spec: ThumbnailSpec(size: .landscape, text: t)))
+            let p = pixels(img)
+            let w = img.width, h = img.height
+            func inked(_ y: Int) -> Bool { (0..<w).contains { p[(y * w + $0) * 4] > 200 } }
+            let inkRows = (0..<h).filter(inked)
+            let margin = Int(Double(min(w, h)) * ThumbnailMaker.marginRatio)
+            XCTAssertGreaterThanOrEqual(inkRows.first ?? -1, margin - 2, "\(pos) top")
+            XCTAssertLessThanOrEqual(inkRows.last ?? h, h - margin + 2, "\(pos) bottom")
+            // 行ごとに画素がある: 文字のある範囲を行数で等分した帯のすべてに文字がある
+            let lo = inkRows.first ?? 0, hi = inkRows.last ?? 0
+            XCTAssertGreaterThan(hi - lo, h / 2, "\(pos) spans")
+            for i in 0..<rows {
+                let a = lo + (hi - lo) * i / rows, b = lo + (hi - lo) * (i + 1) / rows
+                XCTAssertTrue((a..<max(a + 1, b)).contains(where: inked), "\(pos) row \(i)")
+            }
+            // 配置の意味は変わらない
+            switch pos {
+            case .top: XCTAssertLessThan(lo, h / 4, "top anchored")
+            case .bottom: XCTAssertGreaterThan(hi, h * 3 / 4, "bottom anchored")
+            case .middle: XCTAssertEqual(Double(lo + hi) / 2, Double(h) / 2, accuracy: Double(h) * 0.05, "middle centered")
+            }
+        }
+    }
+
     func testBoundaryCasesAreSafe() throws {
         let f = frame(160, 90)
         let plain = try XCTUnwrap(ThumbnailMaker.make(frame: f, spec: ThumbnailSpec(size: .landscape)))

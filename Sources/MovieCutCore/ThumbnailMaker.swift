@@ -121,7 +121,7 @@ public enum ThumbnailMaker {
         return ctx.makeImage()
     }
 
-    /// 文字を描く(ctx は左下原点)。幅が余白内に収まらない行は、その行だけ縮める。
+    /// 文字を描く(ctx は左下原点)。幅が余白内に収まらない行はその行だけ、高さが余白内に収まらないときは全行を縮める。
     static func drawText(_ t: ThumbnailText, canvas: CGSize, ctx: CGContext) {
         let ls = lines(of: t)
         guard !ls.isEmpty else { return }
@@ -142,7 +142,11 @@ public enum ThumbnailMaker {
             let width = max(1, CTLineGetTypographicBounds(line, nil, nil, nil))
             return Row(line: line, width: width, scale: min(1, maxWidth / width))
         }
-        let lineHeight = (font.ascent + font.descent) * 1.1
+        // 全行の高さが上下の余白の内側に収まらないときは、全行をまとめて縮める(行の高さ・ベースラインも同じ倍率)
+        let naturalHeight = (font.ascent + font.descent) * 1.1 * Double(rows.count)
+        let maxHeight = max(1, Double(canvas.height) - 2 * margin)
+        let vScale = min(1, maxHeight / naturalHeight)
+        let lineHeight = (font.ascent + font.descent) * 1.1 * vScale
         let blockHeight = lineHeight * Double(rows.count)
         // 上端の y(左下原点での上側)
         let top: Double
@@ -154,10 +158,11 @@ public enum ThumbnailMaker {
         let strokeWidth = max(2, size * 0.12)
         for (i, r) in rows.enumerated() {
             let lineTop = top - lineHeight * Double(i)
-            let baseline = lineTop - font.ascent - lineHeight * 0.05
+            let baseline = lineTop - font.ascent * vScale - lineHeight * 0.05
             ctx.saveGState()
             ctx.translateBy(x: Double(canvas.width) / 2, y: baseline)
-            ctx.scaleBy(x: r.scale, y: r.scale)
+            let k = min(r.scale, vScale)
+            ctx.scaleBy(x: k, y: k)
             ctx.textPosition = CGPoint(x: -r.width / 2, y: 0)
             ctx.setLineJoin(.round)
             if t.outline {
