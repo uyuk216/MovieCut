@@ -453,7 +453,8 @@ struct MenuState: Equatable {
     var canAudioAutoSync = false     // 動画 1 つと音声 1 つを選んでいる(音で自動同期できる)
     var canPitchLayout = false       // 音程を変えて並べられるクリップ(音のある・ロックでない)を選んでいる
     var canIntervalPlace = false     // 等間隔に並べられる(音のある・ロックでないクリップを 1 つ選んでいる)
-    var canSequencePlace = false     // 複数素材の一括配置に使えるクリップ(ロックでない・長さがある)を選んでいる
+    var canSequencePlace = false     // 複数素材の一括配置に使えるクリップ(ロックでない・長さがある・ボイスでない)を選んでいる
+    var sequencePlaceVoiceOnly = false // 選んでいるのがボイスだけ(量産配置の対象外。無効理由の出し分け用)
     var canBeatPlace = false         // 上に加えて、クリップの位置以降にマーカーがある
     var canBeatMarkers = false       // ビートを測れるクリップ(無音カットと同じ条件)を選んでいる
     var canRemix = false             // Remixできるクリップ(ビート検出と同じ条件)を選んでいる
@@ -536,6 +537,7 @@ struct MenuState: Equatable {
         selectionCount = m.selectedClipIDs.count
         canSplitLayout = !SplitLayout.orderedTargets(in: m.project, clipIds: LayerEditing.editableIds(m.selectedClipIDs, in: m.project)).isEmpty
         canSequencePlace = !MassPlacement.materials(in: m.project, clipIds: m.selectedClipIDs).isEmpty
+        sequencePlaceVoiceOnly = !canSequencePlace && m.selectedClipIDs.contains { id in m.project.allClips.contains { $0.id == id && $0.type == .voice } }
         splitLayoutLockedOut = !canSplitLayout && !SplitLayout.orderedTargets(in: m.project, clipIds: m.selectedClipIDs).isEmpty
         canPasteClips = m.canPasteClips
         hasClips = !m.project.allClips.isEmpty

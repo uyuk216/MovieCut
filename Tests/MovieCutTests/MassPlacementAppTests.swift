@@ -13,6 +13,9 @@ final class MassPlacementAppTests: XCTestCase {
         p.tracks[0].clips = [a]
         p.tracks[1].clips = [b]
         p.tracks[2].clips = [i]
+        var v = Clip(); v.id = "v"; v.type = .voice; v.src = "/tmp/v.wav"; v.start = 8; v.duration = 1; v.srcDuration = 1; v.volume = 1
+        while p.tracks.count < 4 { p.tracks.append(Track(name: "レイヤー\(p.tracks.count + 1)")) }
+        p.tracks[3].clips = [v]
         let m = ProjectModel(project: p)
         m.notices = OneTimeNotices()
         return m
@@ -53,6 +56,21 @@ final class MassPlacementAppTests: XCTestCase {
         m.setSelection(ClipSelection(ids: ["a", "b"], primary: "a")); s = MenuState(model: m)
         XCTAssertFalse(s.canIntervalPlace, "等間隔配置は 1 つだけ選んだとき")
         XCTAssertTrue(s.canSequencePlace)
+    }
+
+    /// 指摘2: ボイスだけを選んでいるときは量産配置が無効で、理由もボイス対象外と分かる。
+    func testVoiceOnlySelectionDisablesSequencePlaceWithReason() {
+        let m = makeModel()
+        m.selectedClipId = "v"
+        var s = MenuState(model: m)
+        XCTAssertFalse(s.canSequencePlace)
+        XCTAssertTrue(s.sequencePlaceVoiceOnly)
+        let item = AppMenuSpec.sequencePlaceItem(s)
+        XCTAssertFalse(item.enabled)
+        XCTAssertTrue(AppMenuSpec.disabledReason(for: item, state: s)?.contains("ボイス") ?? false)
+        m.setSelection(ClipSelection(ids: ["a", "v"], primary: "a")); s = MenuState(model: m)
+        XCTAssertTrue(s.canSequencePlace, "ボイスが混ざっていても他に素材があれば有効(ボイスは使わない)")
+        XCTAssertFalse(s.sequencePlaceVoiceOnly)
     }
 
     func testIntervalPlaceIsOneUndoStep() {

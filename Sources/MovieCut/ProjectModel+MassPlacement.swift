@@ -32,10 +32,10 @@ extension ProjectModel {
     func applyIntervalPlace(clipId: String, value: Double, unit: MassPlacement.IntervalUnit, count: Int, beatsOnly: Bool, pitchStep: Double) -> Bool {
         guard !isLocked, let c = clip(clipId) else { return false }
         let plan = MassPlacement.intervalPlan(clip: c, in: project, value: value, unit: unit, count: count, beatsOnly: beatsOnly, pitchStep: pitchStep)
-        guard let r = PitchLayout.apply(in: project, clipId: clipId, steps: plan.steps, truncated: plan.truncated) else { return false }
+        guard let r = MassPlacement.applyInterval(in: project, clipId: clipId, plan: plan) else { return false }
         guard edit(Self.intervalPlaceUndoName, { $0 = r.project }) else { return false }
         setSelection(ClipSelection(ids: Set(r.newIds + [clipId]), primary: clipId))
-        var msg = "\(plan.steps.count) 個のクリップを並べました（等間隔）"
+        var msg = "\(r.newIds.count + 1) 個のクリップを並べました（等間隔）"
         if r.movedToOtherLayer { msg += "。元のレイヤーが塞がっていたので別のレイヤーに置きました" }
         if r.truncated > 0 { msg += "。音程が ±24 半音を超える \(r.truncated) 個は作りませんでした" }
         statusText = msg

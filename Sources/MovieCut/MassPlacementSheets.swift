@@ -27,7 +27,7 @@ struct IntervalPlaceSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(L10n.t("等間隔に並べる")).font(.headline)
-            Text(L10n.t("選んだクリップを、一定の間隔で指定の個数だけ複製して並べます。元のクリップが 1 つ目になります。間隔より長いぶんは短くなります。"))
+            Text(L10n.t("選んだクリップを、一定の間隔で指定の個数だけ複製して並べます。元のクリップが 1 つ目になります（マーカーおきのときは、クリップの頭以降の最初のマーカー＝拍の位置から並べます）。間隔より長いぶんは短くなります。"))
                 .font(.callout).foregroundStyle(.secondary)
             Picker(L10n.t("間隔の単位"), selection: $unit) {
                 ForEach(MassPlacement.IntervalUnit.allCases, id: \.self) { Text($0.title).tag($0) }
