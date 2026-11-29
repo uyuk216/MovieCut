@@ -310,6 +310,10 @@ final class ProjectModel: ObservableObject {
     var scaleClipId: String?
     @Published var showBeatPlaceSheet = false
     var beatPlaceClipId: String?
+    @Published var showIntervalPlaceSheet = false
+    var intervalPlaceClipId: String?
+    @Published var showSequencePlaceSheet = false
+    var sequencePlaceClipIds: Set<String> = []
     @Published var showFillerSheet = false
     var fillerClipId: String?
     /// 「Remixツール…」のシートと、その対象のクリップ。
