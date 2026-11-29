@@ -6,7 +6,7 @@ import CoreImage
 /// RGBずらし(音MAD向け): 赤を +方向、青を −方向へ `amount` 画素ずらし、緑は動かさない(色収差・色ずれ)。
 /// - 方向(引数 `direction`): 0 = 水平(赤が右・青が左)、1 = 垂直(赤が上・青が下)。
 /// ずらし量は整数画素に丸めて平行移動だけで作るので、補間のにじみは出ない。端は `clampedToExtent` で延ばし、透明な穴は出さない。
-/// 透明度は「チャンネルごとにずらした透明度面の最大値」。premultiplied のまま各チャンネルをずらして最大値合成するので、
+/// 透明度は「ずらさない元の透明度、ずらした赤、ずらした青」の最大値。各チャンネルをずらして最大値合成するので、
 /// 透明部分のあるクリップ(文字・PNG)でも、ずれた赤・青の縁が図形の外へ残り、半透明の縁が二重に暗くならない。不透明な絵では従来と同じ。
 public enum RGBShift {
     public enum Direction: Int, CaseIterable, Sendable {
@@ -24,19 +24,31 @@ public enum RGBShift {
         guard !rect.isInfinite, !rect.isEmpty, amount.isFinite else { return image }
         let d = CGFloat(amount.rounded())
         guard d != 0 else { return image }
-        // premultiplied のまま、チャンネルごとに絵を動かして最大値で合成する。
-        // 各チャンネルは自分の alpha 以下なので、出力 alpha = 3 つの alpha の最大値で矛盾しない(割り戻しは premultiplied 表現なので不要)。
+        // 出力の透明度 = max(緑層=ずらさない元の透明度, ずらした赤 R', ずらした青 B')。
+        // 赤・青の層は「そのチャンネルの値」だけを透明度に持つので、値が 0 のチャンネルは何も描かず、ずれた先に黒い縁が出ない
+        // (赤い文字なら青の層は空)。白い図形や不透明な絵では、チャンネル値 = 透明度なので従来と同じ結果になる。
+        // CIColorMatrix は straight alpha で計算して premultiply し直すため、premultiplied の値(R·a)を取り出せるよう
+        // 不透明な黒の上に重ねてから(premultiplied = straight になる)、色は定数・透明度だけをチャンネル値にする。
         let flat = image.clampedToExtent()
-        func channel(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat, shift: CGFloat) -> CIImage {
-            let moved = direction == .horizontal ? CGAffineTransform(translationX: shift, y: 0) : CGAffineTransform(translationX: 0, y: shift)
-            return flat.transformed(by: moved).applyingFilter("CIColorMatrix", parameters: [
-                "inputRVector": CIVector(x: r, y: 0, z: 0, w: 0), "inputGVector": CIVector(x: 0, y: g, z: 0, w: 0),
-                "inputBVector": CIVector(x: 0, y: 0, z: b, w: 0), "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 1),
-                "inputBiasVector": CIVector(x: 0, y: 0, z: 0, w: 0)])
+        let black = CIImage(color: CIColor(red: 0, green: 0, blue: 0, alpha: 1))
+        let opaque = flat.composited(over: black)
+        func moved(_ img: CIImage, _ shift: CGFloat) -> CIImage {
+            img.transformed(by: direction == .horizontal ? CGAffineTransform(translationX: shift, y: 0) : CGAffineTransform(translationX: 0, y: shift))
         }
-        let merged = channel(1, 0, 0, shift: d)
-            .applyingFilter("CIMaximumCompositing", parameters: [kCIInputBackgroundImageKey: channel(0, 1, 0, shift: 0)])
-            .applyingFilter("CIMaximumCompositing", parameters: [kCIInputBackgroundImageKey: channel(0, 0, 1, shift: -d)])
+        func fringe(red: Bool, shift: CGFloat) -> CIImage {
+            let a = red ? CIVector(x: 1, y: 0, z: 0, w: 0) : CIVector(x: 0, y: 0, z: 1, w: 0)
+            let bias = red ? CIVector(x: 1, y: 0, z: 0, w: 0) : CIVector(x: 0, y: 0, z: 1, w: 0)
+            return moved(opaque, shift).applyingFilter("CIColorMatrix", parameters: [
+                "inputRVector": CIVector(x: 0, y: 0, z: 0, w: 0), "inputGVector": CIVector(x: 0, y: 0, z: 0, w: 0),
+                "inputBVector": CIVector(x: 0, y: 0, z: 0, w: 0), "inputAVector": a, "inputBiasVector": bias])
+        }
+        let green = flat.applyingFilter("CIColorMatrix", parameters: [
+            "inputRVector": CIVector(x: 0, y: 0, z: 0, w: 0), "inputGVector": CIVector(x: 0, y: 1, z: 0, w: 0),
+            "inputBVector": CIVector(x: 0, y: 0, z: 0, w: 0), "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 1),
+            "inputBiasVector": CIVector(x: 0, y: 0, z: 0, w: 0)])
+        let merged = fringe(red: true, shift: d)
+            .applyingFilter("CIMaximumCompositing", parameters: [kCIInputBackgroundImageKey: green])
+            .applyingFilter("CIMaximumCompositing", parameters: [kCIInputBackgroundImageKey: fringe(red: false, shift: -d)])
         return merged.cropped(to: rect)
     }
 }
