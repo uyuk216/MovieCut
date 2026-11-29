@@ -1021,6 +1021,7 @@ struct ClipInspector: View {
         case .aperture: return { ApertureShape(value: $0).label }
         case .radialMode: return { $0 >= 0.5 ? "回転" : "ズーム" }
         case .mirrorDirection: return { L10n.t(MirrorEffect.direction(value: $0).label) }
+        case .rgbDirection: return { L10n.t(RGBShift.direction(value: $0).label) }
         case .plain: return { s.step >= 1 ? "\(Int($0.rounded()))" : String(format: "%.2f", $0) }
         }
     }
