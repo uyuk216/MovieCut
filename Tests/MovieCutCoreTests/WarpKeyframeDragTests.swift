@@ -46,9 +46,9 @@ final class WarpKeyframeDragTests: XCTestCase {
         XCTAssertEqual(ks.filter { WarpKey.isWarpKey($0) }.count, 18)
         _ = WarpEditing.addPin(&c, hx: 0.5, hy: 0.5)
         XCTAssertTrue(Animation.keys(for: c).contains("pin.0.x"))
-        // 動画でも音量が最後のまま(既存テストの前提を壊さない)
+        // 動画でも音量・パンが最後のまま(メッシュ点は音量の前)
         var v = imageClip(); v.type = .video; v.meshWarp = MeshWarp()
-        XCTAssertEqual(Animation.keys(for: v).last, "volume")
+        XCTAssertEqual(Animation.keys(for: v).suffix(2), ["volume", "pan"])
         XCTAssertTrue(Animation.keys(for: v).contains("mesh.4.y"))
         // 範囲と名前
         XCTAssertEqual(Animation.range(of: "mesh.4.x", type: .image), MeshWarp.positionRange)
