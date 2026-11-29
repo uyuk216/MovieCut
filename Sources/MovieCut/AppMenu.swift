@@ -78,6 +78,7 @@ enum MenuCommand: Hashable {
     case exportThumbnail
     // 出力 ▸ サムネイル候補を書き出す…(点数の高いコマを 5 枚。ショートカットは持たない)
     case exportThumbnailCandidates
+    case makeThumbnail
     // 出力 ▸ GIFとして書き出す…(ショートカットは持たない)
     case exportGIF, exportAPNG
     // 出力 ▸ YMM4形式(.ymmp)で書き出す… / WebM・AV1・WebPで書き出す…(ショートカットは持たない)
@@ -913,7 +914,8 @@ enum AppMenuSpec {
         [MenuItemSpec(command: .exportStill, title: "現在のフレームを画像で書き出す…", shortcut: nil, enabled: s.canEdit && s.canExport, checked: nil, hint: "PNG / JPEG / HEIC / TIFF"),
          MenuItemSpec(command: .exportSequence, title: "連番画像を書き出す…", shortcut: nil, enabled: s.canEdit && s.canExport, checked: nil, hint: "name_00001.png"),
          MenuItemSpec(command: .exportThumbnail, title: "サムネイル画像を書き出す…", shortcut: nil, enabled: s.canEdit && s.canExport, checked: nil, hint: "1280×720"),
-         MenuItemSpec(command: .exportThumbnailCandidates, title: "サムネイル候補を書き出す…", shortcut: nil, enabled: s.canEdit && s.canExport, checked: nil, hint: "自動で 5 枚")]
+         MenuItemSpec(command: .exportThumbnailCandidates, title: "サムネイル候補を書き出す…", shortcut: nil, enabled: s.canEdit && s.canExport, checked: nil, hint: "自動で 5 枚"),
+         MenuItemSpec(command: .makeThumbnail, title: "サムネイルを作成…", shortcut: nil, enabled: s.canEdit && s.canExport, checked: nil, hint: "文字入れ・縦/正方形")]
     }
 
     /// 出力 ▸ GIFとして書き出す…(保存パネルで fps・幅・範囲を決める。ショートカットは持たない)。
@@ -1916,6 +1918,7 @@ enum AppMenu {
             case .exportStill: m.chooseAndExportStill()
             case .exportThumbnail: m.chooseAndExportThumbnail()
             case .exportThumbnailCandidates: m.chooseAndExportThumbnailCandidates()
+            case .makeThumbnail: m.openThumbnailMaker()
             case .exportSequence: m.chooseAndExportSequence()
             case .exportGIF: m.chooseAndExportGIF()
             case .exportAPNG: m.chooseAndExportAPNG()

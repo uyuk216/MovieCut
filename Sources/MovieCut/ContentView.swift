@@ -99,6 +99,7 @@ struct ContentView: View {
         .sheet(isPresented: $model.showImageCropSheet) { ImageCropSheet(model: model) }
         .sheet(isPresented: $model.showVideoCropSheet) { VideoCropSheet(model: model) }
         .sheet(isPresented: $model.showFillerSheet) { FillerCutSheet(model: model) }
+        .sheet(isPresented: Binding(get: { model.thumbnailMaker != nil }, set: { if !$0 { model.thumbnailMaker = nil } })) { ThumbnailMakerSheet(model: model) }
         .sheet(isPresented: $model.showRemixSheet) { RemixSheet(model: model) }
         .sheet(isPresented: $model.showTranscriptEditSheet) { TranscriptEditSheet(model: model) }
         .sheet(isPresented: $model.showFindSheet) { FindReplaceSheet(model: model) }
