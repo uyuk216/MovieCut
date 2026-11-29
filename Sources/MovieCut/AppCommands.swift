@@ -168,6 +168,7 @@ struct AppCommands: Commands {
                 MenuItemView(spec: AppMenuSpec.beatPlaceItem(s), perform: run)
                 MenuItemView(spec: AppMenuSpec.intervalPlaceItem(s), perform: run)
                 MenuItemView(spec: AppMenuSpec.sequencePlaceItem(s), perform: run)
+                MenuItemView(spec: AppMenuSpec.imageCropItem(s), perform: run)
                 MenuItemView(spec: AppMenuSpec.remixItem(s), perform: run)
                 MenuItemView(spec: AppMenuSpec.fillerCutItem(s), perform: run)
                 MenuItemView(spec: AppMenuSpec.transcriptEditItem(s), perform: run)
