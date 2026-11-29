@@ -78,6 +78,12 @@ final class ImageCropTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(r.width, 1)
     }
 
+    /// 右端・下端は Renderer.cropped と同じ round(w - r·w)(r·w がちょうど .5 でも 1px ずれない)。
+    func testPixelRectRightBottomRoundingMatchesRenderer() {
+        XCTAssertEqual(ImageCrop.pixelRect(from: Crop(l: 0, t: 0, r: 0.05, b: 0), imageWidth: 10, imageHeight: 10).width, 10)
+        XCTAssertEqual(ImageCrop.pixelRect(from: Crop(l: 0, t: 0, r: 0, b: 0.05), imageWidth: 10, imageHeight: 10).height, 10)
+    }
+
     func testExportWritesFileAndNeverOverwrites() throws {
         let dir = tmpDir(); defer { try? FileManager.default.removeItem(at: dir) }
         let src = dir.appendingPathComponent("src.png")

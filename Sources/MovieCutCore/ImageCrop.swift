@@ -59,8 +59,9 @@ public enum ImageCrop {
     public static func pixelRect(from crop: Crop, imageWidth w: Int, imageHeight h: Int) -> PixelRect {
         let c = crop.normalized
         let l = Int((c.l * Double(w)).rounded()), t = Int((c.t * Double(h)).rounded())
-        let r = Int((c.r * Double(w)).rounded()), b = Int((c.b * Double(h)).rounded())
-        return PixelRect(x: l, y: t, width: max(1, w - l - r), height: max(1, h - t - b))
+        // 右端・下端は Renderer.cropped と同じ round(w - r·w)(r·w がちょうど .5 のときの 1px のずれを防ぐ)
+        let right = Int((Double(w) - c.r * Double(w)).rounded()), bottom = Int((Double(h) - c.b * Double(h)).rounded())
+        return PixelRect(x: l, y: t, width: max(1, right - l), height: max(1, bottom - t))
     }
 
     /// 切り抜いた画像を作る(元の画像は変えない)。
