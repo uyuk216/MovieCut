@@ -436,7 +436,7 @@ struct MenuState: Equatable {
     var textAnimKind: TextAnimKind = .none
     var hasCounter = false           // 選択中の文字クリップにカウントダウンが付いている
     var canSplitLayout = false       // ロックされていない映像・画像を選んでいる(画面分割。モデル側の対象判定と同じ)
-    var splitLayoutLockedOut = false // 映像・画像は選んでいるが、すべてロックされたレイヤー上(無効理由の出し分け用)
+    var splitLayoutLockedOut = false // 映像・画像は選んでいるが、すべてロックされたレイヤー・クリップ上(無効理由の出し分け用)
     var canPip = false               // 映像に見える素材(画像・動画・文字)を選んでいる
     var textStyleChoices: [TextStyleChoice] = []
     struct TextStyleChoice: Equatable { var id: String; var name: String; var builtin: Bool }

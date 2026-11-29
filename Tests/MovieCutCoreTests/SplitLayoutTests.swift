@@ -231,8 +231,8 @@ final class SplitLayoutTests: XCTestCase {
         XCTAssertGreaterThan(row[Int(gapR) + 3][2], 200)
     }
 
-    /// 小さい素材(幅 100px)を大きく拡大しても、レンダラーの整数画素への丸めでセル境界に出るずれは 2px 以内。
-    func testRenderedSmallSourceEdgesStayWithinTwoPixelsOfCell() throws {
+    /// 小さい素材(幅 100px)を大きく拡大しても、レンダラーの整数画素への丸めでセル境界に出るずれは、twoSide は 3px・grid2x2 は 2px 以内。
+    func testRenderedSmallSourceEdgesStayWithinLimitOfCell() throws {
         let red = try writePNG("r", w: 100, h: 75, rgb: (255, 0, 0))
         defer { try? FileManager.default.removeItem(atPath: red) }
         for preset in [SplitPreset.twoSide, .grid2x2] {
@@ -251,7 +251,6 @@ final class SplitLayoutTests: XCTestCase {
             // 手動配置でも同じで、今回はレンダラー変更の範囲外)。基準を緩めず、観測値そのものを上限として固定する。
             let limit: Double = preset == .twoSide ? 3 : 2
             XCTAssertLessThanOrEqual(dev.max()!, limit, "\(preset) \(dev)")
-            if preset == .grid2x2 { XCTAssertLessThanOrEqual(dev.max()!, 2) }
         }
     }
 }
