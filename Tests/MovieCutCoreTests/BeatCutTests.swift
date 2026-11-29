@@ -134,6 +134,75 @@ final class BeatCutTests: XCTestCase {
         XCTAssertTrue(times.allSatisfy { $0 >= 10 && $0 < 14 })
     }
 
+    // MARK: 追加の回帰
+
+    func testReverseMappingIgnoresSourceOffset() {
+        // 拍は「素材の使う範囲の頭からの秒」なので、offset(素材の使用開始)がずれていても時刻は変わらない
+        let g = BeatGrid(bpm: 120, beats: (0..<20).map { Double($0) * 0.5 }, confidence: 1)
+        var shifted = audioClip(speed: 2, reverse: true); shifted.offset = 5
+        let base = audioClip(speed: 2, reverse: true)
+        XCTAssertEqual(BeatDetector.projectTimes(g, clip: shifted), BeatDetector.projectTimes(g, clip: base))
+        XCTAssertEqual(BeatDetector.clipTime(sourceBeat: 1, clip: shifted), 3.5, accuracy: 1e-9)
+        var plain = audioClip(speed: nil, reverse: true); plain.offset = 7
+        XCTAssertEqual(BeatDetector.clipTime(sourceBeat: 0.5, clip: plain), 3.5, accuracy: 1e-9)
+        XCTAssertEqual(BeatDetector.projectTimes(g, clip: plain).first ?? -1, 10, accuracy: 1e-9)
+    }
+
+    func testOriginalEdgeTransitionsSurviveOnFirstAndLastFragment() throws {
+        var p = project(markers: [3, 4, 5])
+        p.tracks[0].clips[0].transitionIn = Transition(kind: TransitionKind.fade.rawValue, duration: 0.3)
+        p.tracks[0].clips[0].transitionOut = Transition(kind: TransitionKind.zoom.rawValue, duration: 0.4)
+        guard case let .applied(r, _, cuts, trs) = BeatCut.cut(in: p, clipId: "a", transition: .flash) else { return XCTFail() }
+        XCTAssertEqual(cuts, 3); XCTAssertEqual(trs, 3)
+        let cs = clips(r)
+        XCTAssertEqual(cs[0].transitionIn?.kind, TransitionKind.fade.rawValue)
+        XCTAssertEqual(cs[0].transitionIn?.duration ?? 0, 0.3, accuracy: 1e-9)
+        XCTAssertEqual(cs[3].transitionOut?.kind, TransitionKind.zoom.rawValue)
+        XCTAssertEqual(cs[3].transitionOut?.duration ?? 0, 0.4, accuracy: 1e-9)
+        XCTAssertEqual(cs[0].transitionOut?.kind, TransitionKind.flash.rawValue)
+        XCTAssertEqual(cs[3].transitionIn?.kind, TransitionKind.flash.rawValue)
+    }
+
+    func testCloseBeatsKeepFragmentAndTransitionCountsConsistent() throws {
+        // 0.05 秒未満の間隔の拍(3.00 / 3.03 / 3.06)を含んでも、断片数 − 1 = カット数 = トランジション数
+        let p = project(markers: [3.0, 3.03, 3.06, 4.0])
+        guard case let .applied(r, ids, cuts, trs) = BeatCut.cut(in: p, clipId: "a", transition: .blackOut) else { return XCTFail() }
+        XCTAssertEqual(ids.count - 1, cuts); XCTAssertEqual(cuts, trs)
+        let cs = clips(r)
+        XCTAssertEqual(cs.count, ids.count)
+        XCTAssertEqual(cs.dropLast().filter { $0.transitionOut != nil }.count, trs)
+        XCTAssertEqual(cs.dropFirst().filter { $0.transitionIn != nil }.count, trs)
+        XCTAssertTrue(cs.allSatisfy { $0.duration >= ClipEditing.minDuration - 1e-9 })
+        // 0.03 秒の拍は 0.05 秒未満の断片になるので割られない(4 断片・3 カット)
+        XCTAssertEqual(cs.map(\.start).map { ($0 * 100).rounded() / 100 }, [2, 3, 3.06, 4])
+    }
+
+    func testLinkedAudioFadesFollowTheTransitionOnVideoClip() throws {
+        // 音声フェードと連動(isAudioLinked)している映像クリップを割った実際の動きを固定する
+        var p = project(markers: [3, 4, 5])
+        TransitionEditing.edit(&p.tracks[0].clips[0]) {
+            _ = TransitionEditing.setKind(&$0, edge: .in, kind: .fade)
+            _ = TransitionEditing.setDuration(&$0, edge: .in, 0.3)
+            _ = TransitionEditing.setKind(&$0, edge: .out, kind: .fade)
+            _ = TransitionEditing.setDuration(&$0, edge: .out, 0.4)
+        }
+        TransitionEditing.setAudioLinked(&p.tracks[0].clips[0], true)
+        XCTAssertTrue(TransitionEditing.isAudioLinked(p.tracks[0].clips[0]))
+        guard case let .applied(r, _, _, _) = BeatCut.cut(in: p, clipId: "a", transition: .crossDissolve) else { return XCTFail() }
+        let cs = clips(r)
+        // 現在の動きの固定: 音声フェードが付くのは最初と最後の断片だけ。
+        // 先頭の断片は連動のまま「頭 0.3 / 終わり 0.5(切れ目のトランジションに合わせる)」、
+        // 最後の断片は「頭 0.5(切れ目に合わせる) / 終わり 0.4」。間の断片には音声フェードは付かない(切れ目の音声は直接つながる)。
+        XCTAssertEqual(cs[0].fadeIn ?? -1, 0.3, accuracy: 1e-9)
+        XCTAssertEqual(cs[0].fadeOut ?? -1, 0.5, accuracy: 1e-9)
+        XCTAssertEqual(cs[3].fadeIn ?? -1, 0.5, accuracy: 1e-9)
+        XCTAssertEqual(cs[3].fadeOut ?? -1, 0.4, accuracy: 1e-9)
+        for i in 1...2 { XCTAssertNil(cs[i].fadeIn); XCTAssertNil(cs[i].fadeOut) }
+        // 映像のトランジションは全カット点に付いている
+        XCTAssertTrue(cs.dropLast().allSatisfy { $0.transitionOut != nil })
+        XCTAssertTrue(cs.dropFirst().allSatisfy { $0.transitionIn != nil })
+    }
+
     func testRemixStillRequiresOneToOne() {
         XCTAssertFalse(Remix.supports(audioClip(speed: 2, reverse: false)))
         XCTAssertFalse(Remix.supports(audioClip(speed: nil, reverse: true)))
