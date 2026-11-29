@@ -215,10 +215,11 @@ public struct Renderer {
                         }
                     }
                     // 減算だけは CGContext にモードが無いので、台紙を分けて画素合成する(他のモード・未設定は従来どおり)
-                    if let dip = pose.dip, dip.amount > 0, c.blendMode != .subtract {
-                        drawDippedClip(c, pose: pose, mask: mask, dip: dip, t: t, ctx: ctx, W: W, H: H)
-                    } else if c.blendMode == .subtract {
+                    // 色へ抜ける(dip)は減算でも効かせる(減算側は台紙へ色を塗ってから合成する)
+                    if c.blendMode == .subtract {
                         drawSubtractClip(c, pose: pose, mask: mask, t: t, ctx: ctx, W: W, H: H)
+                    } else if let dip = pose.dip, dip.amount > 0 {
+                        drawDippedClip(c, pose: pose, mask: mask, dip: dip, t: t, ctx: ctx, W: W, H: H)
                     } else {
                         if let m = mask {
                             ctx.saveGState()
@@ -358,16 +359,34 @@ public struct Renderer {
         layer.interpolationQuality = .high
         drawClipStack(c, pose: pose, mask: nil, t: t, ctx: layer, W: W, H: H, layerSourceOver: true)
         let a = CGFloat(min(max(dip.amount, 0), 1)), v: CGFloat = dip.white ? 1 : 0
-        layer.saveGState()
-        layer.setBlendMode(.sourceAtop)
-        layer.setFillColor(CGColor(srgbRed: v, green: v, blue: v, alpha: a))
-        layer.fill(CGRect(x: 0, y: 0, width: W, height: H))
-        layer.restoreGState()
+        applyDip(layer, dip)
         guard let image = layer.makeImage() else { return }
         ctx.saveGState()
         if let m = mask { clip(ctx, mask: m, W: W, H: H) }
         if let blendMode = c.blendMode { ctx.setBlendMode(blendMode.cgBlendMode) }
-        drawCG(ctx, image, CGRect(x: 0, y: 0, width: W, height: H))
+        drawDeviceImage(ctx, image)
+        ctx.restoreGState()
+    }
+
+    /// 台紙の不透明な部分を dip の色へ寄せる(透明な部分はそのまま)。
+    /// 台紙はデバイス座標で全面を塗る: カメラで縮小してもキャンバスの外へはみ出した部分まで色が乗る。
+    func applyDip(_ layer: CGContext, _ dip: TransitionDip) {
+        let a = CGFloat(min(max(dip.amount, 0), 1)), v: CGFloat = dip.white ? 1 : 0
+        layer.saveGState()
+        layer.concatenate(layer.ctm.inverted())
+        layer.setBlendMode(.sourceAtop)
+        layer.setFillColor(CGColor(srgbRed: v, green: v, blue: v, alpha: a))
+        layer.fill(CGRect(x: 0, y: 0, width: layer.width, height: layer.height))
+        layer.restoreGState()
+    }
+
+    /// デバイス座標(ctx と同じ画素サイズ)の台紙を、変換なしでそのまま重ねる。
+    /// 台紙は ctx の CTM(上下反転・カメラ変換)を引き継いで描いてあるので、
+    /// CTM のまま描き戻すと変換が二重にかかる。クリップ(切り抜き)はユーザー空間のままかけてあるので保たれる。
+    func drawDeviceImage(_ ctx: CGContext, _ image: CGImage) {
+        ctx.saveGState()
+        ctx.concatenate(ctx.ctm.inverted())
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: ctx.width, height: ctx.height))
         ctx.restoreGState()
     }
 
@@ -389,6 +408,8 @@ public struct Renderer {
         }
         drawClipStack(c, pose: pose, mask: mask, t: t, ctx: layer, W: W, H: H, layerSourceOver: true)
         if mask != nil { layer.restoreGState() }
+        // 色へ抜ける: 台紙の不透明な部分を白/黒へ寄せてから下地と合成する(通常ブレンドの dip と同じ見た目の順序)
+        if let dip = pose.dip, dip.amount > 0 { applyDip(layer, dip) }
 
         // 合成してよい範囲: 呼び出し側にキャンバスより小さい切り抜き(複合の直接描画で親の
         // トランジションマスクが付いている場合など)があれば、その範囲を CTM で写した画素範囲だけに絞る。
@@ -432,7 +453,7 @@ public struct Renderer {
               let resultImage = resultCtx.makeImage() else { return }
         ctx.saveGState()
         ctx.setBlendMode(.copy)
-        drawCG(ctx, resultImage, CGRect(x: 0, y: 0, width: W, height: H))
+        drawDeviceImage(ctx, resultImage)
         ctx.restoreGState()
     }
 
