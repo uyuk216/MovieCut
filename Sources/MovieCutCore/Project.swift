@@ -36,8 +36,6 @@ public struct Project: Codable, Equatable {
     public static let transparentBackground = "transparent"
     public var hasTransparentBackground: Bool { bg.lowercased() == Self.transparentBackground }
     public var codec: String = "h264"
-    /// H.264 / HEVC のコンテナ("mp4" / "mov")。既定の mp4 のときはファイルに書かない(従来のファイルと完全一致)。ProRes は常に .mov。
-    public var container: OutputContainer = .mp4
     public var voicevoxUrl: String = "http://127.0.0.1:50021"
     public var aquestalkCommand: String = defaultAquesTalkCommand
     public var characters: [Character] = Character.defaults()
@@ -49,6 +47,8 @@ public struct Project: Codable, Equatable {
     /// 書き出し範囲のイン点 / アウト点(秒)。設定したときだけファイルに書く。
     public var rangeIn: Double? = nil
     public var rangeOut: Double? = nil
+    /// H.264 / HEVC のコンテナ("mp4" / "mov")。既定の mp4 のときはファイルに書かない(従来のファイルと完全一致)。ProRes は常に .mov。
+    public var container: OutputContainer = .mp4
     /// 素材の探し直し用の目印(キーは元の素材のパス)。パッケージ保存のときだけ入る。空のときは書かない。
     public var mediaHints: [String: MediaHint] = [:]
     /// 素材のフィンガープリント(キーは元の素材のパス)。再リンクで中身まで確かめるために使う。空のときは書かない(無いプロジェクトもそのまま読める)。
