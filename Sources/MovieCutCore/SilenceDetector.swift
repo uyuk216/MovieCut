@@ -145,6 +145,15 @@ public enum SilenceDetector {
     /// クリップが使う範囲([offset, offset + 素材の長さ])の音を読んで、音の大きさの変化を測る。音が読めない・無いときは nil。
     /// ミキサーと同じ経路(AVAudioFile / AVAssetReader、48 kHz ステレオ)で読む。
     public static func analyze(clip c: Clip) -> LevelProfile? {
+        guard let src = analyzeSource(clip: c) else { return nil }
+        // 速度・逆再生・速度ランプの無いクリップは、素材の時間とクリップの時間が同じなのでそのまま返す
+        guard c.hasAudioRemap else { return LevelProfile(levels: src.levels, duration: c.duration) }
+        return clipTimeProfile(from: src, clip: c)
+    }
+
+    /// `analyze(clip:)` の素材の時間版: 速度・向きを直さず、素材の使う範囲(長さ = `ClipTiming.sourceSpan`)の頭から測った音量列を返す。
+    /// ビート検出が、素材の音そのものでテンポを測るために使う。
+    public static func analyzeSource(clip c: Clip) -> LevelProfile? {
         guard supports(c) else { return nil }
         let span = ClipTiming.sourceSpan(c)
         guard let src = try? AudioMixer.openSource(c, offset: c.offset, span: span) else { return nil }
@@ -175,9 +184,7 @@ public enum SilenceDetector {
         // 素材が短くて読めなかったぶんは無音として扱う
         let windows = Int((Double(total) / Double(win)).rounded(.up))
         while levels.count < windows { levels.append(-120) }
-        // 速度・逆再生・速度ランプの無いクリップは、素材の時間とクリップの時間が同じなのでそのまま返す
-        guard c.hasAudioRemap else { return LevelProfile(levels: levels, duration: c.duration) }
-        return clipTimeProfile(from: LevelProfile(levels: levels, duration: span), clip: c)
+        return LevelProfile(levels: levels, duration: span)
     }
 
     /// 素材の時間で測った音の大きさを、クリップの時間(タイムラインでの再生時間)に直す。

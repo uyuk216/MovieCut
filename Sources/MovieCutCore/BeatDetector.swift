@@ -114,13 +114,32 @@ public enum BeatDetector {
         return env
     }
 
-    /// ビートを探せる素材か(音が出て、速度や逆再生が無い = 素材の時間と 1 対 1)。
+    /// ビートを探せる素材か(音が出て、速度ランプが無い)。等速・順方向でなくても、定速の速度変更と逆再生は対象
+    /// (素材の音で測り、`projectTimes` で速度・向きに応じてクリップの時刻へ写す)。速度ランプは写しが一様でないので対象外。
     public static func supports(_ c: Clip) -> Bool {
-        SilenceDetector.supportsOneToOne(c)
+        SilenceDetector.supports(c) && c.rampPoints == nil
     }
 
-    /// ビートの時刻(クリップの頭からの秒)を、プロジェクトの時刻に直す。クリップの長さの外は捨てる。
+    /// 素材の頭(クリップが使う範囲の頭)からの拍の秒 `s` を、クリップの頭からの秒にする。
+    /// 順方向: `s / speed`。逆再生: クリップの頭が素材の範囲の終わりなので `(span − s) / speed`(span = 長さ × speed)。
+    /// 等速・順方向では `s` のまま。
+    public static func clipTime(sourceBeat s: Double, clip c: Clip) -> Double {
+        let sp = c.effectiveSpeed
+        guard sp > 0 else { return s }
+        if c.effectiveReverse { return (ClipTiming.sourceSpan(c) - s) / sp }
+        return s / sp
+    }
+
+    /// ビートの時刻(`grid` は素材の使う範囲の頭からの秒)を、プロジェクトの時刻に直す。クリップの長さの外は捨て、昇順で返す。
     public static func projectTimes(_ grid: BeatGrid, clip c: Clip) -> [Double] {
-        grid.beats.filter { $0 >= 0 && $0 < c.duration }.map { c.start + $0 }
+        grid.beats.map { clipTime(sourceBeat: $0, clip: c) }
+            .filter { $0 >= -1e-9 && $0 < c.duration - 1e-9 }
+            .sorted().map { c.start + max(0, $0) }
+    }
+
+    /// クリップのビートを測る(素材の音で測る)。音が読めない・拍が取れないときは nil。
+    public static func analyze(clip c: Clip) -> BeatGrid? {
+        guard supports(c), let prof = SilenceDetector.analyzeSource(clip: c) else { return nil }
+        return analyze(profile: prof)
     }
 }

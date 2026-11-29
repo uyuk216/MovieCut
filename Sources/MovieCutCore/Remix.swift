@@ -8,7 +8,7 @@ import Foundation
 // 元クリップは変更しない。配置まで含めた組み立ても、失敗のときはプロジェクトを変えない。
 //
 // 時刻の前提はビート検出と同じ: 対象クリップは素材時刻とクリップ時刻が 1 対 1
-// (`BeatDetector.supports`。速度・逆再生・速度ランプのあるクリップは対象外)。
+// (`SilenceDetector.supportsOneToOne`。速度・逆再生・速度ランプのあるクリップは対象外。ビート検出のほうは定速・逆再生にも対応)。
 // 区間の時刻はすべてクリップの頭からの秒。
 
 /// Remix の設定。
@@ -97,7 +97,8 @@ public enum RemixError: Equatable, Sendable, Error {
 
 public enum Remix {
     /// Remix できるクリップか(ビート検出と同じ条件: 素材時刻とクリップ時刻が 1 対 1)。
-    public static func supports(_ c: Clip) -> Bool { BeatDetector.supports(c) }
+    /// ビート検出(`BeatDetector.supports`)は定速の速度変更・逆再生にも広がったが、Remix は素材の時刻をそのまま使うので 1 対 1 のものだけ。
+    public static func supports(_ c: Clip) -> Bool { SilenceDetector.supportsOneToOne(c) }
 
     // MARK: 候補 → 境界 → フレーズ
 

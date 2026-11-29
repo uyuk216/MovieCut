@@ -723,13 +723,13 @@ case "genclips" where args.count == 3:
 case "beats" where args.count >= 2:
     // beats <media|project> [--all]: テンポとビートの時刻を表示する(画面なしの確認用。ファイルは変えない)
     func report(_ c: Clip, label: String) {
-        guard BeatDetector.supports(c) else { print("\(label): 対象外(音なし、または速度・逆再生あり)"); return }
-        guard let prof = SilenceDetector.analyze(clip: c), let g = BeatDetector.analyze(profile: prof) else {
+        guard BeatDetector.supports(c) else { print("\(label): 対象外(音なし、または速度ランプあり)"); return }
+        guard let g = BeatDetector.analyze(clip: c) else {
             print("\(label): ビートが取れませんでした"); return
         }
         print(String(format: "%@: bpm=%.2f  confidence=%.2f  beats=%d", label, g.bpm, g.confidence, g.beats.count))
         let shown = args.contains("--all") ? g.beats : Array(g.beats.prefix(32))
-        for b in shown { print(String(format: "  beat %.3f  (timeline %.3f)", b, c.start + b)) }
+        for b in shown { print(String(format: "  beat %.3f  (timeline %.3f)", b, c.start + BeatDetector.clipTime(sourceBeat: b, clip: c))) }
         if shown.count < g.beats.count { print("  … 他 \(g.beats.count - shown.count) 個(--all で全部)") }
     }
     let path = args[1]
