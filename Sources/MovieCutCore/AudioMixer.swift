@@ -577,13 +577,15 @@ public enum AudioMixer {
         var fx: AudioFx?
         /// パン(中央以外のときだけ)
         var pan: (l: Float, r: Float)?
+        /// パンのキーフレーム(あるときだけ。左右ゲインはサンプルごとに決まり、`pan` は使わない)
+        var panEnv: PanEnvelope?
         /// 自動ダッキング(声があるときに下げる。BGM の audio クリップで、声の区間があるときだけ)
         var duck: Duck?
         /// トラックミキサーの左右ゲイン(レイヤーの音量・パン。入れ子は乗算済み。標準は 1 = 何もしない)。最終段で左右別にかける
         var trackL: Float = 1
         var trackR: Float = 1
         /// 速い道(エフェクト・音量キー・パン・ダッキングが無い)で足りるか
-        var plain: Bool { volumeEnv == nil && fx == nil && pan == nil && duck == nil }
+        var plain: Bool { volumeEnv == nil && fx == nil && pan == nil && panEnv == nil && duck == nil }
     }
 
     /// `range` があれば、その区間だけを切り出して書く(出力の 0 秒 = range.start)。nil なら全体。
@@ -622,7 +624,8 @@ public enum AudioMixer {
                 }
                 if c.hasVolumeKeys { item.volumeEnv = VolumeEnvelope(c.keyframes["volume"], sr: sr) }
                 if let fx = c.audioFx, fx.isActive || (vst3Provider != nil && !fx.enabledVST3Slots.isEmpty) { item.fx = fx }
-                if c.hasPan { item.pan = AudioPan.gains(c.panOrDefault) }
+                if c.hasPanKeys { item.panEnv = PanEnvelope(c.keyframes[Animation.panKey], sr: sr) }
+            if item.panEnv == nil, c.hasPan { item.pan = AudioPan.gains(c.panOrDefault) }
                 if c.hasDuck, Clip.supportsDuck(c), !voiceSpans.isEmpty { item.duck = c.duck }
                 items.append(item)
         }
@@ -688,9 +691,11 @@ public enum AudioMixer {
                         var fg = it.volumeEnv.map { $0.gain(at: pos) * ng } ?? g
                         if let dg { fg *= dg[k] }
                         if it.hasFade { fg *= AudioFade.gain(pos: pos, length: it.length, fadeIn: it.fadeInFrames, fadeOut: it.fadeOutFrames, equalPower: it.equalPower) }
+                        // パンにキーがあれば、サンプルごとの左右ゲイン(無ければ静的なパン = 従来どおり)
+                        let (gl, gr) = it.panEnv.map { $0.gains(at: pos) } ?? (pl, pr)
                         // 最終段: トラックゲイン(標準は 1.0 ちょうどなので、掛けても従来とビット同一)
-                        mL[base + k] += tL[k] * fg * pl * it.trackL
-                        mR[base + k] += tR[k] * fg * pr * it.trackR
+                        mL[base + k] += tL[k] * fg * gl * it.trackL
+                        mR[base + k] += tR[k] * fg * gr * it.trackR
                     }
                 } else if it.hasFade {
                     // フェード: サンプルごとに倍率をかける(クリップ本来の頭からの位置で決まるので、10 秒の塊の境目でも途切れない)
@@ -887,7 +892,8 @@ extension AudioMixer {
             }
             if c.hasVolumeKeys { item.volumeEnv = VolumeEnvelope(c.keyframes["volume"], sr: sr) }
             if let fx = c.audioFx, fx.isActive || (vst3Provider != nil && !fx.enabledVST3Slots.isEmpty) { item.fx = fx }
-            if c.hasPan { item.pan = AudioPan.gains(c.panOrDefault) }
+            if c.hasPanKeys { item.panEnv = PanEnvelope(c.keyframes[Animation.panKey], sr: sr) }
+            if item.panEnv == nil, c.hasPan { item.pan = AudioPan.gains(c.panOrDefault) }
             if c.hasDuck, Clip.supportsDuck(c), !voiceSpans.isEmpty { item.duck = c.duck }
             items.append(item)
         }
@@ -920,8 +926,10 @@ extension AudioMixer {
         let mix = (0..<nOut).map { _ in UnsafeMutablePointer<Float>.allocate(capacity: chunk) }
         let tL = UnsafeMutablePointer<Float>.allocate(capacity: chunk), tR = UnsafeMutablePointer<Float>.allocate(capacity: chunk)
         let fgBuf = UnsafeMutablePointer<Float>.allocate(capacity: chunk)
+        // パンのキーフレームがあるクリップの、サンプルごとの左右ゲイン(無いクリップでは使わない)
+        let panLBuf = UnsafeMutablePointer<Float>.allocate(capacity: chunk), panRBuf = UnsafeMutablePointer<Float>.allocate(capacity: chunk)
         var scratch: [UnsafeMutablePointer<Float>] = []   // 素材チャンネルごとの読み出し用(必要な数まで増やす)
-        defer { mix.forEach { $0.deallocate() }; tL.deallocate(); tR.deallocate(); fgBuf.deallocate(); scratch.forEach { $0.deallocate() } }
+        defer { mix.forEach { $0.deallocate() }; tL.deallocate(); tR.deallocate(); fgBuf.deallocate(); panLBuf.deallocate(); panRBuf.deallocate(); scratch.forEach { $0.deallocate() } }
 
         var voices: [Int: SurroundVoice] = [:]
         var chains: [Int: AudioFxChain] = [:]
@@ -967,6 +975,7 @@ extension AudioMixer {
                         if let dg { f *= dg[k] }
                         if it.hasFade { f *= AudioFade.gain(pos: pos, length: it.length, fadeIn: it.fadeInFrames, fadeOut: it.fadeOutFrames, equalPower: it.equalPower) }
                         fgBuf[k] = f
+                        if let pe = it.panEnv { (panLBuf[k], panRBuf[k]) = pe.gains(at: pos) }
                     }
                 }
                 switch voice {
@@ -974,9 +983,16 @@ extension AudioMixer {
                     let got = src.read(left: tL, right: tR, frames: b - a)
                     chains[idx]?.process(tL, tR, got)
                     fillFactors(got)
-                    for k in 0..<got {
-                        mix[MultichannelDownmix.ch51L][base + k] += tL[k] * fgBuf[k] * pl * it.trackL
-                        mix[MultichannelDownmix.ch51R][base + k] += tR[k] * fgBuf[k] * pr * it.trackR
+                    if it.panEnv != nil {
+                        for k in 0..<got {
+                            mix[MultichannelDownmix.ch51L][base + k] += tL[k] * fgBuf[k] * panLBuf[k] * it.trackL
+                            mix[MultichannelDownmix.ch51R][base + k] += tR[k] * fgBuf[k] * panRBuf[k] * it.trackR
+                        }
+                    } else {
+                        for k in 0..<got {
+                            mix[MultichannelDownmix.ch51L][base + k] += tL[k] * fgBuf[k] * pl * it.trackL
+                            mix[MultichannelDownmix.ch51R][base + k] += tR[k] * fgBuf[k] * pr * it.trackR
+                        }
                     }
                 case .multi(let src, let placements):
                     let nc = min(src.multiChannelCount, placements.count)
@@ -988,13 +1004,20 @@ extension AudioMixer {
                         let s = scratch[c]
                         for (o, gain) in placements[c] {
                             // パンとトラックの左右ゲインは L/R にだけ。他(C/LFE/Ls/Rs)は共通倍率とトラックの平均
+                            let dst = mix[o]
+                            if it.panEnv != nil, o == MultichannelDownmix.ch51L || o == MultichannelDownmix.ch51R {
+                                // パンのキーあり: 左右ゲインがサンプルごとに変わる
+                                let pb = o == MultichannelDownmix.ch51L ? panLBuf : panRBuf
+                                let tk = o == MultichannelDownmix.ch51L ? it.trackL : it.trackR
+                                for k in 0..<got { dst[base + k] += s[k] * fgBuf[k] * (gain * pb[k] * tk) }
+                                continue
+                            }
                             let coef: Float
                             switch o {
                             case MultichannelDownmix.ch51L: coef = gain * pl * it.trackL
                             case MultichannelDownmix.ch51R: coef = gain * pr * it.trackR
                             default: coef = gain * trackMid
                             }
-                            let dst = mix[o]
                             for k in 0..<got { dst[base + k] += s[k] * fgBuf[k] * coef }
                         }
                     }

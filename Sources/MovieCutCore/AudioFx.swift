@@ -426,6 +426,8 @@ public extension Clip {
     var hasPan: Bool { panOrDefault != 0 }
     /// 音量にキーがある。
     var hasVolumeKeys: Bool { !(keyframes["volume"]?.isEmpty ?? true) }
+    /// パンにキーがある(あれば静的な `pan` は使わず、キーの補間がパンになる)。
+    var hasPanKeys: Bool { !(keyframes[Animation.panKey]?.isEmpty ?? true) }
 
     /// 音声の処理を受けられるクリップ(音声・ボイス・動画。フリーズフレームは無音)。
     static func supportsAudioFx(_ c: Clip) -> Bool {
