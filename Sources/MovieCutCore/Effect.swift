@@ -205,7 +205,7 @@ public enum EffectKind: String, CaseIterable, Sendable {
                                   Self.p("centerY", "中心Y", 0, 1, 0.5, 0.01), Self.p("mode", "方式", 0, 1, 0, 1, .radialMode)]
         case .mirror: return [Self.p("direction", "方向", 0, 3, 0, 1, .mirrorDirection), Self.p("split", "分割位置", 0, 1, 0.5, 0.01, .percent)]
         case .rgbShift: return [Self.p("amount", "ずれ量（px）", 0, 200, 0, 1, .px), Self.p("direction", "方向", 0, 1, 0, 1, .rgbDirection)]
-        case .glitch: return [Self.p("amount", "ずれ量（px）", 0, 300, 0, 1, .px), Self.p("bands", "帯の数", 2, 64, 8, 1), Self.p("seed", "シード", 0, 9999, 0, 1)]
+        case .glitch: return [Self.p("amount", "ずれ量（px）", 0, 300, 0, 1, .px), Self.p("bands", "帯の数", 2, 64, 8, 1), Self.p("seed", "シード", 0, 9999, 0, 1), Self.p("fixed", "固定", 0, 1, 0, 1, .toggle)]
         }
     }
 

@@ -99,7 +99,7 @@ public enum EffectPipeline {
         }
         if isIdentity(kind, { vals[$0] ?? 0 }) { return nil }
         if kind == .lut || kind == .colorTransfer, (e.path ?? "").isEmpty { return nil }
-        return ResolvedEffect(kind: kind, values: vals, color: e.colorOrDefault, path: e.path, time: kind == .glitch ? r : 0)
+        return ResolvedEffect(kind: kind, values: vals, color: e.colorOrDefault, path: e.path, time: kind == .glitch && (vals["fixed"] ?? 0) < 0.5 ? r : 0)
     }
 
     /// プラグインエフェクト 1 件の解決。担当プロバイダが無ければ nil(従来どおり「知らない種類は何もしない」)。
@@ -158,6 +158,8 @@ public enum EffectPipeline {
             case .outline: m += e.v("width") * scale
             case .edgeBlur: m += 3 * e.v("radius") * scale
             case .echo: m += e.v("distance") * e.v("count") * scale
+            case .rgbShift: m += e.v("amount").rounded() * scale
+            case .glitch: m += e.v("amount") * scale
             default: break
             }
         }
@@ -383,7 +385,7 @@ public enum EffectPipeline {
             return RGBShift.apply(img, amount: e.v("amount") * scale, direction: RGBShift.direction(value: e.v("direction")))
         case .glitch:
             return GlitchEffect.apply(img, bounds: bounds, bands: Int(e.v("bands").rounded()), maxShift: e.v("amount") * scale,
-                                      seed: Int(e.v("seed").rounded()), tick: GlitchEffect.tick(atClipTime: e.time))
+                                      seed: Int(e.v("seed").rounded()), tick: e.v("fixed") >= 0.5 ? 0 : GlitchEffect.tick(atClipTime: e.time))
         case .lut:
             guard let p = e.path, let c = LUTCache.shared.cube(atPath: p) else { return img }
             return LUTApply.apply(img, lut: c.lut, dimension: c.dimension, data: c.data, intensity: e.v("intensity"))

@@ -30,8 +30,10 @@ final class GlitchEffectsTests: XCTestCase {
         XCTAssertEqual(EffectKind.rgbShift.params.map(\.key), ["amount", "direction"])
         XCTAssertEqual(EffectKind.rgbShift.spec("amount")?.defaultValue, 0)
         XCTAssertEqual(EffectKind.glitch.label, "グリッチ")
-        XCTAssertEqual(EffectKind.glitch.params.map(\.key), ["amount", "bands", "seed"])
-        for k in ["RGBずらし", "グリッチ", "ずれ量（px）", "帯の数", "シード", "水平", "垂直"] { XCTAssertTrue(L10n.hasEnglish(k), k) }
+        XCTAssertEqual(EffectKind.glitch.params.map(\.key), ["amount", "bands", "seed", "fixed"])
+        XCTAssertEqual(EffectKind.glitch.spec("fixed")?.defaultValue, 0)
+        XCTAssertEqual(EffectKind.glitch.spec("fixed")?.unit, .toggle)
+        for k in ["RGBずらし", "グリッチ", "ずれ量（px）", "帯の数", "シード", "固定", "水平", "垂直"] { XCTAssertTrue(L10n.hasEnglish(k), k) }
         XCTAssertEqual(RGBShift.direction(value: 1), .vertical)
         XCTAssertEqual(RGBShift.direction(value: .nan), .horizontal)
     }
@@ -106,6 +108,66 @@ final class GlitchEffectsTests: XCTestCase {
         let bounds = CGRect(x: 0, y: 0, width: s.width, height: s.height)
         let out = EffectPipeline.apply(CIImage(cgImage: s), effects: [], bounds: bounds, scale: 1)
         XCTAssertEqual(helper.rgba(EffectPipeline.makeImage(out, from: bounds)!), helper.rgba(s))
+    }
+
+    // MARK: 回帰(Opus 指摘の修正)
+
+    /// 透明な背景に、(alpha, 白)の正方形(x 15..<25, y 10..<20)を置いた絵。premultiplied。
+    func squareImage(alpha: UInt8) -> CGImage {
+        var d = [UInt8](repeating: 0, count: Self.w * Self.h * 4)
+        for y in 10..<20 { for x in 15..<25 { let i = (y * Self.w + x) * 4; d[i] = alpha; d[i + 1] = alpha; d[i + 2] = alpha; d[i + 3] = alpha } }
+        let ctx = CGContext(data: &d, width: Self.w, height: Self.h, bitsPerComponent: 8, bytesPerRow: Self.w * 4,
+                            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        return ctx.makeImage()!
+    }
+
+    func runOn(_ s: CGImage, _ kind: EffectKind, _ values: [String: Double]) -> [UInt8] {
+        let fx = [ResolvedEffect(kind: kind, values: values, color: "#000000")]
+        let bounds = CGRect(x: 0, y: 0, width: s.width, height: s.height)
+        let out = EffectPipeline.apply(CIImage(cgImage: s), effects: fx, bounds: bounds, scale: 1)
+        return helper.rgba(EffectPipeline.makeImage(out, from: bounds)!)
+    }
+
+    func testMarginCoversRGBShiftAndGlitch() {
+        let rgb = [ResolvedEffect(kind: .rgbShift, values: ["amount": 10, "direction": 0], color: "#000000")]
+        XCTAssertEqual(EffectPipeline.margin(of: rgb, scale: 2), 20, accuracy: 1e-9)
+        let gl = [ResolvedEffect(kind: .glitch, values: ["amount": 8, "bands": 6, "seed": 1, "fixed": 0], color: "#000000")]
+        XCTAssertEqual(EffectPipeline.margin(of: gl, scale: 2), 16, accuracy: 1e-9)
+    }
+
+    func testRGBShiftKeepsFringeOutsideTransparentShape() {
+        let o = runOn(squareImage(alpha: 255), .rgbShift, ["amount": 4, "direction": 0])
+        // 赤は右へ 4: 図形(〜x=24)の右外 x=27 に赤だけの縁。青は左へ: 左外 x=12 に青だけの縁。
+        XCTAssertEqual(ch(o, 27, 15, 0), 255); XCTAssertEqual(ch(o, 27, 15, 1), 0); XCTAssertEqual(ch(o, 27, 15, 2), 0); XCTAssertEqual(ch(o, 27, 15, 3), 255)
+        XCTAssertEqual(ch(o, 12, 15, 2), 255); XCTAssertEqual(ch(o, 12, 15, 0), 0); XCTAssertEqual(ch(o, 12, 15, 3), 255)
+        XCTAssertEqual(ch(o, 20, 15, 3), 255); XCTAssertEqual(ch(o, 20, 15, 0), 255)
+        XCTAssertEqual(ch(o, 30, 15, 3), 0, "ずれの届かない外側は透明のまま")
+    }
+
+    func testRGBShiftSemiTransparentNotDoubleDarkened() {
+        let o = runOn(squareImage(alpha: 128), .rgbShift, ["amount": 4, "direction": 0])
+        // 3 チャンネルが重なる中央は、元の絵(premultiplied で 128/128/128/128)のまま。
+        for k in 0..<4 { XCTAssertLessThanOrEqual(abs(ch(o, 20, 15, k) - 128), 2, "中央 ch\(k)") }
+        // 赤だけの縁は、半透明の赤(premultiplied で r=128, a=128)。
+        XCTAssertLessThanOrEqual(abs(ch(o, 27, 15, 0) - 128), 2); XCTAssertLessThanOrEqual(abs(ch(o, 27, 15, 3) - 128), 2)
+        XCTAssertLessThanOrEqual(ch(o, 27, 15, 1), 1)
+    }
+
+    func testGlitchFixedIgnoresTime() {
+        let v: [String: Double] = ["amount": 8, "bands": 6, "seed": 3, "fixed": 1]
+        XCTAssertEqual(run(.glitch, v, time: 1.25), run(.glitch, v, time: 1.5))
+        XCTAssertEqual(run(.glitch, v, time: 0), run(.glitch, v, time: 9.7))
+        XCTAssertNotEqual(run(.glitch, v, time: 1.25), helper.rgba(src()), "固定でも形はある")
+        XCTAssertNotEqual(run(.glitch, v, time: 1.25), run(.glitch, ["amount": 8, "bands": 6, "seed": 4, "fixed": 1], time: 1.25), "seed が違えば固定でも変わる")
+        var w = v; w["fixed"] = 0
+        XCTAssertNotEqual(run(.glitch, w, time: 1.25), run(.glitch, w, time: 1.5), "固定 0 は従来どおり時刻で変わる")
+    }
+
+    func testGlitchFixedResolvedTimeIsZero() {
+        var clip = Clip(); clip.type = .image; clip.src = "/a.png"
+        var g = Effect(.glitch); g.params = ["amount": 40, "bands": 16, "seed": 77, "fixed": 1]
+        clip.effects = [g]
+        XCTAssertEqual(EffectPipeline.resolve(clip, atClipTime: 0.5)[0].time, 0, "固定なら時刻は鍵に入れない")
     }
 
     // MARK: 保存・復元・キーフレーム・時刻

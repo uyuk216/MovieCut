@@ -3,10 +3,11 @@ import CoreImage
 
 // MARK: - RGBずらし(赤と青を反対方向へ画素単位でずらす)
 
-/// RGBずらし(音MAD向け): 赤を +方向、青を −方向へ `amount` 画素ずらし、緑は動かさない(色収差・色ずれ表現)。
+/// RGBずらし(音MAD向け): 赤を +方向、青を −方向へ `amount` 画素ずらし、緑は動かさない(色収差・色ずれ)。
 /// - 方向(引数 `direction`): 0 = 水平(赤が右・青が左)、1 = 垂直(赤が上・青が下)。
 /// ずらし量は整数画素に丸めて平行移動だけで作るので、補間のにじみは出ない。端は `clampedToExtent` で延ばし、透明な穴は出さない。
-/// 透明度は緑の絵のもの(動かさない)を使う。不透明なクリップ(通常)では正確。
+/// 透明度は「チャンネルごとにずらした透明度面の最大値」。premultiplied のまま各チャンネルをずらして最大値合成するので、
+/// 透明部分のあるクリップ(文字・PNG)でも、ずれた赤・青の縁が図形の外へ残り、半透明の縁が二重に暗くならない。不透明な絵では従来と同じ。
 public enum RGBShift {
     public enum Direction: Int, CaseIterable, Sendable {
         case horizontal = 0, vertical = 1
@@ -23,10 +24,9 @@ public enum RGBShift {
         guard !rect.isInfinite, !rect.isEmpty, amount.isFinite else { return image }
         let d = CGFloat(amount.rounded())
         guard d != 0 else { return image }
-        // 黒の上に平らにして(alpha = 1)から、チャンネルごとに絵を動かす。
-        // 平らな絵では 3 つの単色チャンネルの最大値合成が「足し算」と同じ結果になり、alpha が足されて壊れることもない。
-        let black = CIImage(color: CIColor(red: 0, green: 0, blue: 0, alpha: 1)).cropped(to: rect.insetBy(dx: -abs(d) - 1, dy: -abs(d) - 1))
-        let flat = image.clampedToExtent().composited(over: black)
+        // premultiplied のまま、チャンネルごとに絵を動かして最大値で合成する。
+        // 各チャンネルは自分の alpha 以下なので、出力 alpha = 3 つの alpha の最大値で矛盾しない(割り戻しは premultiplied 表現なので不要)。
+        let flat = image.clampedToExtent()
         func channel(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat, shift: CGFloat) -> CIImage {
             let moved = direction == .horizontal ? CGAffineTransform(translationX: shift, y: 0) : CGAffineTransform(translationX: 0, y: shift)
             return flat.transformed(by: moved).applyingFilter("CIColorMatrix", parameters: [
@@ -37,8 +37,7 @@ public enum RGBShift {
         let merged = channel(1, 0, 0, shift: d)
             .applyingFilter("CIMaximumCompositing", parameters: [kCIInputBackgroundImageKey: channel(0, 1, 0, shift: 0)])
             .applyingFilter("CIMaximumCompositing", parameters: [kCIInputBackgroundImageKey: channel(0, 0, 1, shift: -d)])
-        // 透明度は動かさない元の絵のものに戻す。
-        return merged.applyingFilter("CIBlendWithAlphaMask", parameters: [kCIInputBackgroundImageKey: CIImage(color: .clear), kCIInputMaskImageKey: image]).cropped(to: rect)
+        return merged.cropped(to: rect)
     }
 }
 
@@ -46,6 +45,7 @@ public enum RGBShift {
 
 /// グリッチ(音MAD向け): 画面(クリップ枠)を水平の帯(スライス)に分け、帯ごとに横方向へずらす。
 /// 帯ごとのずれは「seed とフレーム時刻の刻み」から決まる決定的な擬似乱数(SplitMix64)で、同じ入力・引数・時刻なら必ず同じ絵になる。
+/// 引数 `fixed`(0/1)が 1 のときは刻みを混ぜず seed だけで形を決める(全フレーム同じ形)。
 public enum GlitchEffect {
     /// 時刻の刻み(1 秒あたり)。クリップ時刻をこの刻みに切り捨てて乱数の種に混ぜる。
     public static let ticksPerSecond = 60.0
