@@ -86,7 +86,7 @@ public enum ProjectTemplate {
         if !parts.contains(.markers) { p.markers = [] }
         if !parts.contains(.settings) {
             let d = Project()
-            p.width = d.width; p.height = d.height; p.fps = d.fps; p.bg = d.bg; p.codec = d.codec
+            p.width = d.width; p.height = d.height; p.fps = d.fps; p.bg = d.bg; p.codec = d.codec; p.container = d.container
             p.voicevoxUrl = d.voicevoxUrl; p.aquestalkCommand = d.aquestalkCommand
         }
         return p

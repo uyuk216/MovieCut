@@ -134,7 +134,7 @@ public final class Exporter {
     }
 
     /// 実際に書き出すサイズとコーデック(H.264 で書けない大きさなら HEVC に切り替える)。
-    public var plan: OutputPlan { OutputPlan.make(width: project.width, height: project.height, codec: project.codec) }
+    public var plan: OutputPlan { OutputPlan.make(width: project.width, height: project.height, codec: project.codec, container: project.container) }
 
     public func export(to url: URL, progress: ((Double) -> Void)? = nil) async throws {
         let control = ExportControl()
@@ -210,12 +210,12 @@ public final class Exporter {
         try? FileManager.default.removeItem(at: url)
         nonisolated(unsafe) let writer: AVAssetWriter
         let isProRes = plan.isProRes
-        do { writer = try AVAssetWriter(outputURL: url, fileType: isProRes ? .mov : .mp4) }
+        do { writer = try AVAssetWriter(outputURL: url, fileType: plan.container == .mov ? .mov : .mp4) }
         catch { throw ExportError.cannotCreateWriter(error) }
         if !isProRes { writer.shouldOptimizeForNetworkUse = true }
 
         // 字幕の埋め込み(選んだときだけ・MP4 のときだけ・載せる字幕があるときだけ。それ以外は従来どおり)
-        let embedSamples: [SubtitleCue] = subtitleEmbed.enabled && !isProRes
+        let embedSamples: [SubtitleCue] = subtitleEmbed.enabled && !isProRes && plan.container == .mp4
             ? SubtitleEmbed.samples(from: SubtitleEmbed.cues(from: project, range: range), trackDuration: range?.duration ?? project.endTime)
             : []
 

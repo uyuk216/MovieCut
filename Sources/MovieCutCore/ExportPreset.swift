@@ -53,6 +53,7 @@ public struct ExportSpec: Equatable, Sendable {
         guard !audioOnly else { return project }
         var p = project.scaledForResolution(newWidth: width, newHeight: height)
         p.codec = codec
+        p.container = .mp4   // プリセットが優先: 指定のコンテナは持ち込まない(提案名・実際の中身ともプリセットの .mp4)
         p.fps = fps.resolve(project.fps)
         return p
     }

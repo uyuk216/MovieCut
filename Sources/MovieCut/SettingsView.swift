@@ -238,6 +238,11 @@ struct SettingsContent: View {
                                 Text(L10n.t("ProRes 422 Proxy（最も軽い・下書き用・.mov）")).tag(OutputPlan.proRes422Proxy)
                                 Text(L10n.t("ProRes 4444（透明を残せる・.mov）")).tag(OutputPlan.proRes4444)
                             }.labelsHidden().frame(width: 260)
+                            if !OutputPlan.isProRes(draft.codec) {
+                                Picker("", selection: $draft.container) {
+                                    ForEach(OutputContainer.allCases, id: \.self) { Text(L10n.t("コンテナ: ") + $0.title).tag($0) }
+                                }.labelsHidden().frame(width: 260)
+                            }
                             if draft.codec == "h264", let w = res.width, let h = res.height, !OutputPlan.h264Supports(width: w, height: h) {
                                 Text(L10n.t("注意: このサイズは H.264 で書き出せないので、書き出しは HEVC になります")).font(MCDesign.Font.caption).foregroundStyle(.orange)
                             }

@@ -22,7 +22,7 @@ public enum ClipTransfer {
         }
         guard !picked.isEmpty, let last = picked.map(\.track).max() else { return nil }
         var p = Project()
-        p.width = project.width; p.height = project.height; p.fps = project.fps; p.bg = project.bg; p.codec = project.codec
+        p.width = project.width; p.height = project.height; p.fps = project.fps; p.bg = project.bg; p.codec = project.codec; p.container = project.container
         p.voicevoxUrl = project.voicevoxUrl; p.aquestalkCommand = project.aquestalkCommand
         p.tracks = (0...last).map { i in
             let src = project.tracks[i]

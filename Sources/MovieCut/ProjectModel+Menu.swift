@@ -47,12 +47,12 @@ extension ProjectModel {
         if reportMissingMediaForExport() { return }
         let initial: ExportChoice = spec.map { .custom($0) } ?? preset.map { .builtin($0) } ?? .current
         let customs = CustomExportPresetStore.load(from: CustomExportPresetStore.defaultURL()).map(\.spec)
-        let options = ExportPanelOptions(documentName: documentName, initial: initial, custom: customs, projectCodec: project.codec)
+        let options = ExportPanelOptions(documentName: documentName, initial: initial, custom: customs, projectCodec: project.codec, projectContainer: project.container)
         let panel = NSSavePanel()
         panel.allowedContentTypes = [options.contentType(for: initial)]
         panel.nameFieldStringValue = exportSuggestedName(preset: preset, spec: spec)
         panel.canCreateDirectories = true
-        panel.title = initial.spec.map { "書き出し — \($0.name)" } ?? (OutputPlan.isProRes(project.codec) ? "\(OutputPlan.codecLabel(project.codec)) 書き出し" : "MP4 書き出し")
+        panel.title = initial.spec.map { "書き出し — \($0.name)" } ?? (OutputPlan.isProRes(project.codec) ? "\(OutputPlan.codecLabel(project.codec)) 書き出し" : "\(project.container.title) 書き出し")
         options.panel = panel
         // 範囲があるときは「範囲だけ書き出す」(最初からオン)。
         let range = project.exportRange
@@ -73,8 +73,9 @@ extension ProjectModel {
             let subtitleEmbed = options.selectedSubtitleEmbed
             // 音声チャンネルも保存パネル内の一時選択のみ(ラウドネス・字幕埋め込みと同じく、プロジェクトには保存しない)
             let audioChannels = options.selectedAudioChannels
+            let container = options.containerOverride
             Task { @MainActor in
-                if case .success(let u) = await self.runExport(to: url, preset: choice.preset, spec: choice.spec, bitrateMbps: bitrate, range: useRange, loudness: loudness, subtitleEmbed: subtitleEmbed, audioChannels: audioChannels) {
+                if case .success(let u) = await self.runExport(to: url, preset: choice.preset, spec: choice.spec, bitrateMbps: bitrate, range: useRange, loudness: loudness, subtitleEmbed: subtitleEmbed, audioChannels: audioChannels, container: container) {
                     NSWorkspace.shared.activateFileViewerSelecting([u])
                 }
             }
@@ -117,7 +118,7 @@ extension ProjectModel {
 
     /// 保存パネルが最初に出す名前。
     func exportSuggestedName(preset: ExportPreset?, spec: ExportSpec? = nil) -> String {
-        (spec ?? preset?.spec)?.suggestedFileName(documentName: documentName) ?? documentName + "." + OutputPlan.fileExtension(forCodec: project.codec)
+        (spec ?? preset?.spec)?.suggestedFileName(documentName: documentName) ?? documentName + "." + OutputPlan.fileExtension(forCodec: project.codec, container: project.container)
     }
 
     /// フレームレート(メニューの定番・最近使ったカスタム・シート)。1〜240 の範囲外は断る。Undo は 1 回。
