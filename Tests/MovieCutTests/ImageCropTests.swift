@@ -107,4 +107,40 @@ final class ImageCropAppTests: XCTestCase {
         XCTAssertEqual(m.project, before)
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: out.path).count, 1, "失敗では何も書かない")
     }
+
+    /// 書き出し先のパスが素材リストに登録済み(ファイルだけ消えた)でも、書き直して成功として扱う。
+    func testReExportToAlreadyRegisteredPathCountsAsSuccess() throws {
+        let m = makeModel()
+        let out = dir.appendingPathComponent("out", isDirectory: true)
+        let rect = ImageCrop.PixelRect(x: 10, y: 5, width: 8, height: 6)
+        XCTAssertTrue(m.applyImageCrop(source: src, rect: rect, format: .png, directory: out))
+        let path = try XCTUnwrap(m.project.mediaPool.last)
+        try FileManager.default.removeItem(atPath: path)   // Finder で消した状態(素材リストには残る)
+        m.statusText = ""
+        XCTAssertTrue(m.applyImageCrop(source: src, rect: rect, format: .png, directory: out), "登録済みのパスは成功扱い")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: path), "ファイルは書き直される")
+        XCTAssertEqual(m.project.mediaPool.filter { $0 == path }.count, 1, "素材リストに二重登録しない")
+        XCTAssertTrue(m.statusText.contains("素材に取り込みました"), m.statusText)
+    }
+
+    /// ロックされた複合クリップの中では、ファイルを書かずに断る(ファイルだけ残さない)。
+    func testLockedCompoundRefusesWithoutWritingFile() throws {
+        var p = Project.new()
+        var a = Clip(); a.id = "a"; a.type = .image; a.src = src.path; a.start = 0; a.duration = 2
+        var b = a; b.id = "b"
+        p.tracks[0].clips = [a]; p.tracks[1].clips = [b]
+        let m = ProjectModel(project: p); m.notices = OneTimeNotices()
+        m.selectedClipIDs = ["a", "b"]; m.selectedClipId = "a"
+        XCTAssertTrue(m.groupSelectedCompound())
+        let id = try XCTUnwrap(m.selectedClipId)
+        XCTAssertTrue(m.edit("ロック") { p in p.tracks[p.tracks.firstIndex { $0.clips.contains { $0.id == id } }!].locked = true })
+        XCTAssertTrue(m.enterCompound(id))
+        let before = m.project
+        let out = dir.appendingPathComponent("out", isDirectory: true)
+        XCTAssertFalse(m.applyImageCrop(source: src, rect: .init(x: 1, y: 1, width: 5, height: 5), format: .png, directory: out))
+        XCTAssertEqual(m.project, before)
+        XCTAssertEqual(m.statusText, ProjectModel.lockedNotice)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: out.path) && !((try? FileManager.default.contentsOfDirectory(atPath: out.path))?.isEmpty ?? true),
+                       "書き出したファイルが残らない")
+    }
 }

@@ -32,6 +32,11 @@ extension ProjectModel {
     @discardableResult
     func applyImageCrop(source: URL, rect: ImageCrop.PixelRect, format: StillFormat, directory: URL? = nil) -> Bool {
         guard !isLocked else { return false }
+        // ファイルを書く前に、`edit` がロックで断る条件(ロックされた複合クリップの中)を見る。断られてからではファイルだけ残る
+        if !compoundPath.isEmpty, let root = scopeRoot, CompoundScope.ancestorLocked(root, path: compoundPath) {
+            statusText = Self.lockedNotice
+            return false
+        }
         let r: ImageCrop.Result
         do {
             r = try ImageCrop.export(source: source, rect: rect, format: format, to: directory ?? DataLocations.current.imageCrops)
@@ -40,7 +45,9 @@ extension ProjectModel {
             return false
         }
         let path = r.url.path
-        guard edit(Self.imageCropUndoName, { UnusedMedia.register([path], in: &$0) }) else { return false }
+        // 同じパスが素材リストに登録済みなら register は何も足さず edit は false になるが、書き直しはできているので成功として扱う
+        let changed = edit(Self.imageCropUndoName, { UnusedMedia.register([path], in: &$0) })
+        guard changed || project.mediaPool.contains(path) else { return false }
         var msg = "\(r.url.lastPathComponent) を切り抜いて、素材に取り込みました（\(r.rect.width)×\(r.rect.height)）"
         if r.clamped { msg += "。範囲が画像からはみ出していたので、画像の中に収めました" }
         statusText = msg
