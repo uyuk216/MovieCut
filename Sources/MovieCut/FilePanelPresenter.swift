@@ -37,22 +37,33 @@ final class FilePanelPresenter {
         // 文書ウィンドウに SwiftUI のシートが付いていると、AppKit は 1 ウィンドウ 1 枚のため後から来たパネルを順番待ちにし、
         // シートが閉じても出さない(完了処理が呼ばれず gate が詰まる)。いちばん上のシートへ付ける。
         let target = PanelHostResolver.attachTarget(for: host, attachedSheet: { $0.attachedSheet })
-        var observer: NSObjectProtocol?
+        var observers: [NSObjectProtocol] = []
         var completed = false   // 完了(通常・付け先の消滅)のどちらが先でも completion は 1 回だけ
         let started = gate.present { finish in
             // 付け先が先に閉じられても(シートの取り消しなど)パネルを片付けて gate を解放する
             let complete: (NSApplication.ModalResponse) -> Void = { resp in
                 guard !completed else { return }
                 completed = true
-                if let o = observer { NotificationCenter.default.removeObserver(o); observer = nil }
+                observers.forEach { NotificationCenter.default.removeObserver($0) }
+                observers = []
                 finish()
                 completion(resp)
             }
-            observer = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: target, queue: .main) { [weak panel] _ in
+            observers.append(NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: target, queue: .main) { [weak panel] _ in
                 guard let panel else { return }
                 if panel.sheetParent != nil { target.endSheet(panel, returnCode: .cancel) }
                 else { complete(.cancel) }
-            }
+            })
+            // 付け先が endSheet/orderOut で片付けられ willClose が来ない経路への防御。
+            // 自分のパネルの通常完了でも届くので、次のランループまで待ち(通常完了の応答を優先)、
+            // まだ未完了でパネルが付け先から外れていたときだけ .cancel で片付ける。
+            observers.append(NotificationCenter.default.addObserver(forName: NSWindow.didEndSheetNotification, object: target, queue: .main) { [weak panel] _ in
+                DispatchQueue.main.async {
+                    guard !completed, let panel, panel.sheetParent == nil else { return }
+                    panel.orderOut(nil)
+                    complete(.cancel)
+                }
+            })
             panel.beginSheetModal(for: target) { resp in complete(resp) }
             return true
         }
