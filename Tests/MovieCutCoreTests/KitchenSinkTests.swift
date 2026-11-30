@@ -304,7 +304,9 @@ final class KitchenSinkTests: XCTestCase {
 
         // 欠けた素材を含む 1 コマ(プレビュー相当)が描ける
         let renderer = Renderer(project: q, assets: RenderAssets())
-        XCTAssertNotNil(renderer.renderImage(t: 2), "欠けた素材を含むコマが描けなかった")
+        // 協調スレッドの 512KB スタックでは溢れるので、書き出しと同じ大きいスタックの専用スレッドで描く
+        let rendered = try await ExportRenderThread.run { renderer.renderImage(t: 2) }
+        XCTAssertNotNil(rendered, "欠けた素材を含むコマが描けなかった")
     }
 
     /// (a) 5 コマを Renderer で描く。落ちない・正しい大きさ・真っ黒でない・隣り合うコマが同じでない(動いているのに同じになっていないか)。
