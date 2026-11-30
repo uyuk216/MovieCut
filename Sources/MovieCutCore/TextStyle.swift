@@ -166,7 +166,6 @@ public struct TextStyle: Codable, Equatable, Sendable {
 
     /// 中点ストレッチ(装飾文字 第2弾)。基準点(`anchorX` / `anchorY`、文字の枠に対する割合、画面の向きで 0 = 左/上)から
     /// の距離に応じて字形を放射状に伸ばす変形。強さが正で外へ伸び、負で内へ縮む。0 = 変形しない。
-    /// 【仮コード】統括の下書き。Claude Code のレビューを経るまで本番扱いしないこと。
     public struct Stretch: Codable, Equatable, Sendable {
         public static let defaultAnchor = 0.5
         public static let defaultStrength = 0.3

@@ -1,32 +1,35 @@
-# 装飾文字 第2弾 仮コードのメモ（Claude Code レビュー用）
+# 装飾文字 第2弾 レビューの判断メモ
 
-このブランチ（feat/textplugin-spans-20261201）のコミットは、セッション上限待ちの間に統括が書いた**仮コード**。
-ユーザーの確定ルール「claudeなしに本番実装は無し」に従い、Claude Code がレビューして問題ないと判断するまで
-本線へ統合しないこと。ビルド成功＋仮テスト15件合格までは統括が確認済み（2026-12-01）。
+ブランチ `feat/textplugin-spans-20261201`。統括の仮コード(`06abc9a`)を Claude Code(Mac)がレビューし、直した結果。
+仕様・描画順序・制限の本文は `docs/装飾文字スタイル.md`(第 2 弾の章)。ここは観点ごとの判断だけ。
 
-## 入っているもの
-- `CharDecor.swift`：文字装飾スパン `CharStyleSpan`（対象文字列＋色・回転・拡大・傾け）と位置決め `CharDecor.resolve`。
-  位置決めはルビ（RubyText）と同じ「前から順に文字列を探す」方式（文字位置の数値方式は採らない。設計判断は台帳）。
-- `Project.swift`：`Clip.charDecor`（キーは "charDecor"。空なら書かない。読めない型は extra へ回す、ルビと同じ作法）。
-- `TextStyle.swift`：`stretch`（中点ストレッチ。anchorX/anchorY は枠に対する割合・画面の向き、strength は -1〜1）。
-  knownKeys・decode の書き戻し・encode・isEmpty・normalized・affectsLine・lineKey へ配線済み。
-- `TextDeform.swift`：輪郭の細分化（曲線→直線）、放射型ストレッチ、文字ごとの変形行列（傾け→拡大→回転、中心基準）。
-- `RendererTextDecor.swift`：スパン付き文字の描画経路。配置→文字変形→ストレッチ→帯（drawTextBackground）→
-  全文字の縁取り（strokeOutlines 共用）→全文字の塗り、のパス分け。`Renderer.strokeOutlines` を private から
-  internal へ変更して共用した。
-- `Renderer.swift`：drawText に `charDecor` 引数を追加し、タグ無し・横書き・文字アニメ無しのときに装飾経路へ振り分け。
-  通常経路では行の輪郭へストレッチを適用（lineD）。呼び出し側2か所＋字幕経路1か所で `c.charDecor` を渡す。
-- `Tests/MovieCutCoreTests/TextDecorDraftTests.swift`：モデル・位置決め・変形・描画の煙テスト15件。
+## 判断(レビュー観点 8 件)
 
-## レビューで判断・修正してほしい点
-1. **ストレッチの基準は行ごと**（仮コードは行の枠で基準点を決める）。複数行の見出しでは行ごとに効き方が変わる。
-   ブロック全体の枠で効かせるには drawText 側の組み立て替えが要る。どちらにするか判断してほしい。
-2. **装飾経路はビットマップキャッシュ無し**（毎コマ描き直し）。書き出し速度への影響を測り、必要なら行ビットマップ化する。
-3. **グラデーションと文字ごとの色が同時のとき**、仮コードはグラデーション優先で文字色を無視する。仕様として決めてほしい。
-4. **ルビは装飾経路では出ない**（ルビと同じ制限の踏襲）。カラオケの色つけ重ね描きも通常経路のまま（文字色は重ならない）。
-5. **回転の向き**：正＝画面で時計回り、として符号を決めた。実機の目視で確認してほしい。
-6. **はみ出しの見積もり**：`textBlockSize` / `TextStyle.lineOverflow` はストレッチと回転後のはみ出しを数えていない。
-   エフェクトの作業範囲やプレビューの取っ手で切れる可能性がある。
-7. **UI は未着手**：スパンの編集（対象文字列の指定・色・回転・拡大・傾け）とストレッチの項目を
-   TextStyleInspector / 文字インスペクタへ足すのが本実装の続き。
-8. 縦書き・文字アニメ・タグ付き文では装飾が効かない（制限として docs に明記する）。
+1. **ストレッチの基準(行ごと → ブロック全体)** — **変えた**。複数行の見出しで行ごとに効き方が違うのは仕様として不自然。
+   `TextDeform.blockStretchFrame` で全文のブロック全体の枠から基準点・距離を決め、`localAnchor` で行の座標へ直す。
+   通常経路・span 付き経路の両方。通常経路の行ビットマップのキャッシュ鍵に局所の基準点・距離を足した(同じ行でもブロックが違えば絵が違う)。
+   テスト: `testBlockStretchFrameUsesWholeBlock` / `testRenderMultilineStretchUsesBlockFrame` / `testRenderStretchNormalPathCacheKeyFollowsBlock`。
+2. **装飾経路のキャッシュ無し** — **制限として明記、実測つき**。3 行・span 2・ストレッチ有りの 1 コマが debug で約 15 ms。行ビットマップ化は今はしない。
+   `testDecorPathRenderCostIsBounded`(上限 1 秒/コマの回帰ガード)。
+3. **グラデーションと文字ごとの色** — **決めた**: 文字ごとの色 > グラデーション > 文字色。グラデーションは色の付いていない文字だけを塗る。
+   仮コードは「グラデーションが文字ごとの色を無視」だったが、色を付けたのに出ないのは意図に反するため。`testRenderGradientAndSpanColorCoexist`。
+4. **ルビ・カラオケとの関係** —
+   - ルビ: 仮コードは装飾経路でルビを**黙って落とし、行間の確保もしていなかった**(span を足すとルビが消え、行がずれる)。
+     ルビ描画を `drawRubyOverlay` に切り出して共用し、**出す**ようにした(位置は変形前の配置。親文字の変形には追従しない)。`testRenderRubyIsKeptOnDecorPath`。
+   - カラオケ: 重ね描きが通常経路のままで、回転・拡大した文字と**位置がずれる**問題があった。重ね描きにも span の変形を渡し、色だけ外す(`decorColors: false`)。
+     `testRenderKaraokeOverlayFollowsTransformedGlyphs`。
+5. **回転の向き** — **正しいと確認**(画面で時計回りが正)。単体と画素(「L」を 90° 回してインクが左上へ)で確認。
+   ただしレビューで `charTransform` の**傾けが中心基準でなかったバグ**を見つけて直した(最後に原点まわりへ掛かっていた)。
+   傾け → 拡大 → 回転 → 中心へ戻す、の順に作り直し、順序と中心不動のテストを足した。
+6. **はみ出しの見積もり** — **足した**。`contentBounds` の余白へ、ストレッチ(強さが正のとき 強さ × ブロック対角)と span の変形(`CharDecor.overflow`)を加算。
+   取っ手・選択枠はレイアウトの枠のまま(制限として明記)。`testRenderStretchStaysInsideContentBounds` / `testRenderSpanOverflowInkInsideContentBoundsWithEffect`。
+7. **UI** — **実装した**。「装飾」セクションに、ストレッチ(基準点 x・y と強さ)と文字ごとの装飾(対象文字列・色・回転・拡大・傾き)。
+   対象文字列は「入力欄 + 追加」(既存 UI にルビの編集 UI は無く、倣う先が無いため、既存の外縁の「段を追加」の流儀)。
+   見つからない・前の指定と重なる span は無効で、理由を表示する(`CharDecor.diagnose`)。追加は本文の並びどおりに差し込む。
+   Undo は `setTextStyle` / `liveClipProperty` / `coalescedClipProperty` 経由で 1 操作 1 回。`CharDecorAppTests`。
+8. **縦書き・文字アニメ・タグ付きの文** — 効かない制限として docs に明記(span の保存は残る)。
+
+## その他のレビュー結果
+- `CharDecor.resolve` の判定を `diagnose` に一本化(見つからない/重なり/装飾なしの区別を UI へ出すため)。挙動は仮コードと同じ。
+- `hasEffect` は、読めない色だけの span を「装飾なし」とする(仮コードは `color != nil` だけで数えていた)。
+- `stretchFrame`(行ごとの枠)は不要になったので削除。

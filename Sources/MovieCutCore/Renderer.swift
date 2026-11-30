@@ -751,7 +751,7 @@ public struct Renderer {
                          cacheable: plainCacheable, style: style, visible: visible, charAnim: charAnim, ruby: c.ruby, charDecor: c.charDecor)
                 if let n = hlVisible, n > 0, let hl = style?.highlight {
                     drawText(shown, x: pose.x * W, y: pose.y * H, size: size, color: hl.colorOrDefault, font: c.fontOrDefault, outline: c.outlineOrDefault, ctx: ctx,
-                             cacheable: plainCacheable, style: hlStyle, visible: n)
+                             cacheable: plainCacheable, style: hlStyle, visible: n, charDecor: c.charDecor, decorColors: false)
                 }
             } else {
                 ctx.saveGState()
@@ -767,7 +767,7 @@ public struct Renderer {
                 }
                 drawText(shown, x: ox, y: oy, size: size, color: c.colorOrDefault, font: c.fontOrDefault, outline: c.outlineOrDefault, ctx: ctx, cacheable: false, style: style, visible: visible, charAnim: charAnim, ruby: c.ruby, charDecor: c.charDecor)
                 if let n = hlVisible, n > 0, let hl = style?.highlight {
-                    drawText(shown, x: ox, y: oy, size: size, color: hl.colorOrDefault, font: c.fontOrDefault, outline: c.outlineOrDefault, ctx: ctx, cacheable: false, style: hlStyle, visible: n)
+                    drawText(shown, x: ox, y: oy, size: size, color: hl.colorOrDefault, font: c.fontOrDefault, outline: c.outlineOrDefault, ctx: ctx, cacheable: false, style: hlStyle, visible: n, charDecor: c.charDecor, decorColors: false)
                 }
                 ctx.restoreGState()
             }
@@ -880,8 +880,14 @@ public struct Renderer {
         let w = size.width * k, h = size.height * k
         let a = pose.rotation * .pi / 180
         let bw = abs(w * cos(a)) + abs(h * sin(a)), bh = abs(w * sin(a)) + abs(h * cos(a))
+        // 中点ストレッチで外へ伸びる分: 基準点から遠い点ほど、強さ × 距離だけ動く(最大で枠の対角 × 強さ。縮む向きは枠の内側)。
+        var stretchOverflow = 0.0
+        if c.type == .text, let st = c.textStyle?.stretch, st.strengthOrDefault > 0 {
+            let b0 = textBlockSize(c.text ?? "", size: c.fontSize ?? 80, font: c.fontOrDefault, style: c.textStyle, ruby: c.ruby)
+            stretchOverflow = st.strengthOrDefault * Double(hypot(b0.width, b0.height))
+        }
         // 文字は縁が枠の外へ出る
-        let pad = c.type == .text ? (c.fontSize ?? 80) * 0.2 + (c.textStyle?.overflow ?? 0) + (c.textStyle?.lineOverflow(size: c.fontSize ?? 80) ?? 0) * max(1, pose.scale) + (c.textAnim == nil ? 0 : (c.fontSize ?? 80) * 0.15) : 0
+        let pad = c.type == .text ? (c.fontSize ?? 80) * 0.2 + (c.textStyle?.overflow ?? 0) + ((c.textStyle?.lineOverflow(size: c.fontSize ?? 80) ?? 0) + CharDecor.overflow(c.charDecor, size: c.fontSize ?? 80) + stretchOverflow) * max(1, pose.scale) + (c.textAnim == nil ? 0 : (c.fontSize ?? 80) * 0.15) : 0
         return CGRect(x: pose.x * Double(project.width) - bw / 2 - pad, y: pose.y * Double(project.height) - bh / 2 - pad, width: bw + 2 * pad, height: bh + 2 * pad)
     }
 
@@ -1184,8 +1190,37 @@ public struct Renderer {
         ctx.restoreGState()
     }
 
+    /// ルビ(読み)を親文字の上へ重ねる。通常の行描画と、文字装飾の経路で共用。読みの位置は行の配置(変形前)に従う。
+    func drawRubyOverlay(_ resolvedRuby: [RubyText.Resolved], lines: [String], visible: Int?, x: Double, y: Double, pitch: Double, f: TextFont,
+                         full: [(path: CGPath, width: Double)], blockW: Double, align: TextStyle.Align, font: String, size: Double,
+                         fill: CGColor, outline: CGColor, ctx: CGContext, cacheable: Bool, style: TextStyle?) {
+        guard !resolvedRuby.isEmpty else { return }
+        var rem = visible
+        var lineStart = 0
+        for (i, ln) in lines.enumerated() {
+            let n = ln.count
+            var shownCount = n
+            if let r = rem { shownCount = min(n, r); rem = max(0, r - n) }
+            let segs = resolvedRuby.filter { $0.start >= lineStart && $0.end <= lineStart + n && $0.start - lineStart < shownCount }
+                .map { (start: $0.start - lineStart, end: $0.end - lineStart, reading: $0.reading) }
+            if !segs.isEmpty {
+                let yy = y + (Double(i) - Double(lines.count - 1) / 2) * pitch
+                let baseline = yy + (f.ascent - f.descent) / 2
+                let ox: Double
+                switch align {
+                case .center: ox = x - full[i].width / 2
+                case .left: ox = x - blockW / 2
+                case .right: ox = x + blockW / 2 - full[i].width
+                }
+                drawRubyReadings(segs, line: ln, fontName: font, size: size, lineLeftX: ox, baseline: baseline,
+                                 fill: fill, outline: outline, ctx: ctx, cacheable: cacheable, style: style)
+            }
+            lineStart += n + 1
+        }
+    }
+
     func drawText(_ text: String, x: Double, y: Double, size: Double, color: String, font: String, outline: String, ctx: CGContext, cacheable: Bool = true,
-                  style: TextStyle? = nil, visible: Int? = nil, charAnim: CharAnimSpec? = nil, ruby: [RubySpan] = [], charDecor: [CharStyleSpan] = []) {
+                  style: TextStyle? = nil, visible: Int? = nil, charAnim: CharAnimSpec? = nil, ruby: [RubySpan] = [], charDecor: [CharStyleSpan] = [], decorColors: Bool = true) {
         guard size > 0 else { return }
         // 文字制御タグ(装飾タグ)があるときだけ、タグ用の経路で描く。タグが無い文は従来どおり。
         if TextMarkup.mightContainTags(text) {
@@ -1205,12 +1240,15 @@ public struct Renderer {
             drawTextChars(text, x: x, y: y, size: size, color: color, font: font, outline: outline, ctx: ctx, cacheable: cacheable, style: style, visible: visible, charAnim: charAnim)
             return
         }
-        // 文字ごとの装飾スパン(色・回転・拡大・傾け)が付いているときは、文字ごとに描く別の道(第2弾・仮コード)。
-        // タグ付き・縦書き・文字アニメのときは上ですでに振り分け済みで、ここには来ない(ルビと同じ制限)。
+        // 文字ごとの装飾スパン(色・回転・拡大・傾け)が付いているときは、文字ごとに描く別の道(第2弾)。
+        // タグ付き・縦書き・文字アニメのときは上ですでに振り分け済みで、ここには来ない。
+        // `decorColors` が false のときは色を外す(カラオケの重ね描きを、回転した文字と同じ位置へ、カラオケの色で描く)。
         if !charDecor.isEmpty {
-            let resolved = CharDecor.resolve(charDecor, in: text)
+            var resolved = CharDecor.resolve(charDecor, in: text)
+            if !decorColors { resolved = CharDecor.withoutColors(resolved) }
             if !resolved.isEmpty {
-                drawTextDecor(text, x: x, y: y, size: size, color: color, font: font, outline: outline, ctx: ctx, style: style, visible: visible, resolved: resolved)
+                drawTextDecor(text, x: x, y: y, size: size, color: color, font: font, outline: outline, ctx: ctx, cacheable: cacheable,
+                              style: style, visible: visible, resolved: resolved, ruby: ruby)
                 return
             }
         }
@@ -1226,6 +1264,21 @@ public struct Renderer {
         let blockW = full.map(\.width).max() ?? 0
         let align = style?.alignOrDefault ?? .center
         Renderer.drawTextBackground(style, x: x, y: y, widths: full.map(\.width), blockW: blockW, pitch: pitch, align: align, ctx: ctx)
+        // ストレッチの基準は見えている文字数に関わらず、全文のブロック全体の枠で決める(文字送りで動かない)
+        var stretchFrame: (anchor: CGPoint, radius: Double)?
+        if let st = style?.stretch, st.strengthOrDefault != 0 {
+            stretchFrame = TextDeform.blockStretchFrame(lines: lines.indices.map { i in
+                let base = y + (Double(i) - Double(lines.count - 1) / 2) * pitch + (f.ascent - f.descent) / 2
+                let w = full[i].width
+                let lx: Double
+                switch align {
+                case .center: lx = x - w / 2
+                case .left: lx = x - blockW / 2
+                case .right: lx = x + blockW / 2 - w
+                }
+                return (full[i].path, lx, base)
+            }, anchorX: st.anchorX, anchorY: st.anchorY)
+        }
         let lineStyled = style?.affectsLine ?? false
         var remaining = visible
         for (i, ln) in lines.enumerated() {
@@ -1236,13 +1289,6 @@ public struct Renderer {
             }
             let yy = y + (Double(i) - Double(lines.count - 1) / 2) * pitch
             let line = shown == ln ? full[i] : TextCache.layout(f, font: font, line: shown, spacing: spacing, italic: italic)
-            // 中点ストレッチ(第2弾・仮コード): 行の輪郭そのものを変形する。基準点は行の枠に対する割合(行ごとの近似。
-            // 複数行でブロック全体を基準にするのは本実装で要検討)。幅(配置)は変えない。
-            let lineD: (path: CGPath, width: Double)
-            if let st = style?.stretch, st.strengthOrDefault != 0, !line.path.isEmpty {
-                let fr = TextDeform.stretchFrame(line.path, anchorX: st.anchorX, anchorY: st.anchorY)
-                lineD = (TextDeform.stretch(line.path, anchor: fr.anchor, strength: st.strengthOrDefault, radius: fr.radius), line.width)
-            } else { lineD = line }
             // textBaseline = middle: 基準線は (ascent - descent) / 2 だけ下
             let baseline = yy + (f.ascent - f.descent) / 2
             let ox: Double
@@ -1251,6 +1297,14 @@ public struct Renderer {
             case .left: ox = x - blockW / 2
             case .right: ox = x + blockW / 2 - full[i].width
             }
+            // 中点ストレッチ(第2弾): 行の輪郭そのものを変形する。基準点・距離はブロック全体の枠から決める(`stretchFrame`)。幅(配置)は変えない。
+            let lineD: (path: CGPath, width: Double)
+            let stretchKey: String
+            if let st = style?.stretch, st.strengthOrDefault != 0, !line.path.isEmpty, let fr = stretchFrame {
+                let la = TextDeform.localAnchor(fr.anchor, ox: ox, baseline: baseline)
+                lineD = (TextDeform.stretch(line.path, anchor: la, strength: st.strengthOrDefault, radius: fr.radius), line.width)
+                stretchKey = "|S\(la.x),\(la.y),\(fr.radius)"
+            } else { lineD = line; stretchKey = "" }
             // 輪郭に含まれない絵文字(カラー字形)を、本来の位置へ CoreText で描く(混在行では輪郭だけだと絵文字が抜ける)
             let drawEmojiRuns: () -> Void = {
                 guard shown.unicodeScalars.contains(where: { $0.properties.isEmojiPresentation }) else { return }
@@ -1275,7 +1329,7 @@ public struct Renderer {
                 let fx = ox - ix, fy = baseline - iy
                 let k = cacheable ? 1.0 : min(4, max(1, Double(hypot(ctx.ctm.a, ctx.ctm.b))))
                 let build = { Renderer.rasterizeLine(lineD, f, size: size, fill: fillC, outline: outC, fx: fx, fy: fy, style: st, k: k) }
-                let key = "\(font)|\(size)|\(shown)|\(color)|\(outline)|\(fx)|\(fy)|\(st.lineKey)"
+                let key = "\(font)|\(size)|\(shown)|\(color)|\(outline)|\(fx)|\(fy)|\(st.lineKey)\(stretchKey)"
                 if let bm = cacheable ? TextCache.bitmap(key: key, build: build) : build() {
                     drawCG(ctx, bm.image, CGRect(x: ix + bm.x, y: iy + bm.y, width: Double(bm.image.width) / bm.k, height: Double(bm.image.height) / bm.k))
                 }
@@ -1304,30 +1358,8 @@ public struct Renderer {
             drawEmojiRuns()
         }
         // ルビ: 行を全部描いたあとに、読みを親文字の上へ重ねる(見えている範囲の分だけ)
-        if !resolvedRuby.isEmpty {
-            var rem = visible
-            var lineStart = 0
-            for (i, ln) in lines.enumerated() {
-                let n = ln.count
-                var shownCount = n
-                if let r = rem { shownCount = min(n, r); rem = max(0, r - n) }
-                let segs = resolvedRuby.filter { $0.start >= lineStart && $0.end <= lineStart + n && $0.start - lineStart < shownCount }
-                    .map { (start: $0.start - lineStart, end: $0.end - lineStart, reading: $0.reading) }
-                if !segs.isEmpty {
-                    let yy = y + (Double(i) - Double(lines.count - 1) / 2) * pitch
-                    let baseline = yy + (f.ascent - f.descent) / 2
-                    let ox: Double
-                    switch align {
-                    case .center: ox = x - full[i].width / 2
-                    case .left: ox = x - blockW / 2
-                    case .right: ox = x + blockW / 2 - full[i].width
-                    }
-                    drawRubyReadings(segs, line: ln, fontName: font, size: size, lineLeftX: ox, baseline: baseline,
-                                     fill: fillC, outline: outC, ctx: ctx, cacheable: cacheable, style: style)
-                }
-                lineStart += n + 1
-            }
-        }
+        drawRubyOverlay(resolvedRuby, lines: lines, visible: visible, x: x, y: y, pitch: pitch, f: f, full: full, blockW: blockW, align: align,
+                        font: font, size: size, fill: fillC, outline: outC, ctx: ctx, cacheable: cacheable, style: style)
     }
 
     /// 文字の後ろの箱(中心 (x, y)、文字の枠 blockW × blockH に余白を足した大きさ)。
@@ -1399,7 +1431,7 @@ public struct Renderer {
     /// 呼び出し元のフレームを増やさないよう、別関数にしている(デバッグビルドでスタックの深い描画に備える)。
     @inline(never)
     static func strokeOutlines(_ path: CGPath, size: Double, extra: Double, outline: CGColor, white: CGColor, ctx: CGContext, style: TextStyle?) {
-        // 装飾文字 第2弾(仮コード): 文字ごとの描画(RendererTextDecor)からも使うため internal にしている
+        // 装飾文字 第2弾: 文字ごとの描画(RendererTextDecor)からも使うため internal にしている
         // 縁取りの太さ(大きさに対する線の全幅。既定 0.22)と、その外の帯(多重縁取り。内側から並ぶ)
         let ow = style?.outlineWidthOrDefault ?? TextStyle.defaultOutlineWidth
         // 帯 i の外側の端までの累積(線は輪郭の中央に乗るので、線幅 = 内側の線幅 + 2 × 累積の帯の太さ)
