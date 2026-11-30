@@ -30,7 +30,8 @@ extension ProjectModel {
 
     /// 切り抜いて書き出し、素材リストへ取り込む。取り込みは 1 回の Undo(ファイルは残る)。成功したら true。
     @discardableResult
-    func applyImageCrop(source: URL, rect: ImageCrop.PixelRect, format: StillFormat, directory: URL? = nil) -> Bool {
+    func applyImageCrop(source: URL, rect: ImageCrop.PixelRect, format: StillFormat, directory: URL? = nil,
+                        registerEdit: ((String, (inout Project) -> Void) -> Bool)? = nil) -> Bool {   // registerEdit: テストで取り込みの失敗を注入する
         guard !isLocked else { return false }
         // ファイルを書く前に、`edit` がロックで断る条件(ロックされた複合クリップの中)を見る。断られてからではファイルだけ残る
         if !compoundPath.isEmpty, let root = scopeRoot, CompoundScope.ancestorLocked(root, path: compoundPath) {
@@ -46,8 +47,12 @@ extension ProjectModel {
         }
         let path = r.url.path
         // 同じパスが素材リストに登録済みなら register は何も足さず edit は false になるが、書き直しはできているので成功として扱う
-        let changed = edit(Self.imageCropUndoName, { UnusedMedia.register([path], in: &$0) })
-        guard changed || project.mediaPool.contains(path) else { return false }
+        let changed = (registerEdit ?? { self.edit($0, $1) })(Self.imageCropUndoName, { UnusedMedia.register([path], in: &$0) })
+        guard changed || project.mediaPool.contains(path) else {
+            // 取り込めなかったなら、書いたファイルを残さない(X2 の区間切り抜きと同じ作法)
+            try? FileManager.default.removeItem(at: r.url)
+            return false
+        }
         var msg = "\(r.url.lastPathComponent) を切り抜いて、素材に取り込みました（\(r.rect.width)×\(r.rect.height)）"
         if r.clamped { msg += "。範囲が画像からはみ出していたので、画像の中に収めました" }
         statusText = msg

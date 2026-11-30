@@ -101,14 +101,21 @@ public enum ImageCrop {
     }
 
     /// 元の画像ファイルを読んで切り抜き、`directory` に書き出す(フォルダが無ければ作る)。
-    public static func export(source: URL, rect: PixelRect, format: StillFormat, to directory: URL) throws -> Result {
+    /// 書き込みは一時ファイル経由(途中で失敗しても壊れた画像を最終パスに残さない)。`writer` はテストで失敗を注入するために差し替える。
+    public static func export(source: URL, rect: PixelRect, format: StillFormat, to directory: URL,
+                              writer: (CGImage, StillFormat, URL) throws -> Void = { try StillExporter.writeImage($0, format: $1, to: $2) }) throws -> Result {
         guard let image = loadImage(at: source) else { throw CropError.cannotLoad }
         let cropped = try crop(image, to: rect)
         do { try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true) }
         catch { throw CropError.cannotWrite }
         let url = outputURL(source: source, rect: cropped.rect, format: format, in: directory)
-        do { try StillExporter.writeImage(cropped.image, format: format, to: url) }
-        catch { throw CropError.cannotWrite }
+        let fm = FileManager.default
+        let part = directory.appendingPathComponent(".part-\(UUID().uuidString).\(format.fileExtension)")
+        do { try writer(cropped.image, format, part); try fm.moveItem(at: part, to: url) }
+        catch {
+            try? fm.removeItem(at: part)
+            throw CropError.cannotWrite
+        }
         return Result(url: url, rect: cropped.rect, clamped: cropped.clamped)
     }
 }

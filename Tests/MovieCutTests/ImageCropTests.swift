@@ -143,4 +143,15 @@ final class ImageCropAppTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: out.path) && !((try? FileManager.default.contentsOfDirectory(atPath: out.path))?.isEmpty ?? true),
                        "書き出したファイルが残らない")
     }
+
+    /// 素材リストへ取り込めなかったときは、書いたファイルを残さない(X2 と同じ作法。最終チェック修正B)。
+    func testImportFailureRemovesWrittenFile() throws {
+        let m = makeModel()
+        let out = dir.appendingPathComponent("out", isDirectory: true)
+        let before = m.project
+        XCTAssertFalse(m.applyImageCrop(source: src, rect: .init(x: 1, y: 1, width: 5, height: 5), format: .png, directory: out,
+                                        registerEdit: { _, _ in false }))
+        XCTAssertEqual(m.project, before)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: out.path), [], "書いたファイルが残らない")
+    }
 }

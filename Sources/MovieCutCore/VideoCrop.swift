@@ -115,7 +115,7 @@ public enum VideoCrop {
             try? fm.removeItem(at: part)
             throw CropError.cancelled
         } catch {
-            if Task.isCancelled { throw CropError.cancelled }
+            if Task.isCancelled { try? fm.removeItem(at: part); throw CropError.cancelled }
             // パススルーで書けない素材(コンテナと合わないコーデックなど)は、H.264/AAC に再エンコードする
             try? fm.removeItem(at: part)
             usedPassthrough = false
