@@ -314,7 +314,10 @@ final class KitchenSinkTests: XCTestCase {
         var hashes: [Int] = []
         var means: [Double] = []
         for t in [0.5, 2.5, 4.5, 6.5, 8.5] {
-            let img = try XCTUnwrap(renderer.renderImage(t: t), "t=\(t) で描けませんでした")
+            // 協調スレッドプールの 512KB スタックはデバッグビルドの深い複合クリップ描画で余裕が無い(TextStyle の項目が増えただけで溢れる)ので、
+            // 書き出しと同じ大きいスタックの専用スレッドで描く
+            let rendered = try await ExportRenderThread.run { renderer.renderImage(t: t) }
+            let img = try XCTUnwrap(rendered, "t=\(t) で描けませんでした")
             XCTAssertEqual(img.width, 1920); XCTAssertEqual(img.height, 1080)
             let px = pixels(img)
             var sum = 0, nonzero = 0, h = 5381

@@ -791,7 +791,7 @@ public struct Renderer {
     /// カラオケの色つけの重ね描き用の装飾。字形と字間に関わる項目だけ残し、影・箱・グラデーション・外縁は最初の描きに任せる(二重に濃くしない)。
     static func highlightPassStyle(_ s: TextStyle?) -> TextStyle? {
         guard var st = s else { return nil }
-        st.shadow = nil; st.box = nil; st.gradient = nil; st.outer = nil; st.highlight = nil
+        st.shadow = nil; st.box = nil; st.gradient = nil; st.outer = nil; st.outers = nil; st.extrude = nil; st.highlight = nil
         return st
     }
 
@@ -881,7 +881,7 @@ public struct Renderer {
         let a = pose.rotation * .pi / 180
         let bw = abs(w * cos(a)) + abs(h * sin(a)), bh = abs(w * sin(a)) + abs(h * cos(a))
         // 文字は縁が枠の外へ出る
-        let pad = c.type == .text ? (c.fontSize ?? 80) * 0.2 + (c.textStyle?.overflow ?? 0) + (c.textAnim == nil ? 0 : (c.fontSize ?? 80) * 0.15) : 0
+        let pad = c.type == .text ? (c.fontSize ?? 80) * 0.2 + (c.textStyle?.overflow ?? 0) + (c.textStyle?.lineOverflow(size: c.fontSize ?? 80) ?? 0) + (c.textAnim == nil ? 0 : (c.fontSize ?? 80) * 0.15) : 0
         return CGRect(x: pose.x * Double(project.width) - bw / 2 - pad, y: pose.y * Double(project.height) - bh / 2 - pad, width: bw + 2 * pad, height: bh + 2 * pad)
     }
 
@@ -1216,7 +1216,7 @@ public struct Renderer {
         let full = lines.map { TextCache.layout(f, font: font, line: $0, spacing: spacing, italic: italic) }
         let blockW = full.map(\.width).max() ?? 0
         let align = style?.alignOrDefault ?? .center
-        Renderer.drawTextBox(style?.box, x: x, y: y, blockW: blockW, blockH: Double(lines.count) * pitch, ctx: ctx)
+        Renderer.drawTextBackground(style, x: x, y: y, widths: full.map(\.width), blockW: blockW, pitch: pitch, align: align, ctx: ctx)
         let lineStyled = style?.affectsLine ?? false
         var remaining = visible
         for (i, ln) in lines.enumerated() {
@@ -1327,6 +1327,45 @@ public struct Renderer {
         ctx.restoreGState()
     }
 
+    /// 文字の後ろの箱(従来のブロック全体 1 枚か、行ごとの帯)。`widths` は各行の文字幅(タイプライター中も全文の幅で、帯が伸び縮みしない)。
+    /// 呼び出し元(デバッグビルドでスタックの深い描画)のフレームを増やさないよう、別関数にしている。
+    @inline(never)
+    static func drawTextBackground(_ style: TextStyle?, x: Double, y: Double, widths: [Double], blockW: Double, pitch: Double, align: TextStyle.Align, ctx: CGContext) {
+        guard let box = style?.box else { return }
+        guard box.perLineOrDefault else {
+            drawTextBox(box, x: x, y: y, blockW: blockW, blockH: Double(widths.count) * pitch, ctx: ctx)
+            return
+        }
+        var rects: [CGRect] = []
+        for (i, w) in widths.enumerated() where w > 0 {
+            let left: Double
+            switch align {
+            case .center: left = x - w / 2
+            case .left: left = x - blockW / 2
+            case .right: left = x + blockW / 2 - w
+            }
+            rects.append(CGRect(x: left, y: y + (Double(i) - Double(widths.count - 1) / 2) * pitch - pitch / 2, width: w, height: pitch))
+        }
+        drawLineBands(box, rects, ctx: ctx)
+    }
+
+    /// 行ごとの帯。`rects` は各行の文字の枠(幅 = 文字幅、高さ = 行の送り)で、余白を足した帯を、1 つの形にまとめて 1 回で塗る
+    /// (行どうしの帯が重なっても、濃さが二重にならない)。
+    static func drawLineBands(_ box: TextStyle.Box?, _ rects: [CGRect], ctx: CGContext) {
+        guard let b = box, let bc = parseHexColor(b.color), b.opacity > 0, !rects.isEmpty else { return }
+        let path = CGMutablePath()
+        for r in rects {
+            let band = r.insetBy(dx: -b.paddingX, dy: -b.paddingY)
+            let cr = min(b.cornerRadius, band.width / 2, band.height / 2)
+            path.addPath(CGPath(roundedRect: band, cornerWidth: cr, cornerHeight: cr, transform: nil))
+        }
+        ctx.saveGState()
+        ctx.setFillColor(bc.copy(alpha: CGFloat(b.opacity)) ?? bc)
+        ctx.addPath(path)
+        ctx.fillPath()
+        ctx.restoreGState()
+    }
+
     /// 字形の輪郭が無い文字(絵文字)を、CoreText で直接描く。ctx は y 下向きなので、文字の行列を上下反転して合わせる。
     static func drawColorGlyphs(_ text: String, f: TextFont, spacing: Double, italic: Bool, x: Double, baseline: Double, ctx: CGContext) {
         let attr = NSAttributedString(string: text, attributes: [NSAttributedString.Key(kCTFontAttributeName as String): f.ct,
@@ -1338,6 +1377,48 @@ public struct Renderer {
         ctx.textPosition = .zero
         CTLineDraw(line, ctx)
         ctx.restoreGState()
+    }
+
+    /// 縁取りまわりのストローク(押し出し → 外縁の帯 → 縁取り → 内側の白線)。`paintLine` の中で、ctx は y 上向き(グリフの座標)。
+    /// 呼び出し元のフレームを増やさないよう、別関数にしている(デバッグビルドでスタックの深い描画に備える)。
+    @inline(never)
+    private static func strokeOutlines(_ path: CGPath, size: Double, extra: Double, outline: CGColor, white: CGColor, ctx: CGContext, style: TextStyle?) {
+        // 縁取りの太さ(大きさに対する線の全幅。既定 0.22)と、その外の帯(多重縁取り。内側から並ぶ)
+        let ow = style?.outlineWidthOrDefault ?? TextStyle.defaultOutlineWidth
+        // 帯 i の外側の端までの累積(線は輪郭の中央に乗るので、線幅 = 内側の線幅 + 2 × 累積の帯の太さ)
+        var rings: [(acc: Double, color: CGColor)] = []
+        var acc = 0.0
+        for b in style?.bands ?? [] {
+            acc += b.widthOrDefault
+            if b.widthOrDefault > 0, let bc = parseHexColor(b.color) { rings.append((acc, bc)) }
+        }
+        // 押し出し(任意): 全体の外形(縁取り + 帯)を、向きへ少しずつずらして奥から重ねる。縁取りは付けず、押し出しの色だけ。
+        // ずらしの刻みは 0.75 以下(どの線幅でも隙間の縞が出ない)。影の透明レイヤーの内側なので、押し出しも影の形に含まれる。
+        if let ex = style?.extrude, ex.lengthOrDefault > 0, let ec = parseHexColor(ex.color) {
+            let len = ex.lengthOrDefault * size
+            let steps = min(256, max(1, Int((len / 0.75).rounded(.up))))
+            let a = ex.angle * .pi / 180
+            let dx = cos(a) * len, dy = -sin(a) * len  // グリフの座標は y 上向きなので、画面の向きの sin を反転する
+            ctx.setFillColor(ec); ctx.setStrokeColor(ec)
+            ctx.setLineWidth(CGFloat(size * (ow + 2 * acc) + extra))
+            for i in stride(from: steps, through: 1, by: -1) {
+                let f = Double(i) / Double(steps)
+                ctx.saveGState()
+                ctx.translateBy(x: CGFloat(dx * f), y: CGFloat(dy * f))
+                ctx.addPath(path)
+                ctx.drawPath(using: .fillStroke)
+                ctx.restoreGState()
+            }
+        }
+        for r in rings.reversed() {
+            ctx.addPath(path)
+            ctx.setLineWidth(CGFloat(size * (ow + 2 * r.acc) + extra)); ctx.setStrokeColor(r.color); ctx.strokePath()
+        }
+        ctx.addPath(path)
+        ctx.setLineWidth(CGFloat(size * ow + extra)); ctx.setStrokeColor(outline); ctx.strokePath()
+        // 内側の白線: 既定(縁取り 0.22)では 0.1。縁取りがそれより細いときは、縁取りが隠れないよう比例して細くする
+        ctx.addPath(path)
+        ctx.setLineWidth(CGFloat(size * (ow >= TextStyle.defaultOutlineWidth ? 0.1 : ow * 0.1 / TextStyle.defaultOutlineWidth) + extra)); ctx.setStrokeColor(white); ctx.strokePath()
     }
 
     /// 原点(基準線の左端)に移動済みの ctx(左上原点)へ 1 行を描く。
@@ -1356,15 +1437,7 @@ public struct Renderer {
         }
         // 疑似ボールドは輪郭を太らせる(各パスの線幅に extra を足す)
         let extra = f.syntheticBoldExtra
-        // 外縁(任意): 縁取りの外に色の帯を 1 本。線は中央に乗るので、縁取り(0.22)の外側に見える帯は size × width になる
-        if let o = style?.outer, o.widthOrDefault > 0, let oc = parseHexColor(o.color) {
-            ctx.addPath(line.path)
-            ctx.setLineWidth(CGFloat(size * (0.22 + 2 * o.widthOrDefault) + extra)); ctx.setStrokeColor(oc); ctx.strokePath()
-        }
-        ctx.addPath(line.path)
-        ctx.setLineWidth(CGFloat(size * 0.22 + extra)); ctx.setStrokeColor(outline); ctx.strokePath()
-        ctx.addPath(line.path)
-        ctx.setLineWidth(CGFloat(size * 0.1 + extra)); ctx.setStrokeColor(white); ctx.strokePath()
+        strokeOutlines(line.path, size: size, extra: extra, outline: outline, white: white, ctx: ctx, style: style)
         if let g = style?.gradient, let c1 = parseHexColor(g.color1), let c2 = parseHexColor(g.color2),
            let grad = CGGradient(colorsSpace: sRGB, colors: [c1, c2] as CFArray, locations: [0, 1]) {
             let bb = line.path.boundingBoxOfPath
@@ -1398,9 +1471,10 @@ public struct Renderer {
                               style: TextStyle? = nil, k: Double = 1) -> (image: CGImage, x: Double, y: Double, k: Double)? {
         let bb = line.path.boundingBoxOfPath
         guard !bb.isNull, !bb.isInfinite else { return nil }
-        var pad = (size * 0.22 + f.syntheticBoldExtra) / 2 + 3
-        // 外縁は最も太いストローク。ビットマップの端で切れないよう、その半分まで余白を広げる
-        if let o = style?.outer { pad = max(pad, (size * (0.22 + 2 * o.widthOrDefault) + f.syntheticBoldExtra) / 2 + 3) }
+        // 最も太いストローク(縁取り + 帯の合計)の半分まで余白を取り、ビットマップの端で切れないようにする
+        let bandTotal = (style?.bands ?? []).reduce(0) { $0 + $1.widthOrDefault }
+        var pad = (size * ((style?.outlineWidthOrDefault ?? TextStyle.defaultOutlineWidth) + 2 * bandTotal) + f.syntheticBoldExtra) / 2 + 3
+        if let ex = style?.extrude { pad += ex.lengthOrDefault * size }
         if let sh = style?.shadow, sh.opacity > 0 { pad += max(abs(sh.dx), abs(sh.dy)) + sh.blur * 2 }
         // y 下向きの局所座標(原点 = 基準線の左端)
         let minX = floor(bb.minX - pad + fx), maxX = ceil(bb.maxX + pad + fx)

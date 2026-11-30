@@ -184,13 +184,46 @@ struct TextStyleInspector: View {
             }
             .padding(.leading, 10)
         }
-        // 外縁(縁取りのさらに外に、色の帯を 1 本。二重縁取り)
-        toggle("外側の縁（二重縁取り）", isOn: st.outer != nil, name: "外縁の変更") { $0.outer = $1 ? TextStyle.Outer() : nil }
+        // 縁取りの太さ(未設定 = 従来の 0.22)
+        slider("縁取りの太さ（文字の大きさに対して）", value: st.outlineWidthOrDefault, range: TextStyle.outlineWidthRange, step: 0.01,
+               format: { String(format: "%.2f", $0) }, name: "縁取りの太さの変更") {
+            $0.outlineWidth = abs($1 - TextStyle.defaultOutlineWidth) < 0.001 ? nil : $1
+        }
+        // 外縁(縁取りのさらに外に、色の帯。1 段目 + 2 段目以降で多重縁取り)
+        toggle("外側の縁（二重縁取り）", isOn: st.outer != nil, name: "外縁の変更") { $0.outer = $1 ? TextStyle.Outer() : nil; if !$1 { $0.outers = nil } }
         if let o = st.outer {
             VStack(alignment: .leading, spacing: 6) {
                 color("縁の色", hex: o.color, name: "外縁の色の変更") { $0.outer?.color = $1 }
                 slider("太さ（文字の大きさに対して）", value: o.widthOrDefault, range: 0...TextStyle.Outer.maxWidth, step: 0.01,
                        format: { String(format: "%.2f", $0) }, name: "外縁の変更") { $0.outer?.width = $1 }
+                ForEach(Array((st.outers ?? []).enumerated()), id: \.offset) { i, ob in
+                    Divider()
+                    HStack {
+                        Text(L10n.t("\(i + 2) 段目")).font(MCDesign.Font.callout)
+                        Spacer()
+                        Button(L10n.t("削除")) { edit("外縁の段の削除") { if $0.outers?.indices.contains(i) == true { $0.outers?.remove(at: i) } } }
+                            .controlSize(.small).disabled(model.isLocked)
+                    }
+                    color("縁の色", hex: ob.color, name: "外縁の色の変更") { if $0.outers?.indices.contains(i) == true { $0.outers?[i].color = $1 } }
+                    slider("太さ（文字の大きさに対して）", value: ob.widthOrDefault, range: 0...TextStyle.Outer.maxWidth, step: 0.01,
+                           format: { String(format: "%.2f", $0) }, name: "外縁の変更") { if $0.outers?.indices.contains(i) == true { $0.outers?[i].width = $1 } }
+                }
+                if 1 + (st.outers?.count ?? 0) < 1 + TextStyle.maxOuters {
+                    Button(L10n.t("段を追加")) { edit("外縁の段の追加") { $0.outers = ($0.outers ?? []) + [TextStyle.Outer(color: "#000000", width: 0.03)] } }
+                        .controlSize(.small).disabled(model.isLocked)
+                }
+            }
+            .padding(.leading, 10)
+        }
+        // 押し出し(立体シャドウ。向きへ文字の形を重ねて、斜めに伸びる影にする)
+        toggle("押し出し（立体シャドウ）", isOn: st.extrude != nil, name: "押し出しの変更") { $0.extrude = $1 ? TextStyle.Extrude() : nil }
+        if let e = st.extrude {
+            VStack(alignment: .leading, spacing: 6) {
+                color("押し出しの色", hex: e.color, name: "押し出しの色の変更") { $0.extrude?.color = $1 }
+                slider("長さ（文字の大きさに対して）", value: e.lengthOrDefault, range: 0...TextStyle.Extrude.maxLength, step: 0.01,
+                       format: { String(format: "%.2f", $0) }, name: "押し出しの変更") { $0.extrude?.length = $1 }
+                slider("角度（°。0 = 右、90 = 下）", value: e.angle, range: -180...180, step: 1,
+                       format: { "\(Int($0.rounded()))°" }, name: "押し出しの変更") { $0.extrude?.angle = $1 }
             }
             .padding(.leading, 10)
         }
@@ -220,6 +253,7 @@ struct TextStyleInspector: View {
                 slider("左右の余白（px）", value: b.paddingX, range: 0...200, step: 1, format: Self.px, name: "箱の変更") { $0.box?.paddingX = $1 }
                 slider("上下の余白（px）", value: b.paddingY, range: 0...200, step: 1, format: Self.px, name: "箱の変更") { $0.box?.paddingY = $1 }
                 slider("角の丸み（px）", value: b.cornerRadius, range: 0...100, step: 1, format: Self.px, name: "箱の変更") { $0.box?.cornerRadius = $1 }
+                toggle("行ごとの帯（各行の文字幅に合わせる）", isOn: b.perLineOrDefault, name: "箱の変更") { $0.box?.perLine = $1 ? true : nil }
             }
             .padding(.leading, 10)
         }

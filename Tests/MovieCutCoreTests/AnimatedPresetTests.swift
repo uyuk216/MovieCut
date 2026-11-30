@@ -18,7 +18,7 @@ final class AnimatedPresetTests: XCTestCase {
         XCTAssertEqual(try preset("builtin.fadein").name, "フェードイン")
         XCTAssertEqual(try preset("builtin.typewriter").name, "タイプライター")
         XCTAssertEqual(try preset("builtin.pop").name, "ポップ")
-        XCTAssertEqual(TextStyleLibrary.builtins.count, 16)
+        XCTAssertEqual(TextStyleLibrary.builtins.count, 18)
         XCTAssertTrue(TextStyleLibrary.builtins.allSatisfy(\.isBuiltin))
     }
 
