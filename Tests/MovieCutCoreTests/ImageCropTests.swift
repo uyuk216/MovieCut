@@ -112,4 +112,27 @@ final class ImageCropTests: XCTestCase {
         XCTAssertThrowsError(try ImageCrop.export(source: src, rect: .init(x: 50, y: 50, width: 5, height: 5), format: .png, to: out))
         XCTAssertFalse(FileManager.default.fileExists(atPath: out.path), "失敗したら出力フォルダも作らない")
     }
+
+    /// 書き込みが途中で失敗しても、最終パスにも一時ファイルにも壊れたファイルを残さない(最終チェック修正B)。
+    func testWriteFailureLeavesNoFiles() throws {
+        let dir = tmpDir(); defer { try? FileManager.default.removeItem(at: dir) }
+        let src = dir.appendingPathComponent("s.png")
+        try StillExporter.writeImage(gradient(10, 10), format: .png, to: src)
+        let out = dir.appendingPathComponent("out", isDirectory: true)
+        struct Boom: Error {}
+        XCTAssertThrowsError(try ImageCrop.export(source: src, rect: .init(x: 0, y: 0, width: 5, height: 5), format: .png, to: out,
+                                                  writer: { _, _, url in try Data([1, 2, 3]).write(to: url); throw Boom() })) {
+            XCTAssertEqual($0 as? ImageCrop.CropError, .cannotWrite)
+        }
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: out.path), [], "途中までの書き込みが残らない")
+    }
+
+    func testExportDoesNotExposePartFileOnSuccess() throws {
+        let dir = tmpDir(); defer { try? FileManager.default.removeItem(at: dir) }
+        let src = dir.appendingPathComponent("s.png")
+        try StillExporter.writeImage(gradient(10, 10), format: .png, to: src)
+        let out = dir.appendingPathComponent("out", isDirectory: true)
+        let r = try ImageCrop.export(source: src, rect: .init(x: 0, y: 0, width: 5, height: 5), format: .png, to: out)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: out.path), [r.url.lastPathComponent])
+    }
 }

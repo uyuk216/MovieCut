@@ -43,3 +43,36 @@ public final class PanelPresentationGate: @unchecked Sendable {
         userInitiated && hasHostWindow && !alreadyPresenting && !environmentSuppressed
     }
 }
+
+/// パネルを付けるウィンドウの解決。AppKit は 1 つのウィンドウに同時に 1 枚しかシートを出せないため、
+/// 既にシートが付いているウィンドウへ付けようとしたパネルは順番待ちになり、シートを閉じても出てこない。
+public enum PanelHostResolver {
+    /// `host` に付いているシートの連なりをたどり、いちばん上のシート(なければ `host` 自身)を返す。
+    public static func attachTarget<W: AnyObject>(for host: W, attachedSheet: (W) -> W?) -> W {
+        var w = host
+        for _ in 0..<16 {                       // 万一の循環でも戻ってくる
+            guard let s = attachedSheet(w), s !== host else { break }
+            w = s
+        }
+        return w
+    }
+}
+
+extension PanelPresentationGate {
+    /// gate を取って `begin` でパネルを出す。出せなかった(`begin` が false)ときは必ず解放する。
+    /// `finish` は完了・中断のどちらからでも呼べ、2 回目以降は何もしない。
+    /// 提示できたら true、gate が埋まっていた/出せなかったら false。
+    public func present(begin: (_ finish: @escaping () -> Void) -> Bool) -> Bool {
+        guard let token = tryAcquire() else { return false }
+        let once = NSLock()
+        nonisolated(unsafe) var done = false
+        let finish: () -> Void = { [self] in
+            once.lock(); defer { once.unlock() }
+            guard !done else { return }
+            done = true
+            release(token)
+        }
+        guard begin(finish) else { finish(); return false }
+        return true
+    }
+}
