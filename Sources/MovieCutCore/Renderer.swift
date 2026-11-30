@@ -881,7 +881,7 @@ public struct Renderer {
         let a = pose.rotation * .pi / 180
         let bw = abs(w * cos(a)) + abs(h * sin(a)), bh = abs(w * sin(a)) + abs(h * cos(a))
         // 文字は縁が枠の外へ出る
-        let pad = c.type == .text ? (c.fontSize ?? 80) * 0.2 + (c.textStyle?.overflow ?? 0) + (c.textStyle?.lineOverflow(size: c.fontSize ?? 80) ?? 0) + (c.textAnim == nil ? 0 : (c.fontSize ?? 80) * 0.15) : 0
+        let pad = c.type == .text ? (c.fontSize ?? 80) * 0.2 + (c.textStyle?.overflow ?? 0) + (c.textStyle?.lineOverflow(size: c.fontSize ?? 80) ?? 0) * max(1, pose.scale) + (c.textAnim == nil ? 0 : (c.fontSize ?? 80) * 0.15) : 0
         return CGRect(x: pose.x * Double(project.width) - bw / 2 - pad, y: pose.y * Double(project.height) - bh / 2 - pad, width: bw + 2 * pad, height: bh + 2 * pad)
     }
 
@@ -1396,7 +1396,7 @@ public struct Renderer {
         // ずらしの刻みは 0.75 以下(どの線幅でも隙間の縞が出ない)。影の透明レイヤーの内側なので、押し出しも影の形に含まれる。
         if let ex = style?.extrude, ex.lengthOrDefault > 0, let ec = parseHexColor(ex.color) {
             let len = ex.lengthOrDefault * size
-            let steps = min(256, max(1, Int((len / 0.75).rounded(.up))))
+            let steps = min(1024, max(1, Int((len / 0.75).rounded(.up))))
             let a = ex.angle * .pi / 180
             let dx = cos(a) * len, dy = -sin(a) * len  // グリフの座標は y 上向きなので、画面の向きの sin を反転する
             ctx.setFillColor(ec); ctx.setStrokeColor(ec)

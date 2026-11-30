@@ -193,7 +193,7 @@ public enum ImageSequenceExporter {
         catch { throw ExportError.cannotCreateWriter(error) }
         let rate = project.frameRate
         let t0 = range?.start ?? 0
-        let work = Task.detached(priority: .userInitiated) { () throws -> Result in
+        let work = Task.detached(priority: .userInitiated) { try await ExportRenderThread.runCancellable { isCancelled throws -> Result in
             let renderer = Renderer(project: project, assets: assets, pluginEffectProviders: pluginEffectProviders)
             assets.beginExportMode()
             defer { assets.endExportMode() }
@@ -201,7 +201,7 @@ public enum ImageSequenceExporter {
             func cleanup() { for f in written { try? FileManager.default.removeItem(at: directory.appendingPathComponent(f)) } }
             var last = -1.0
             for i in 0..<p.frames {
-                if Task.isCancelled { cleanup(); throw CancellationError() }
+                if isCancelled() { cleanup(); throw CancellationError() }
                 let name = ImageSequenceNaming.fileName(base: base, index: i + 1, digits: p.digits, format: format)
                 do {
                     try autoreleasepool {
@@ -214,6 +214,7 @@ public enum ImageSequenceExporter {
                 if v - last >= 0.001 || i + 1 == p.frames { last = v; progress?(v) }
             }
             return Result(directory: directory, frameCount: written.count, files: written)
+        }
         }
         return try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
     }

@@ -111,9 +111,10 @@ final class TextStyleDecorationTests: XCTestCase {
         let n = st.normalized
         XCTAssertEqual(n.bands.map(\.widthOrDefault).reduce(0, +), TextStyle.maxBandTotal, accuracy: 1e-9, "帯の合計は上限で切る")
         XCTAssertEqual(n.outers?.count, TextStyle.maxOuters, "段数は上限(3)まで")
-        let w = n.outers?.map(\.width) ?? []
+        XCTAssertEqual(n.outers?.map(\.width), [0.08, 0.08, 0.08], "保存値は切り詰めない(B)")
+        let w = n.bands.dropFirst().map(\.width)
         XCTAssertEqual(w.count, 3)
-        for (got, want) in zip(w, [0.08, 0.04, 0.0]) { XCTAssertEqual(got, want, accuracy: 1e-9, "合計の上限(0.2)に合わせて、2 段目は 0.04 に縮み、3 段目は 0 になる") }
+        for (got, want) in zip(w, [0.08, 0.04, 0.0]) { XCTAssertEqual(got, want, accuracy: 1e-9, "描画の合計の上限(0.2)に合わせて、2 段目は 0.04 に縮み、3 段目は 0 になる") }
         let px = try render(textClip("I", style: st))
         let runs = colorRuns(px, row: try stemRow(px), to: 300)
         // 外側から: 背景 → 黒(縮んだ 0.04)→ 青(0.08)→ 黒(1 段目 0.08)→ 縁取り → 塗り。各帯が端で切れていない
@@ -128,7 +129,7 @@ final class TextStyleDecorationTests: XCTestCase {
         XCTAssertEqual(TextStyle().lineOverflow(size: 100), 0)
         var big = TextStyle(); big.outlineWidth = 0.4; big.outer = .init(color: "#000000", width: 0.08)
         big.outers = [.init(color: "#000000", width: 0.08), .init(color: "#000000", width: 0.04)]
-        XCTAssertEqual(big.lineOverflow(size: 100), 20, accuracy: 1e-9, "半幅 0.2 + 0.2 = 0.4 のうち、余白 0.2 を超える分")
+        XCTAssertEqual(big.lineOverflow(size: 100), 20 + 100.0 / 64, accuracy: 1e-9, "半幅 0.2 + 0.2 = 0.4 のうち、余白 0.2 を超える分 + 疑似ボールドの上限 size/64")
         var ex = TextStyle(); ex.extrude = .init(color: "#000000", angle: 45, length: 0.3)
         XCTAssertEqual(ex.lineOverflow(size: 100), 30, accuracy: 1e-9)
     }
@@ -237,6 +238,43 @@ final class TextStyleDecorationTests: XCTestCase {
         XCTAssertNil(bad.extrude); XCTAssertNil(bad.outers); XCTAssertNil(bad.outlineWidth)
         XCTAssertEqual(Set(bad.extra.keys), ["extrude", "outers", "outlineWidth"])
         XCTAssertFalse(bad.isEmpty)
+    }
+
+    // A: perLine は TextStyle 直下の boxPerLine に保存する(旧アプリの TextStyle.extra が保持する)
+    func testPerLineSurvivesOldAppSaveViaBoxPerLineKey() throws {
+        var st = TextStyle(); st.box = .init(color: "#000000", opacity: 0.8, paddingX: 10, paddingY: 3, cornerRadius: 0, perLine: true)
+        let json = String(decoding: try JSONEncoder().encode(st), as: UTF8.self)
+        XCTAssertTrue(json.contains("\"boxPerLine\""))
+        let boxJSON = try XCTUnwrap(json.range(of: "\"box\":{")).upperBound
+        XCTAssertFalse(json[boxJSON...].prefix(while: { $0 != "}" }).contains("perLine"), "箱の中には書かない")
+        // 旧アプリ相当: boxPerLine を知らない読み手は、未知キーとして extra に持ち、そのまま書き戻す
+        var old = try JSONDecoder().decode([String: JSONValue].self, from: Data(json.utf8))
+        XCTAssertEqual(old["boxPerLine"], .bool(true))
+        old["shadow"] = nil
+        let resaved = try JSONEncoder().encode(old)
+        XCTAssertEqual(try JSONDecoder().decode(TextStyle.self, from: resaved).box?.perLine, true)
+        // 箱が無いときの boxPerLine は捨てず extra へ
+        let orphan = try JSONDecoder().decode(TextStyle.self, from: Data(#"{"boxPerLine":true}"#.utf8))
+        XCTAssertNil(orphan.box); XCTAssertNotNil(orphan.extra["boxPerLine"])
+    }
+
+    // B: 合計の切り詰めは保存に残さない(描画の bands だけ)
+    func testBandTotalTrimIsNotStoredSoSliderRestores() {
+        var c = textClip("a")
+        XCTAssertTrue(TextStyleEditing.update(&c) { $0.outer = .init(color: "#000000", width: 0.04); $0.outers = [.init(color: "#111111", width: 0.08), .init(color: "#222222", width: 0.08)] })
+        XCTAssertTrue(TextStyleEditing.update(&c) { $0.outer?.width = 0.08 })
+        XCTAssertEqual(c.textStyle?.outers?[1].width, 0.08, "保存値は切り詰めない")
+        XCTAssertEqual(c.textStyle?.bands.map(\.widthOrDefault).reduce(0, +) ?? 0, TextStyle.maxBandTotal, accuracy: 1e-9, "描画だけが合計 0.2 に収める")
+        XCTAssertTrue(TextStyleEditing.update(&c) { $0.outer?.width = 0.04 })
+        XCTAssertEqual(c.textStyle?.bands.map(\.widthOrDefault), [0.04, 0.08, 0.08])
+    }
+
+    // F: outer が無く outers だけなら、先頭を outer へ繰り上げる(描画は同じ)
+    func testOutersOnlyPromotesFirstToOuter() throws {
+        let s = try JSONDecoder().decode(TextStyle.self, from: Data(##"{"outers":[{"color":"#111111","width":0.03},{"color":"#222222","width":0.02}]}"##.utf8))
+        let n = s.normalized
+        XCTAssertEqual(n.outer?.color, "#111111"); XCTAssertEqual(n.outers?.count, 1)
+        XCTAssertEqual(n.bands, s.bands)
     }
 
     func testNewFieldsAreClampedAndMakeStyleNonEmpty() throws {

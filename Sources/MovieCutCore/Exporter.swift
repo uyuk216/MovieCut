@@ -438,7 +438,7 @@ public final class Exporter {
 /// GCD キューのスレッドは 512KB で、入れ子上限(`CompoundEditing.maxDepth` = 8)の複合クリップ/シーンは描画で溢れる。
 /// スタックは仮想確保で、触ったページ分しか物理メモリを使わない。呼び出しは `requestMediaDataWhenReady` の
 /// バッチ単位(1コマごとではない)なので、スレッド生成のコストは無視できる。
-enum ExportRenderThread {
+public enum ExportRenderThread {
     /// 深さ 8 のデバッグビルドの実測は 1MB 不足・4MB で通過。エフェクト等の余裕を見て 16 倍以上の 64MB。
     static let stackSize = 64 * 1024 * 1024
 
@@ -453,7 +453,22 @@ enum ExportRenderThread {
         }
     }
 
-    static func runSync(_ body: @escaping () -> Void) {
+    /// `run` に、呼び出し元タスクのキャンセルを `isCancelled()` で読める版(専用スレッドでは `Task.isCancelled` が使えないため)。
+    static func runCancellable<T>(_ body: @escaping (_ isCancelled: @Sendable () -> Bool) throws -> T) async throws -> T {
+        let flag = CancelFlag()
+        return try await withTaskCancellationHandler {
+            try await run { try body { flag.isSet } }
+        } onCancel: { flag.set() }
+    }
+
+    private final class CancelFlag: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value = false
+        var isSet: Bool { lock.lock(); defer { lock.unlock() }; return value }
+        func set() { lock.lock(); value = true; lock.unlock() }
+    }
+
+    public static func runSync(_ body: @escaping () -> Void) {
         nonisolated(unsafe) let work = body
         let done = DispatchSemaphore(value: 0)
         let t = Thread { work(); done.signal() }

@@ -96,7 +96,8 @@ final class PreviewCoordinator {
         let start = !running
         running = true
         lock.unlock()
-        if start { queue.async { [weak self] in self?.loop() } }
+        // 描画は大きいスタックの専用スレッドで(GCD の 512KB だと、入れ子の深い複合クリップで溢れる)
+        if start { queue.async { [weak self] in ExportRenderThread.runSync { self?.loop() } } }
     }
 
     private func loop() {

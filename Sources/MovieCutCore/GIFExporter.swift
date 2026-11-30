@@ -91,7 +91,7 @@ public enum GIFExporter {
         let part = url.deletingLastPathComponent().appendingPathComponent(".moviecut-\(UUID().uuidString).gif.part")
         let scaled = project.width == p.width ? project : project.scaledForResolution(newWidth: p.width, newHeight: p.height)
 
-        let work = Task.detached(priority: .userInitiated) { () throws -> Result in
+        let work = Task.detached(priority: .userInitiated) { try await ExportRenderThread.runCancellable { isCancelled throws -> Result in
             // ImageIO は途中の書きかけを `part` の隣(名前に印が付く)に置くことがあるので、同じ名前で始まるものを全部消す
             func cleanup() { ImageIOPartFiles.remove(part) }
             let renderer = Renderer(project: scaled, assets: assets, pluginEffectProviders: pluginEffectProviders)
@@ -106,18 +106,18 @@ public enum GIFExporter {
             defer { assets.endExportMode() }
             var last = -1.0
             for i in 0..<p.frames {
-                if Task.isCancelled { cleanup(); throw CancellationError() }
+                if isCancelled() { cleanup(); throw CancellationError() }
                 let frame: CGImage? = autoreleasepool { renderer.renderImage(t: t0 + Double(i) / fps) }
                 guard let img = frame else { cleanup(); throw ExportError.pixelBufferFailed(-1) }
                 CGImageDestinationAddImage(dest, img, [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFDelayTime: p.frameDelay(at: i)]] as CFDictionary)
                 let v = Double(i + 1) / Double(p.frames)
                 if v - last >= 0.001 || i + 1 == p.frames { last = v; progress?(v) }
             }
-            if Task.isCancelled { cleanup(); throw CancellationError() }
+            if isCancelled() { cleanup(); throw CancellationError() }
             guard CGImageDestinationFinalize(dest) else { throw ExportError.writerFailed(nil) }
             }
             do { try write() } catch { cleanup(); throw error }
-            if Task.isCancelled { cleanup(); throw CancellationError() }
+            if isCancelled() { cleanup(); throw CancellationError() }
             do {
                 try? FileManager.default.removeItem(at: url)
                 try FileManager.default.moveItem(at: part, to: url)
@@ -127,6 +127,7 @@ public enum GIFExporter {
             }
             let bytes = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
             return Result(url: url, frameCount: p.frames, width: p.width, height: p.height, bytes: bytes)
+        }
         }
         return try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
     }

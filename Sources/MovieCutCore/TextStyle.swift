@@ -58,7 +58,7 @@ public struct TextStyle: Codable, Equatable, Sendable {
             var c = encoder.container(keyedBy: AnyKey.self)
             try c.encode(color, forKey: AnyKey("color")); try c.encode(opacity, forKey: AnyKey("opacity"))
             try c.encode(paddingX, forKey: AnyKey("paddingX")); try c.encode(paddingY, forKey: AnyKey("paddingY")); try c.encode(cornerRadius, forKey: AnyKey("cornerRadius"))
-            try c.encodeIfPresent(perLine, forKey: AnyKey("perLine"))
+            // perLine は入れ子の中へ書かない(旧アプリは Box の未知キーを捨てるため)。TextStyle 直下の `boxPerLine` に書く。
         }
         public var perLineOrDefault: Bool { perLine ?? false }
         public var normalized: Box {
@@ -231,7 +231,7 @@ public struct TextStyle: Codable, Equatable, Sendable {
     public var vertical: Bool?
     public var extra: [String: JSONValue] = [:]
 
-    static let knownKeys: Set<String> = ["shadow", "box", "gradient", "outer", "outers", "outlineWidth", "extrude", "letterSpacing", "lineHeight", "align", "bold", "weight", "italic", "highlight", "vertical"]
+    static let knownKeys: Set<String> = ["shadow", "box", "gradient", "outer", "outers", "outlineWidth", "extrude", "boxPerLine", "letterSpacing", "lineHeight", "align", "bold", "weight", "italic", "highlight", "vertical"]
     public static let defaultLineHeight = 1.2
     /// 縁取りの太さの既定(従来の固定値)。
     public static let defaultOutlineWidth = 0.22
@@ -259,6 +259,10 @@ public struct TextStyle: Codable, Equatable, Sendable {
         highlight = l.value("highlight")
         vertical = l.bool("vertical")
         extra = l.extra()
+        // 行ごとの帯は TextStyle 直下の `boxPerLine` に保存する(箱の中のキーは旧アプリで消えるため)。
+        if let raw: JSONValue = l.value("boxPerLine"), raw != .null {
+            if let on = l.bool("boxPerLine"), box != nil { if on { box?.perLine = true } } else { extra["boxPerLine"] = raw }
+        }
         // 読めなかった項目は捨てずに、そのまま書き戻す
         for key in ["shadow", "box", "gradient", "outer", "outers", "outlineWidth", "extrude", "letterSpacing", "lineHeight", "align", "bold", "weight", "italic", "highlight", "vertical"] {
             guard let raw: JSONValue = l.value(key), raw != .null else { continue }
@@ -294,6 +298,7 @@ public struct TextStyle: Codable, Equatable, Sendable {
         try c.encodeIfPresent(outers, forKey: AnyKey("outers"))
         try c.encodeIfPresent(outlineWidth, forKey: AnyKey("outlineWidth"))
         try c.encodeIfPresent(extrude, forKey: AnyKey("extrude"))
+        if box?.perLine == true { try c.encode(true, forKey: AnyKey("boxPerLine")) }
         try c.encodeIfPresent(letterSpacing, forKey: AnyKey("letterSpacing"))
         try c.encodeIfPresent(lineHeight, forKey: AnyKey("lineHeight"))
         try c.encodeIfPresent(align, forKey: AnyKey("align"))
@@ -356,7 +361,12 @@ public struct TextStyle: Codable, Equatable, Sendable {
     public var normalized: TextStyle {
         var s = self
         s.shadow = shadow?.normalized; s.box = box?.normalized; s.gradient = gradient?.normalized; s.outer = outer?.normalized
-        if outers != nil { let t = trimmedOuters; s.outers = t.isEmpty ? nil : t }
+        // 段数と各段の範囲だけ収める(合計の切り詰めは描画 `bands` だけ。ここで切ると、スライダーを戻しても戻らない)
+        if outers != nil {
+            var list = Array(outers!.prefix(Self.maxOuters)).map { $0.normalized }
+            if s.outer == nil, !list.isEmpty { s.outer = list.removeFirst() }  // outer が無く outers だけ: 先頭を 1 段目へ
+            s.outers = list.isEmpty ? nil : list
+        }
         s.extrude = extrude?.normalized
         if let w = outlineWidth { s.outlineWidth = Self.clamp(w, Self.outlineWidthRange, Self.defaultOutlineWidth) }
         if let v = letterSpacing { s.letterSpacing = Self.clamp(v, -50...200, 0) }
@@ -379,7 +389,9 @@ public struct TextStyle: Codable, Equatable, Sendable {
     /// 文字の大きさ `size` に対して、縁取り・外縁の帯・押し出しが、文字の枠の余白(大きさの 0.2)を超えてはみ出す分(px)。
     /// 既定の縁取り + 外縁 1 段(最大 0.19)は余白に収まるので 0。エフェクトの作業範囲の余白へ足す。
     public func lineOverflow(size: Double) -> Double {
-        let half = size * (outlineWidthOrDefault / 2 + bands.reduce(0) { $0 + $1.widthOrDefault })
+        var half = size * (outlineWidthOrDefault / 2 + bands.reduce(0) { $0 + $1.widthOrDefault })
+        // 疑似ボールドの extra/2(大きさの 1/64 まで。フォントが取れないので上限で見積もる)。新項目があるときだけ足し、従来の作業範囲は変えない
+        if outlineWidth != nil || outers != nil || extrude != nil { half += size / 64 }
         return max(0, half - size * 0.2) + (extrude?.lengthOrDefault ?? 0) * size
     }
 }

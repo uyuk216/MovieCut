@@ -103,7 +103,7 @@ public enum PngWavExporter {
         let t0 = range?.start ?? 0
         let loudness = options.loudness
 
-        let work = Task.detached(priority: .userInitiated) { () throws -> Result in
+        let work = Task.detached(priority: .userInitiated) { try await ExportRenderThread.runCancellable { isCancelled throws -> Result in
             var written: [String] = []
             let wavURL = directory.appendingPathComponent(p.wavFileName)
             // F-5: この回に WAV を作ったか(.part の置き換えまで進んだか)と、変換途中の .part の場所。
@@ -129,7 +129,7 @@ public enum PngWavExporter {
                 assets.beginExportMode()
                 var last = -1.0
                 for i in 0..<p.frameCount {
-                    if Task.isCancelled { throw CancellationError() }
+                    if isCancelled() { throw CancellationError() }
                     let name = fileName(base: options.base, index: i + 1, digits: p.digits)
                     try autoreleasepool {
                         guard let img = renderer.renderImage(t: t0 + rate.time(ofFrame: i)) else { throw ExportError.pixelBufferFailed(-1) }
@@ -140,7 +140,7 @@ public enum PngWavExporter {
                     if v - last >= 0.001 || i + 1 == p.frameCount { last = v; progress?(v) }
                 }
                 assets.endExportMode()
-                if Task.isCancelled { throw CancellationError() }
+                if isCancelled() { throw CancellationError() }
 
                 // 音声: 既存ミックス経路 → (任意でラウドネス正規化) → WAV 16 ビット
                 let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("moviecut-pngwav-\(UUID().uuidString)")
@@ -157,7 +157,7 @@ public enum PngWavExporter {
                     FileHandle.standardError.write(Data((LoudnessNormalization.logLine(res.plan, settings: loudness) + "\n").utf8))
                     if let applied = res.outputURL { audioURL = applied }
                 }
-                if Task.isCancelled { throw CancellationError() }
+                if isCancelled() { throw CancellationError() }
                 let partWav = directory.appendingPathComponent(".moviecut-\(UUID().uuidString).wav.part")
                 wavPartURL = partWav
                 do {
@@ -173,7 +173,7 @@ public enum PngWavExporter {
                 }
                 progress?(1.0)
                 // WAV を作った直後にキャンセルされていたら、その回のファイル一式を残さない(cleanup 側で消える)。
-                if Task.isCancelled { throw CancellationError() }
+                if isCancelled() { throw CancellationError() }
                 let info = try WavFileWriter.info(of: wavURL)
                 return Result(directory: directory, frameCount: written.count, files: written,
                               wavURL: wavURL, wavDuration: info.duration, hasAudio: mix.sourceCount > 0)
@@ -182,6 +182,7 @@ public enum PngWavExporter {
                 cleanup()
                 throw error
             }
+        }
         }
         return try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
     }
