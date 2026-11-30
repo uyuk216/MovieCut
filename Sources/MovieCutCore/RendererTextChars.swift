@@ -169,7 +169,7 @@ extension Renderer {
             ctx.translateBy(x: CGFloat(x), y: CGFloat(y)); ctx.scaleBy(x: CGFloat(scale), y: CGFloat(scale)); ctx.translateBy(x: CGFloat(-x), y: CGFloat(-y))
         }
         let animating = moving || charAnim != nil
-        drawText(text, x: x, y: y, size: size, color: "#ffffff", font: c.fontOrDefault, outline: outline, ctx: ctx, cacheable: !animating, style: style, visible: visible, charAnim: charAnim, ruby: c.ruby)
+        drawText(text, x: x, y: y, size: size, color: "#ffffff", font: c.fontOrDefault, outline: outline, ctx: ctx, cacheable: !animating, style: style, visible: visible, charAnim: charAnim, ruby: c.ruby, charDecor: c.charDecor)
         ctx.restoreGState()
     }
 }

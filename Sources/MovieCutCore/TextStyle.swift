@@ -164,6 +164,39 @@ public struct TextStyle: Codable, Equatable, Sendable {
         }
     }
 
+    /// 中点ストレッチ(装飾文字 第2弾)。基準点(`anchorX` / `anchorY`、文字の枠に対する割合、画面の向きで 0 = 左/上)から
+    /// の距離に応じて字形を放射状に伸ばす変形。強さが正で外へ伸び、負で内へ縮む。0 = 変形しない。
+    /// 【仮コード】統括の下書き。Claude Code のレビューを経るまで本番扱いしないこと。
+    public struct Stretch: Codable, Equatable, Sendable {
+        public static let defaultAnchor = 0.5
+        public static let defaultStrength = 0.3
+        public var anchorX: Double = 0.5
+        public var anchorY: Double = 0.5
+        public var strength: Double = 0.3
+        public init() {}
+        public init(anchorX: Double = 0.5, anchorY: Double = 0.5, strength: Double = 0.3) {
+            self.anchorX = anchorX; self.anchorY = anchorY; self.strength = strength
+        }
+        public init(from decoder: Decoder) throws {
+            let l = Lenient(c: try decoder.container(keyedBy: AnyKey.self), known: [])
+            self.init(anchorX: l.double("anchorX") ?? Self.defaultAnchor, anchorY: l.double("anchorY") ?? Self.defaultAnchor, strength: l.double("strength") ?? Self.defaultStrength)
+            self = normalized
+        }
+        public func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: AnyKey.self)
+            try c.encode(anchorX, forKey: AnyKey("anchorX")); try c.encode(anchorY, forKey: AnyKey("anchorY")); try c.encode(strength, forKey: AnyKey("strength"))
+        }
+        /// 描くときの強さ(範囲に収めた値)。
+        public var strengthOrDefault: Double { TextStyle.clamp(strength, -1...1, Self.defaultStrength) }
+        public var normalized: Stretch {
+            var s = self
+            s.anchorX = TextStyle.clamp(anchorX, 0...1, Self.defaultAnchor)
+            s.anchorY = TextStyle.clamp(anchorY, 0...1, Self.defaultAnchor)
+            s.strength = strengthOrDefault
+            return s
+        }
+    }
+
     public enum Align: String, CaseIterable, Sendable {
         case left, center, right
         public var label: String { switch self { case .left: return "左"; case .center: return "中央"; case .right: return "右" } }
@@ -212,6 +245,8 @@ public struct TextStyle: Codable, Equatable, Sendable {
     public var outlineWidth: Double?
     /// 押し出し(立体シャドウ)。未設定 = なし。
     public var extrude: Extrude?
+    /// 中点ストレッチ(基準点へ向けて字形を伸ばす変形)。未設定 = なし。
+    public var stretch: Stretch?
     /// 字間(px)。未設定 = 0。
     public var letterSpacing: Double?
     /// 行間(文字の大きさに対する倍率)。未設定 = 1.2。
@@ -231,7 +266,7 @@ public struct TextStyle: Codable, Equatable, Sendable {
     public var vertical: Bool?
     public var extra: [String: JSONValue] = [:]
 
-    static let knownKeys: Set<String> = ["shadow", "box", "gradient", "outer", "outers", "outlineWidth", "extrude", "boxPerLine", "letterSpacing", "lineHeight", "align", "bold", "weight", "italic", "highlight", "vertical"]
+    static let knownKeys: Set<String> = ["shadow", "box", "gradient", "outer", "outers", "outlineWidth", "extrude", "boxPerLine", "stretch", "letterSpacing", "lineHeight", "align", "bold", "weight", "italic", "highlight", "vertical"]
     public static let defaultLineHeight = 1.2
     /// 縁取りの太さの既定(従来の固定値)。
     public static let defaultOutlineWidth = 0.22
@@ -253,7 +288,7 @@ public struct TextStyle: Codable, Equatable, Sendable {
     public init(from decoder: Decoder) throws {
         let l = Lenient(c: try decoder.container(keyedBy: AnyKey.self), known: Self.knownKeys)
         shadow = l.value("shadow"); box = l.value("box"); gradient = l.value("gradient"); outer = l.value("outer")
-        outers = l.value("outers"); outlineWidth = l.double("outlineWidth"); extrude = l.value("extrude")
+        outers = l.value("outers"); outlineWidth = l.double("outlineWidth"); extrude = l.value("extrude"); stretch = l.value("stretch")
         letterSpacing = l.double("letterSpacing"); lineHeight = l.double("lineHeight"); align = l.string("align")
         bold = l.bool("bold"); weight = l.string("weight"); italic = l.bool("italic")
         highlight = l.value("highlight")
@@ -264,7 +299,7 @@ public struct TextStyle: Codable, Equatable, Sendable {
             if let on = l.bool("boxPerLine"), box != nil { if on { box?.perLine = true } } else { extra["boxPerLine"] = raw }
         }
         // 読めなかった項目は捨てずに、そのまま書き戻す
-        for key in ["shadow", "box", "gradient", "outer", "outers", "outlineWidth", "extrude", "letterSpacing", "lineHeight", "align", "bold", "weight", "italic", "highlight", "vertical"] {
+        for key in ["shadow", "box", "gradient", "outer", "outers", "outlineWidth", "extrude", "stretch", "letterSpacing", "lineHeight", "align", "bold", "weight", "italic", "highlight", "vertical"] {
             guard let raw: JSONValue = l.value(key), raw != .null else { continue }
             let ok: Bool
             switch key {
@@ -275,6 +310,7 @@ public struct TextStyle: Codable, Equatable, Sendable {
             case "outers": ok = outers != nil
             case "outlineWidth": ok = outlineWidth != nil
             case "extrude": ok = extrude != nil
+            case "stretch": ok = stretch != nil
             case "letterSpacing": ok = letterSpacing != nil
             case "lineHeight": ok = lineHeight != nil
             case "align": ok = align != nil
@@ -299,6 +335,7 @@ public struct TextStyle: Codable, Equatable, Sendable {
         try c.encodeIfPresent(outlineWidth, forKey: AnyKey("outlineWidth"))
         try c.encodeIfPresent(extrude, forKey: AnyKey("extrude"))
         if box?.perLine == true { try c.encode(true, forKey: AnyKey("boxPerLine")) }
+        try c.encodeIfPresent(stretch, forKey: AnyKey("stretch"))
         try c.encodeIfPresent(letterSpacing, forKey: AnyKey("letterSpacing"))
         try c.encodeIfPresent(lineHeight, forKey: AnyKey("lineHeight"))
         try c.encodeIfPresent(align, forKey: AnyKey("align"))
@@ -311,7 +348,7 @@ public struct TextStyle: Codable, Equatable, Sendable {
 
     /// 何も設定していない(知らない項目も無い)。
     public var isEmpty: Bool {
-        shadow == nil && box == nil && gradient == nil && outer == nil && outers == nil && outlineWidth == nil && extrude == nil && letterSpacing == nil && lineHeight == nil && align == nil && bold == nil && weight == nil && italic == nil && highlight == nil && vertical == nil && extra.isEmpty
+        shadow == nil && box == nil && gradient == nil && outer == nil && outers == nil && outlineWidth == nil && extrude == nil && stretch == nil && letterSpacing == nil && lineHeight == nil && align == nil && bold == nil && weight == nil && italic == nil && highlight == nil && vertical == nil && extra.isEmpty
     }
 
     public var letterSpacingOrDefault: Double { Self.clamp(letterSpacing ?? 0, -50...200, 0) }
@@ -341,7 +378,7 @@ public struct TextStyle: Codable, Equatable, Sendable {
 
     /// 1 行の画素(影・グラデーション・字形)に関わる設定がある(行のビットマップを別の道で作る)。箱・揃え・行間は行の絵に関係しない。
     var affectsLine: Bool {
-        (shadow?.opacity ?? 0) > 0 || gradient != nil || outer != nil || outers != nil || outlineWidth != nil || extrude != nil || letterSpacingOrDefault != 0 || italicOrDefault || !boldOrDefault || weightValue != nil
+        (shadow?.opacity ?? 0) > 0 || gradient != nil || outer != nil || outers != nil || outlineWidth != nil || extrude != nil || (stretch?.strengthOrDefault ?? 0) != 0 || letterSpacingOrDefault != 0 || italicOrDefault || !boldOrDefault || weightValue != nil
     }
 
     /// 行のビットマップのキャッシュ鍵に足す文字列(`affectsLine` に関わる項目だけ)。
@@ -353,6 +390,7 @@ public struct TextStyle: Codable, Equatable, Sendable {
         if outers != nil { s += "|O" + trimmedOuters.map { "\($0.color),\($0.widthOrDefault)" }.joined(separator: ";") }
         if outlineWidth != nil { s += "|W\(outlineWidthOrDefault)" }
         if let e = extrude { s += "|x\(e.color),\(e.angle),\(e.lengthOrDefault)" }
+        if let t = stretch, t.strengthOrDefault != 0 { s += "|t\(t.anchorX),\(t.anchorY),\(t.strengthOrDefault)" }
         if let w = weightValue { s += "|w\(w.rawValue)" }
         return s
     }
@@ -368,6 +406,7 @@ public struct TextStyle: Codable, Equatable, Sendable {
             s.outers = list.isEmpty ? nil : list
         }
         s.extrude = extrude?.normalized
+        s.stretch = stretch?.normalized
         if let w = outlineWidth { s.outlineWidth = Self.clamp(w, Self.outlineWidthRange, Self.defaultOutlineWidth) }
         if let v = letterSpacing { s.letterSpacing = Self.clamp(v, -50...200, 0) }
         if let v = lineHeight { s.lineHeight = Self.clamp(v, 0.6...3, Self.defaultLineHeight) }

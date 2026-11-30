@@ -748,7 +748,7 @@ public struct Renderer {
             if pose.isPlain(c) {
                 let plainCacheable = !geometryAnimated && !pose.transitionMoves && !animating && (pose.opacity >= 1 || blurred)
                 drawText(shown, x: pose.x * W, y: pose.y * H, size: size, color: c.colorOrDefault, font: c.fontOrDefault, outline: c.outlineOrDefault, ctx: ctx,
-                         cacheable: plainCacheable, style: style, visible: visible, charAnim: charAnim, ruby: c.ruby)
+                         cacheable: plainCacheable, style: style, visible: visible, charAnim: charAnim, ruby: c.ruby, charDecor: c.charDecor)
                 if let n = hlVisible, n > 0, let hl = style?.highlight {
                     drawText(shown, x: pose.x * W, y: pose.y * H, size: size, color: hl.colorOrDefault, font: c.fontOrDefault, outline: c.outlineOrDefault, ctx: ctx,
                              cacheable: plainCacheable, style: hlStyle, visible: n)
@@ -765,7 +765,7 @@ public struct Renderer {
                     ox = -(crop.l - crop.r) / 2 * box.width
                     oy = -(crop.t - crop.b) / 2 * box.height
                 }
-                drawText(shown, x: ox, y: oy, size: size, color: c.colorOrDefault, font: c.fontOrDefault, outline: c.outlineOrDefault, ctx: ctx, cacheable: false, style: style, visible: visible, charAnim: charAnim, ruby: c.ruby)
+                drawText(shown, x: ox, y: oy, size: size, color: c.colorOrDefault, font: c.fontOrDefault, outline: c.outlineOrDefault, ctx: ctx, cacheable: false, style: style, visible: visible, charAnim: charAnim, ruby: c.ruby, charDecor: c.charDecor)
                 if let n = hlVisible, n > 0, let hl = style?.highlight {
                     drawText(shown, x: ox, y: oy, size: size, color: hl.colorOrDefault, font: c.fontOrDefault, outline: c.outlineOrDefault, ctx: ctx, cacheable: false, style: hlStyle, visible: n)
                 }
@@ -1185,7 +1185,7 @@ public struct Renderer {
     }
 
     func drawText(_ text: String, x: Double, y: Double, size: Double, color: String, font: String, outline: String, ctx: CGContext, cacheable: Bool = true,
-                  style: TextStyle? = nil, visible: Int? = nil, charAnim: CharAnimSpec? = nil, ruby: [RubySpan] = []) {
+                  style: TextStyle? = nil, visible: Int? = nil, charAnim: CharAnimSpec? = nil, ruby: [RubySpan] = [], charDecor: [CharStyleSpan] = []) {
         guard size > 0 else { return }
         // 文字制御タグ(装飾タグ)があるときだけ、タグ用の経路で描く。タグが無い文は従来どおり。
         if TextMarkup.mightContainTags(text) {
@@ -1204,6 +1204,15 @@ public struct Renderer {
         if (style?.verticalOrDefault ?? false) || charAnim != nil {
             drawTextChars(text, x: x, y: y, size: size, color: color, font: font, outline: outline, ctx: ctx, cacheable: cacheable, style: style, visible: visible, charAnim: charAnim)
             return
+        }
+        // 文字ごとの装飾スパン(色・回転・拡大・傾け)が付いているときは、文字ごとに描く別の道(第2弾・仮コード)。
+        // タグ付き・縦書き・文字アニメのときは上ですでに振り分け済みで、ここには来ない(ルビと同じ制限)。
+        if !charDecor.isEmpty {
+            let resolved = CharDecor.resolve(charDecor, in: text)
+            if !resolved.isEmpty {
+                drawTextDecor(text, x: x, y: y, size: size, color: color, font: font, outline: outline, ctx: ctx, style: style, visible: visible, resolved: resolved)
+                return
+            }
         }
         let lines = text.components(separatedBy: "\n")
         let fillC = parseHexColor(color) ?? parseHexColor("#ffffff")!
@@ -1227,6 +1236,13 @@ public struct Renderer {
             }
             let yy = y + (Double(i) - Double(lines.count - 1) / 2) * pitch
             let line = shown == ln ? full[i] : TextCache.layout(f, font: font, line: shown, spacing: spacing, italic: italic)
+            // 中点ストレッチ(第2弾・仮コード): 行の輪郭そのものを変形する。基準点は行の枠に対する割合(行ごとの近似。
+            // 複数行でブロック全体を基準にするのは本実装で要検討)。幅(配置)は変えない。
+            let lineD: (path: CGPath, width: Double)
+            if let st = style?.stretch, st.strengthOrDefault != 0, !line.path.isEmpty {
+                let fr = TextDeform.stretchFrame(line.path, anchorX: st.anchorX, anchorY: st.anchorY)
+                lineD = (TextDeform.stretch(line.path, anchor: fr.anchor, strength: st.strengthOrDefault, radius: fr.radius), line.width)
+            } else { lineD = line }
             // textBaseline = middle: 基準線は (ascent - descent) / 2 だけ下
             let baseline = yy + (f.ascent - f.descent) / 2
             let ox: Double
@@ -1248,7 +1264,7 @@ public struct Renderer {
                 }
             }
             if lineStyled, let st = style {
-                if line.path.isEmpty {
+                if lineD.path.isEmpty {
                     // 絵文字だけの行は輪郭が無い。装飾は付かないが、絵文字そのものは描く
                     if shown.unicodeScalars.contains(where: { $0.properties.isEmojiPresentation }) {
                         Renderer.drawColorGlyphs(shown, f: f, spacing: spacing, italic: italic, x: ox, baseline: baseline, ctx: ctx)
@@ -1258,7 +1274,7 @@ public struct Renderer {
                 let ix = floor(ox), iy = floor(baseline)
                 let fx = ox - ix, fy = baseline - iy
                 let k = cacheable ? 1.0 : min(4, max(1, Double(hypot(ctx.ctm.a, ctx.ctm.b))))
-                let build = { Renderer.rasterizeLine(line, f, size: size, fill: fillC, outline: outC, fx: fx, fy: fy, style: st, k: k) }
+                let build = { Renderer.rasterizeLine(lineD, f, size: size, fill: fillC, outline: outC, fx: fx, fy: fy, style: st, k: k) }
                 let key = "\(font)|\(size)|\(shown)|\(color)|\(outline)|\(fx)|\(fy)|\(st.lineKey)"
                 if let bm = cacheable ? TextCache.bitmap(key: key, build: build) : build() {
                     drawCG(ctx, bm.image, CGRect(x: ix + bm.x, y: iy + bm.y, width: Double(bm.image.width) / bm.k, height: Double(bm.image.height) / bm.k))
@@ -1266,11 +1282,11 @@ public struct Renderer {
                 drawEmojiRuns()
                 continue
             }
-            if cacheable, !line.path.isEmpty {
+            if cacheable, !lineD.path.isEmpty {
                 let ix = floor(ox), iy = floor(baseline)
                 let fx = ox - ix, fy = baseline - iy
                 let key = "\(font)|\(size)|\(shown)|\(color)|\(outline)|\(fx)|\(fy)"
-                if let bm = TextCache.bitmap(key: key, build: { Renderer.rasterizeLine(line, f, size: size, fill: fillC, outline: outC, fx: fx, fy: fy) }) {
+                if let bm = TextCache.bitmap(key: key, build: { Renderer.rasterizeLine(lineD, f, size: size, fill: fillC, outline: outC, fx: fx, fy: fy) }) {
                     drawCG(ctx, bm.image, CGRect(x: ix + bm.x, y: iy + bm.y, width: Double(bm.image.width), height: Double(bm.image.height)))
                     drawEmojiRuns()
                     continue
@@ -1283,7 +1299,7 @@ public struct Renderer {
             }
             ctx.saveGState()
             ctx.translateBy(x: CGFloat(ox), y: CGFloat(baseline))
-            Renderer.paintLine(line, f, size: size, fill: fillC, outline: outC, ctx: ctx, style: style)
+            Renderer.paintLine(lineD, f, size: size, fill: fillC, outline: outC, ctx: ctx, style: style)
             ctx.restoreGState()
             drawEmojiRuns()
         }
@@ -1382,7 +1398,8 @@ public struct Renderer {
     /// 縁取りまわりのストローク(押し出し → 外縁の帯 → 縁取り → 内側の白線)。`paintLine` の中で、ctx は y 上向き(グリフの座標)。
     /// 呼び出し元のフレームを増やさないよう、別関数にしている(デバッグビルドでスタックの深い描画に備える)。
     @inline(never)
-    private static func strokeOutlines(_ path: CGPath, size: Double, extra: Double, outline: CGColor, white: CGColor, ctx: CGContext, style: TextStyle?) {
+    static func strokeOutlines(_ path: CGPath, size: Double, extra: Double, outline: CGColor, white: CGColor, ctx: CGContext, style: TextStyle?) {
+        // 装飾文字 第2弾(仮コード): 文字ごとの描画(RendererTextDecor)からも使うため internal にしている
         // 縁取りの太さ(大きさに対する線の全幅。既定 0.22)と、その外の帯(多重縁取り。内側から並ぶ)
         let ow = style?.outlineWidthOrDefault ?? TextStyle.defaultOutlineWidth
         // 帯 i の外側の端までの累積(線は輪郭の中央に乗るので、線幅 = 内側の線幅 + 2 × 累積の帯の太さ)
