@@ -181,10 +181,11 @@ public final class Exporter {
         let mix: AudioMixer.MixResult
         do {
             nonisolated(unsafe) let vst3 = self.vst3Provider   // 専用キューの中だけで使う(プロバイダはスレッドをまたがない)
-            mix = try await Task.detached { () throws -> AudioMixer.MixResult in
+            // 複合クリップの展開(CompoundEditing.flatten)も入れ子の深さぶん再帰するので、大きいスタックのスレッドで回す
+            mix = try await ExportRenderThread.run { () throws -> AudioMixer.MixResult in
                 if surround { return try AudioMixer.mixdownSurround51(project: proj, to: mixURL, range: self.range, vst3Provider: vst3) }
                 return try AudioMixer.mixdownDetailed(project: proj, to: mixURL, range: self.range, vst3Provider: vst3)
-            }.value
+            }
         } catch {
             if error is CancellationError { throw error }
             throw ExportError.audioMixFailed(error)
@@ -333,6 +334,9 @@ public final class Exporter {
         nonisolated(unsafe) var pixelPool: CVPixelBufferPool?  // 同上(毎コマ adaptor から取ると VideoToolbox のロックを待つので 1 回だけ)
         group.enter()
         vInput.requestMediaDataWhenReady(on: vQueue) {
+            // GCD のワーカーのスタックは 512KB しかなく、入れ子の深い複合クリップ/シーンの描画で溢れる(SIGBUS)。
+            // 描画ループは大きいスタックの専用スレッドで回し、このブロックはその完了を待つだけにする。
+            ExportRenderThread.runSync {
             if vDone { return }
             func finish() { vDone = true; vInput.markAsFinished(); group.leave() }
             while vInput.isReadyForMoreMediaData {
@@ -359,6 +363,7 @@ public final class Exporter {
                 nextFrame += 1
                 let p = Double(nextFrame) / Double(N)
                 if p - lastReported >= 0.001 || nextFrame == N { lastReported = p; progress?(p) }
+            }
             }
         }
 
@@ -425,5 +430,36 @@ public final class Exporter {
             throw ExportError.writerFailed(e)
         }
         progress?(1.0)
+    }
+}
+
+
+/// 書き出しの描画ループ用に、大きいスタックの専用スレッドでブロックを同期実行する。
+/// GCD キューのスレッドは 512KB で、入れ子上限(`CompoundEditing.maxDepth` = 8)の複合クリップ/シーンは描画で溢れる。
+/// スタックは仮想確保で、触ったページ分しか物理メモリを使わない。呼び出しは `requestMediaDataWhenReady` の
+/// バッチ単位(1コマごとではない)なので、スレッド生成のコストは無視できる。
+enum ExportRenderThread {
+    /// 深さ 8 のデバッグビルドの実測は 1MB 不足・4MB で通過。エフェクト等の余裕を見て 16 倍以上の 64MB。
+    static let stackSize = 64 * 1024 * 1024
+
+    /// 同じスレッドで非同期に実行する版(協調スレッドプールの 512KB スタックを避けたい処理用)。
+    static func run<T>(_ body: @escaping () throws -> T) async throws -> T {
+        nonisolated(unsafe) let work = body
+        return try await withCheckedThrowingContinuation { (c: CheckedContinuation<T, Error>) in
+            let t = Thread { c.resume(with: Result { try work() }) }
+            t.name = "moviecut.export.render"
+            t.stackSize = stackSize
+            t.start()
+        }
+    }
+
+    static func runSync(_ body: @escaping () -> Void) {
+        nonisolated(unsafe) let work = body
+        let done = DispatchSemaphore(value: 0)
+        let t = Thread { work(); done.signal() }
+        t.name = "moviecut.export.render"
+        t.stackSize = stackSize
+        t.start()
+        done.wait()
     }
 }

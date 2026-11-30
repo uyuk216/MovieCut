@@ -109,6 +109,24 @@ final class ExporterTests: XCTestCase {
         XCTAssertEqual(i.videoDur, 2.0, accuracy: 0.05)
     }
 
+    /// 最終チェック修正A: 入れ子の深い複合クリップを書き出しスレッド(GCD 512KB スタック)で描いてもスタックが溢れない。
+    func testDeepNestedCompoundExportsOnExportThread() async throws {
+        var inner = Clip(); inner.id = "t0"; inner.type = .text; inner.text = "NEST"; inner.start = 0; inner.duration = 1
+        inner.fontSize = 40
+        var tracks: [Track] = { var t = Track(); t.clips = [inner]; return [t] }()
+        for i in 0..<CompoundEditing.maxDepth {
+            var c = Clip(); c.id = "c\(i)"; c.type = .compound; c.start = 0; c.duration = 1; c.tracks = tracks
+            var t = Track(); t.clips = [c]; tracks = [t]
+        }
+        var p = Project.new()
+        p.width = 320; p.height = 180; p.fps = 10
+        p.tracks = tracks
+        let out = tmp.appendingPathComponent("deep.mp4")
+        try await Exporter(project: p, assets: RenderAssets()).export(to: out, progress: nil)
+        let i = try await inspect(out)
+        XCTAssertEqual(i.videoDur, 1.0, accuracy: 0.15)
+    }
+
     func testCancelDeletesPartialFile() async throws {
         var p = try twoSecondProject(w: 1920, h: 1080, fps: 60)
         p.tracks[4].clips[0].duration = 30  // 1800 コマ: 十分に長い
