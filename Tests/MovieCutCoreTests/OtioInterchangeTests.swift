@@ -302,7 +302,7 @@ final class OtioInterchangeTests: XCTestCase {
         let ignored: Set<String> = [
             "voicevoxAccent", "subtitleText", "tachieId", "mouthDrive", "speakingOnly", "playsAnimation",
             "text", "fontSize", "outline", "font", "charId", "subtitle", "w", "h", "strength", "shape", "blurMode", "bokehShape", "mosaicSize",
-            "textStyle", "textAnim", "bubble", "counter", "valueRef", "visualizer", "tracks", "sceneId", "ruby", "figure",
+            "textStyle", "textAnim", "bubble", "counter", "valueRef", "visualizer", "tracks", "sceneId", "ruby", "charDecor", "figure",
             "fadeCurve", "stabilizeRoll",   // fadeIn/fadeOut・stabilize の付随設定(単独では効かない)
         ]
         let covered = OtioExporter.preservedClipKeys.union(OtioExporter.reportedClipKeys).union(ignored)

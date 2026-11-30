@@ -882,9 +882,18 @@ public struct Clip: Codable, Equatable, Identifiable {
         if let raw: JSONValue = l.value("ruby") {
             if let v: [RubySpan] = l.value("ruby") { ruby = v.filter { !$0.base.isEmpty && !$0.reading.isEmpty } } else { extra["ruby"] = raw }
         }
-        // 文字装飾スパン: 読めない型の値は捨てずに書き戻す
+        // 文字装飾スパン: 要素ごとに読む。読めない要素(型違い)だけを落とし、元の値のまま `extra["charDecor"]` へ残して書き戻す
+        // (配列でない値は、全体をそのまま残す)。読めた span の未知キーは span の `extra` が持つ。
         if let raw: JSONValue = l.value("charDecor") {
-            if let v: [CharStyleSpan] = l.value("charDecor") { charDecor = v.filter { !$0.base.isEmpty } } else { extra["charDecor"] = raw }
+            if case .array(let items) = raw {
+                var bad: [JSONValue] = []
+                for item in items {
+                    if let data = try? JSONEncoder().encode(item), let sp = try? JSONDecoder().decode(CharStyleSpan.self, from: data) {
+                        if !sp.base.isEmpty { charDecor.append(sp) }
+                    } else { bad.append(item) }
+                }
+                if !bad.isEmpty { extra["charDecor"] = .array(bad) }
+            } else { extra["charDecor"] = raw }
         }
         if let raw: JSONValue = l.value("visualizer") {
             if let v: Visualizer = l.value("visualizer") { visualizer = v } else { extra["visualizer"] = raw }
@@ -911,7 +920,7 @@ public struct Clip: Codable, Equatable, Identifiable {
 
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: AnyKey.self)
-        for (k, v) in extra { try c.encode(v, forKey: AnyKey(k)) }
+        for (k, v) in extra where k != "charDecor" { try c.encode(v, forKey: AnyKey(k)) }
         try c.encode(id, forKey: AnyKey("id"))
         try c.encode(type, forKey: AnyKey("type"))
         try c.encode(start, forKey: AnyKey("start"))
@@ -995,7 +1004,18 @@ public struct Clip: Codable, Equatable, Identifiable {
         if let m = blendMode { try c.encode(m.rawValue, forKey: AnyKey("blendMode")) }
         try c.encodeIfPresent(group, forKey: AnyKey("group"))
         if !ruby.isEmpty { try c.encode(ruby, forKey: AnyKey("ruby")) }
-        if !charDecor.isEmpty { try c.encode(charDecor, forKey: AnyKey("charDecor")) }
+        // 文字装飾スパン: 読めなかった要素(`extra["charDecor"]`)は、読めた span のあとへ元の値のまま足して書き戻す
+        if !charDecor.isEmpty || extra["charDecor"] != nil {
+            var items = try charDecor.map { try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode($0)) }
+            switch extra["charDecor"] {
+            case .array(let bad)?: items += bad
+            case let v?: items.append(v)
+            case nil: break
+            }
+            // 読めた span が無いときは、元の形(配列でない値も)のまま書く
+            if charDecor.isEmpty, let v = extra["charDecor"] { try c.encode(v, forKey: AnyKey("charDecor")) }
+            else { try c.encode(JSONValue.array(items), forKey: AnyKey("charDecor")) }
+        }
         if let s = stabilize, s > 0 { try c.encode(min(s, 1), forKey: AnyKey("stabilize")) }
         if stabilizeRoll == true { try c.encode(true, forKey: AnyKey("stabilizeRoll")) }
     }

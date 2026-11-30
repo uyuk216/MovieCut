@@ -748,10 +748,10 @@ public struct Renderer {
             if pose.isPlain(c) {
                 let plainCacheable = !geometryAnimated && !pose.transitionMoves && !animating && (pose.opacity >= 1 || blurred)
                 drawText(shown, x: pose.x * W, y: pose.y * H, size: size, color: c.colorOrDefault, font: c.fontOrDefault, outline: c.outlineOrDefault, ctx: ctx,
-                         cacheable: plainCacheable, style: style, visible: visible, charAnim: charAnim, ruby: c.ruby, charDecor: c.charDecor)
+                         cacheable: plainCacheable, style: style, visible: visible, charAnim: charAnim, ruby: c.ruby, charDecor: c.charDecor, decorBody: c.text ?? "")
                 if let n = hlVisible, n > 0, let hl = style?.highlight {
                     drawText(shown, x: pose.x * W, y: pose.y * H, size: size, color: hl.colorOrDefault, font: c.fontOrDefault, outline: c.outlineOrDefault, ctx: ctx,
-                             cacheable: plainCacheable, style: hlStyle, visible: n, charDecor: c.charDecor, decorColors: false)
+                             cacheable: plainCacheable, style: hlStyle, visible: n, ruby: c.ruby, charDecor: c.charDecor, decorBody: c.text ?? "", decorColors: false)
                 }
             } else {
                 ctx.saveGState()
@@ -765,9 +765,9 @@ public struct Renderer {
                     ox = -(crop.l - crop.r) / 2 * box.width
                     oy = -(crop.t - crop.b) / 2 * box.height
                 }
-                drawText(shown, x: ox, y: oy, size: size, color: c.colorOrDefault, font: c.fontOrDefault, outline: c.outlineOrDefault, ctx: ctx, cacheable: false, style: style, visible: visible, charAnim: charAnim, ruby: c.ruby, charDecor: c.charDecor)
+                drawText(shown, x: ox, y: oy, size: size, color: c.colorOrDefault, font: c.fontOrDefault, outline: c.outlineOrDefault, ctx: ctx, cacheable: false, style: style, visible: visible, charAnim: charAnim, ruby: c.ruby, charDecor: c.charDecor, decorBody: c.text ?? "")
                 if let n = hlVisible, n > 0, let hl = style?.highlight {
-                    drawText(shown, x: ox, y: oy, size: size, color: hl.colorOrDefault, font: c.fontOrDefault, outline: c.outlineOrDefault, ctx: ctx, cacheable: false, style: hlStyle, visible: n, charDecor: c.charDecor, decorColors: false)
+                    drawText(shown, x: ox, y: oy, size: size, color: hl.colorOrDefault, font: c.fontOrDefault, outline: c.outlineOrDefault, ctx: ctx, cacheable: false, style: hlStyle, visible: n, ruby: c.ruby, charDecor: c.charDecor, decorBody: c.text ?? "", decorColors: false)
                 }
                 ctx.restoreGState()
             }
@@ -880,14 +880,19 @@ public struct Renderer {
         let w = size.width * k, h = size.height * k
         let a = pose.rotation * .pi / 180
         let bw = abs(w * cos(a)) + abs(h * sin(a)), bh = abs(w * sin(a)) + abs(h * cos(a))
-        // 中点ストレッチで外へ伸びる分: 基準点から遠い点ほど、強さ × 距離だけ動く(最大で枠の対角 × 強さ。縮む向きは枠の内側)。
+        // 中点ストレッチで外へ伸びる分: 基準点から遠い点ほど、強さ × 距離だけ動く(縮む向きは枠の内側)。
+        // 順序は「span の変形 → ストレッチ」なので、span の変形ではみ出した点(枠から O だけ外)は基準点から最大 対角 + O の距離にあり、
+        // 動く量は 強さ × (対角 + O)。余白は O + 強さ × (対角 + O) 必要なので、O は下の CharDecor.overflow で足し、ここで 強さ × (対角 + O) を足す。
+        let textSize = c.fontSize ?? 80
+        let spanOverflow = c.type == .text ? CharDecor.overflow(c.charDecor, size: textSize, italic: c.textStyle?.italicOrDefault ?? false) : 0
         var stretchOverflow = 0.0
         if c.type == .text, let st = c.textStyle?.stretch, st.strengthOrDefault > 0 {
-            let b0 = textBlockSize(c.text ?? "", size: c.fontSize ?? 80, font: c.fontOrDefault, style: c.textStyle, ruby: c.ruby)
-            stretchOverflow = st.strengthOrDefault * Double(hypot(b0.width, b0.height))
+            // 描くのはカウンター・値表示の文字を含む表示文なので、それで枠を測る
+            let b0 = textBlockSize(c.displayText(at: t, in: project), size: textSize, font: c.fontOrDefault, style: c.textStyle, ruby: c.ruby)
+            stretchOverflow = st.strengthOrDefault * (Double(hypot(b0.width, b0.height)) + spanOverflow)
         }
         // 文字は縁が枠の外へ出る
-        let pad = c.type == .text ? (c.fontSize ?? 80) * 0.2 + (c.textStyle?.overflow ?? 0) + ((c.textStyle?.lineOverflow(size: c.fontSize ?? 80) ?? 0) + CharDecor.overflow(c.charDecor, size: c.fontSize ?? 80) + stretchOverflow) * max(1, pose.scale) + (c.textAnim == nil ? 0 : (c.fontSize ?? 80) * 0.15) : 0
+        let pad = c.type == .text ? textSize * 0.2 + (c.textStyle?.overflow ?? 0) + ((c.textStyle?.lineOverflow(size: textSize) ?? 0) + spanOverflow + stretchOverflow) * max(1, pose.scale) + (c.textAnim == nil ? 0 : textSize * 0.15) : 0
         return CGRect(x: pose.x * Double(project.width) - bw / 2 - pad, y: pose.y * Double(project.height) - bh / 2 - pad, width: bw + 2 * pad, height: bh + 2 * pad)
     }
 
@@ -1220,7 +1225,9 @@ public struct Renderer {
     }
 
     func drawText(_ text: String, x: Double, y: Double, size: Double, color: String, font: String, outline: String, ctx: CGContext, cacheable: Bool = true,
-                  style: TextStyle? = nil, visible: Int? = nil, charAnim: CharAnimSpec? = nil, ruby: [RubySpan] = [], charDecor: [CharStyleSpan] = [], decorColors: Bool = true) {
+                  style: TextStyle? = nil, visible: Int? = nil, charAnim: CharAnimSpec? = nil, ruby: [RubySpan] = [], charDecor: [CharStyleSpan] = [], decorBody: String? = nil, decorColors: Bool = true) {
+        // `decorBody`: span の位置決めに使う本文(カウンター・値表示の文字を含まない `c.text`)。nil なら `text` 全体。
+        // `decorColors` が false(カラオケの重ね描き)のときの `ruby` は、装飾経路の行間(ルビぶん)を本流と合わせるためだけに使う(読みは描かない)。
         guard size > 0 else { return }
         // 文字制御タグ(装飾タグ)があるときだけ、タグ用の経路で描く。タグが無い文は従来どおり。
         if TextMarkup.mightContainTags(text) {
@@ -1244,14 +1251,15 @@ public struct Renderer {
         // タグ付き・縦書き・文字アニメのときは上ですでに振り分け済みで、ここには来ない。
         // `decorColors` が false のときは色を外す(カラオケの重ね描きを、回転した文字と同じ位置へ、カラオケの色で描く)。
         if !charDecor.isEmpty {
-            var resolved = CharDecor.resolve(charDecor, in: text)
+            var resolved = CharDecor.resolve(charDecor, in: decorBody ?? text)
             if !decorColors { resolved = CharDecor.withoutColors(resolved) }
             if !resolved.isEmpty {
                 drawTextDecor(text, x: x, y: y, size: size, color: color, font: font, outline: outline, ctx: ctx, cacheable: cacheable,
-                              style: style, visible: visible, resolved: resolved, ruby: ruby)
+                              style: style, visible: visible, resolved: resolved, ruby: ruby, drawRuby: decorColors)
                 return
             }
         }
+        let ruby = decorColors ? ruby : [] // 重ね描きの通常経路は、従来どおりルビを渡さない
         let lines = text.components(separatedBy: "\n")
         let fillC = parseHexColor(color) ?? parseHexColor("#ffffff")!
         let outC = parseHexColor(outline) ?? parseHexColor("#000000")!

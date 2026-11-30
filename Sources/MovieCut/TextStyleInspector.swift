@@ -235,7 +235,7 @@ struct TextStyleInspector: View {
             VStack(alignment: .leading, spacing: 6) {
                 slider("基準点 横（0 = 左端、1 = 右端）", value: sx.anchorX, range: 0...1, step: 0.01, format: { String(format: "%.2f", $0) }, name: "中点ストレッチの変更") { $0.stretch?.anchorX = $1 }
                 slider("基準点 縦（0 = 上端、1 = 下端）", value: sx.anchorY, range: 0...1, step: 0.01, format: { String(format: "%.2f", $0) }, name: "中点ストレッチの変更") { $0.stretch?.anchorY = $1 }
-                slider("強さ（正で外へ伸び、負で縮む）", value: sx.strengthOrDefault, range: -1...1, step: 0.01, format: { String(format: "%.2f", $0) }, name: "中点ストレッチの変更") { $0.stretch?.strength = $1 }
+                slider("強さ（正で外へ伸び、負で縮む）", value: sx.strengthOrDefault, range: TextStyle.Stretch.strengthRange, step: 0.01, format: { String(format: "%.2f", $0) }, name: "中点ストレッチの変更") { $0.stretch?.strength = $1 }
             }
             .padding(.leading, 10)
         }
@@ -327,6 +327,8 @@ struct TextStyleInspector: View {
                    end: { model.commitGesture(name) })
     }
 
+    private struct SpanRow: Identifiable { let id: String; let index: Int; let span: CharStyleSpan }
+
     private func statusText(_ st: CharDecor.Status) -> String? {
         switch st {
         case .applied: return nil
@@ -340,7 +342,10 @@ struct TextStyleInspector: View {
         let status = CharDecor.diagnose(c.charDecor, in: c.text ?? "")
         Text(L10n.t("文字ごとの装飾（指定した文字列だけ、色・回転・拡大・傾き）")).font(MCDesign.Font.callout)
         VStack(alignment: .leading, spacing: 6) {
-            ForEach(Array(c.charDecor.enumerated()), id: \.offset) { i, sp in
+            // 行の鍵は編集中だけ安定な開始位置(添字だと、追加・削除で別の span にスライダー・色ピッカーの状態が移る)
+            let keys = CharDecorEditing.rowKeys(c.charDecor, in: c.text ?? "")
+            ForEach(Array(zip(keys, c.charDecor).enumerated()).map { SpanRow(id: $1.0, index: $0, span: $1.1) }) { row in
+                let i = row.index, sp = row.span
                 Divider()
                 HStack {
                     Text("「\(sp.base)」").font(MCDesign.Font.callout)

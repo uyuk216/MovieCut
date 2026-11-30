@@ -50,7 +50,7 @@ public enum TextDeform {
 
     /// 中点ストレッチ。基準点 `anchor` からの距離に応じて倍率が変わる放射型の変形。
     /// 倍率 = 1 + 強さ × (距離 / `radius`、上限 1)。`radius` は正規化の距離(パスの枠の対角の半分を想定)。
-    /// 強さが正で外へ伸び、負で内へ縮む。基準点そのものは動かない。
+    /// 強さが正で外へ伸び、負で内へ縮む(−0.5 以上。それより小さいと距離に対して単調でなくなり、字形が折り返す)。基準点そのものは動かない。
     /// `anchor` は字形の座標(y 上向き)で渡す。
     public static func stretch(_ path: CGPath, anchor: CGPoint, strength: Double, radius: Double) -> CGPath {
         guard strength != 0, radius > 0, path.boundingBoxOfPath.isNull == false else { return path}

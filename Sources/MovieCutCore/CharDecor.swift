@@ -26,6 +26,8 @@ public struct CharStyleSpan: Codable, Equatable, Sendable {
     public var scale: Double?
     /// 傾け(度、x 方向のずらし。正で上が右へ倒れる)。未設定 = 0。
     public var skew: Double?
+    /// 知らないキー(将来の項目)。読み込みで捨てずに、そのまま書き戻す。
+    public var extra: [String: JSONValue] = [:]
 
     public static let rotationRange: ClosedRange<Double> = -180...180
     public static let scaleRange: ClosedRange<Double> = 0.1...4
@@ -33,6 +35,29 @@ public struct CharStyleSpan: Codable, Equatable, Sendable {
 
     public init(base: String, color: String? = nil, rotation: Double? = nil, scale: Double? = nil, skew: Double? = nil) {
         self.base = base; self.color = color; self.rotation = rotation; self.scale = scale; self.skew = skew
+    }
+
+    private static let knownKeys: Set<String> = ["base", "color", "rotation", "scale", "skew"]
+
+    /// 型違いの項目があるときは throw する(その 1 件だけが読めない扱いになり、`Clip` が元の値のまま保持する)。
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: AnyKey.self)
+        base = try c.decode(String.self, forKey: AnyKey("base"))
+        color = try c.decodeIfPresent(String.self, forKey: AnyKey("color"))
+        rotation = try c.decodeIfPresent(Double.self, forKey: AnyKey("rotation"))
+        scale = try c.decodeIfPresent(Double.self, forKey: AnyKey("scale"))
+        skew = try c.decodeIfPresent(Double.self, forKey: AnyKey("skew"))
+        extra = Lenient(c: c, known: Self.knownKeys).extra()
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: AnyKey.self)
+        for (k, v) in extra where !Self.knownKeys.contains(k) { try c.encode(v, forKey: AnyKey(k)) }
+        try c.encode(base, forKey: AnyKey("base"))
+        try c.encodeIfPresent(color, forKey: AnyKey("color"))
+        try c.encodeIfPresent(rotation, forKey: AnyKey("rotation"))
+        try c.encodeIfPresent(scale, forKey: AnyKey("scale"))
+        try c.encodeIfPresent(skew, forKey: AnyKey("skew"))
     }
 
     /// 何か 1 つでも装飾が付いているか(対象文字列だけの span は無意味なので、解決時に捨てる)。
@@ -100,7 +125,7 @@ public enum CharDecor {
 
     /// 各 span の位置決めの結果(`spans` と同じ並び)。`resolve` はこの結果の `.applied` だけを返す。
     public static func diagnose(_ spans: [CharStyleSpan], in text: String) -> [Status] {
-        let chars = Array(text)
+        let chars = characters(of: text)
         var cursor = 0
         return spans.map { span in
             let base = Array(span.base)
@@ -112,6 +137,12 @@ public enum CharDecor {
             }
             return find(base, in: chars, from: 0) == nil ? .notFound : .beforePrevious
         }
+    }
+
+    /// 通し番号の数え方に使う文字の並び。`\r\n`(Swift では 1 文字)は改行 `\n` 1 つとして数える
+    /// (描画は `\n` で行を分けるので、行末の `\r` を数えない描画側と揃える)。
+    public static func characters(of text: String) -> [Swift.Character] {
+        Array(text.replacingOccurrences(of: "\r\n", with: "\n"))
     }
 
     private static func find(_ base: [Swift.Character], in chars: [Swift.Character], from: Int) -> Int? {
@@ -136,11 +167,13 @@ public enum CharDecor {
 
     /// 回転・拡大・傾けで、文字の枠の外へはみ出す大きさの見積もり(px、`size` = 文字の大きさ)。作業範囲の余白へ足す。
     /// 1 文字の枠(`size` 四方)の中心まわりの外接円で数える。見える文字だけが無い span・変形の無い span は 0。
-    public static func overflow(_ spans: [CharStyleSpan], size: Double) -> Double {
+    /// `italic` が true のときは、字形がもともと傾いている(約 12°)ぶんを傾けへ足して見積もる。
+    public static func overflow(_ spans: [CharStyleSpan], size: Double, italic: Bool = false) -> Double {
         var m = 0.0
+        let italicSkew = italic ? tan(12 * Double.pi / 180) : 0
         for s in spans where s.hasEffect && s.hasTransform {
             // 傾けで横へ伸びる分は、傾けた後の対角で見積もる(rotation は外接円で吸収)
-            let skewW = 1 + abs(tan(s.skewOrDefault * .pi / 180))
+            let skewW = 1 + abs(tan(s.skewOrDefault * .pi / 180)) + italicSkew
             let radius = size * s.scaleOrDefault * 0.5 * (skewW * skewW + 1).squareRoot()
             m = max(m, radius - size * 0.5)
         }
@@ -152,6 +185,28 @@ public enum CharDecor {
 
 /// 文字装飾スパンの編集の純粋な計算(インスペクタ・テストが使う)。変えたときだけ true を返す(何も変わらない編集は Undo に登録しない)。
 public enum CharDecorEditing {
+    /// 装飾の無い span にも位置を取らせるための写し(位置決めのためだけの仮の色。保存はしない)。
+    static func placed(_ spans: [CharStyleSpan]) -> [CharStyleSpan] {
+        spans.map { s in
+            var s = s
+            if !s.hasEffect { s.color = "#000000" }
+            return s
+        }
+    }
+
+    /// インスペクタの一覧の行の鍵(編集中だけ安定。ファイルには書かない)。
+    /// 位置が決まる span は本文の開始位置(スライダーで装飾が付いても位置は変わらない)、決まらない span は対象文字列と同じ対象の中での順番。
+    /// 添字にしないので、追加・削除で行がずれても、スライダーや色ピッカーの状態が別の span へ引き継がれない。
+    public static func rowKeys(_ spans: [CharStyleSpan], in text: String) -> [String] {
+        var seen: [String: Int] = [:]
+        return zip(spans, CharDecor.diagnose(placed(spans), in: text)).map { span, st in
+            if case .applied(let s, _) = st { return "s\(s)" }
+            let n = seen[span.base, default: 0]
+            seen[span.base] = n + 1
+            return "u\(span.base)#\(n)"
+        }
+    }
+
     public static func supports(_ type: ClipType) -> Bool { type == .text }
     /// span の数の上限(インスペクタが長くなりすぎないように)。
     public static let maxSpans = 32
@@ -175,10 +230,11 @@ public enum CharDecorEditing {
     public static func add(_ c: inout Clip, base: String, color: String? = "#ffd400") -> Int? {
         guard supports(c.type), !base.isEmpty, !base.contains("\n"), c.charDecor.count < maxSpans else { return nil }
         let new = CharStyleSpan(base: base, color: color).normalized
-        // 無効な span(本文に無い)は並びの末尾へ寄せない: 今ある並びのまま、有効な span の間へ差し込む
-        let st = CharDecor.diagnose(c.charDecor, in: c.text ?? "")
+        // 無効な span(本文に無い)は並びの末尾へ寄せない: 今ある並びのまま、有効な span の間へ差し込む。
+        // 装飾の無い span(.noEffect)も位置を占めるものとして数える(あとで装飾を付けると位置を取るので、同じ文字を指す span を重ねて足せないようにする)。
+        let st = CharDecor.diagnose(placed(c.charDecor), in: c.text ?? "")
         let occupied: [(Int, Int)] = st.compactMap { if case .applied(let s, let n) = $0 { return (s, s + n) } else { return nil } }
-        let chars = Array(c.text ?? "")
+        let chars = CharDecor.characters(of: c.text ?? "")
         let b = Array(base)
         var at: Int?
         var i = 0

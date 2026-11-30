@@ -167,6 +167,8 @@ public struct TextStyle: Codable, Equatable, Sendable {
     /// 中点ストレッチ(装飾文字 第2弾)。基準点(`anchorX` / `anchorY`、文字の枠に対する割合、画面の向きで 0 = 左/上)から
     /// の距離に応じて字形を放射状に伸ばす変形。強さが正で外へ伸び、負で内へ縮む。0 = 変形しない。
     public struct Stretch: Codable, Equatable, Sendable {
+        /// 強さの範囲。負の側は −0.5 まで(それより小さいと倍率が距離に対して単調でなくなり、字形が折り返して潰れる)。
+        public static let strengthRange: ClosedRange<Double> = -0.5...1
         public static let defaultAnchor = 0.5
         public static let defaultStrength = 0.3
         public var anchorX: Double = 0.5
@@ -186,7 +188,7 @@ public struct TextStyle: Codable, Equatable, Sendable {
             try c.encode(anchorX, forKey: AnyKey("anchorX")); try c.encode(anchorY, forKey: AnyKey("anchorY")); try c.encode(strength, forKey: AnyKey("strength"))
         }
         /// 描くときの強さ(範囲に収めた値)。
-        public var strengthOrDefault: Double { TextStyle.clamp(strength, -1...1, Self.defaultStrength) }
+        public var strengthOrDefault: Double { TextStyle.clamp(strength, Self.strengthRange, Self.defaultStrength) }
         public var normalized: Stretch {
             var s = self
             s.anchorX = TextStyle.clamp(anchorX, 0...1, Self.defaultAnchor)
