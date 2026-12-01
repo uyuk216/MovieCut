@@ -403,7 +403,7 @@ public struct Track: Codable, Equatable, Identifiable {
         clips = l.value("clips") ?? []
         extra = l.extra()
         // 型が違って読めなかった A6・トラックミキサーの項目は、捨てずにそのまま書き戻す
-        for (key, ok) in [("locked", locked != nil), ("solo", solo != nil), ("height", height != nil), ("volume", volume != nil), ("pan", pan != nil)] where !ok {
+        for (key, ok) in [("hidden", hidden != nil), ("muted", muted != nil), ("locked", locked != nil), ("solo", solo != nil), ("height", height != nil), ("volume", volume != nil), ("pan", pan != nil)] where !ok {
             if let raw: JSONValue = l.value(key) { extra[key] = raw }
         }
     }
