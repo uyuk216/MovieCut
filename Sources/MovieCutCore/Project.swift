@@ -40,6 +40,8 @@ public struct Project: Codable, Equatable {
     public var aquestalkCommand: String = defaultAquesTalkCommand
     public var characters: [Character] = Character.defaults()
     public var tracks: [Track] = Track.defaultLayers()
+    /// ミキサーのバス(サブミックス)の一覧。空は書かない。
+    public var mixerBuses: [MixerBus] = []
     /// タイムライン上のマーカー(M7)。空のときはファイルに書かない。
     public var markers: [Marker] = []
     /// レビューコメント(タイムコード付きの指摘)。空のときはファイルに書かない(使っていないプロジェクトは従来と完全一致)。定義は ReviewComments.swift。
@@ -108,7 +110,7 @@ public struct Project: Codable, Equatable {
     /// B-1(案B): 読み込み時に退避した既知キーの記録(ファイルには書かない。等しさにも入れない)
     public var salvageTracker = ExtraSalvageTracker()
 
-    static let knownKeys: Set<String> = ["formatVersion", "scriptText", "width", "height", "fps", "bg", "codec", "container", "voicevoxUrl", "aquestalkCommand", "characters", "tracks", "markers", "reviewComments", "rangeIn", "rangeOut", "mediaHints", "mediaFingerprints", "proxyLinks", "proxyAssets", "mediaPool", "mediaMetadata", "smartCollections", "targetTrackId", "multicams", "tachies", "readingDictionary", "subtitleY", "scenes", "camera", "transcriptScripts"]
+    static let knownKeys: Set<String> = ["formatVersion", "scriptText", "width", "height", "fps", "bg", "codec", "container", "voicevoxUrl", "aquestalkCommand", "characters", "tracks", "mixerBuses", "markers", "reviewComments", "rangeIn", "rangeOut", "mediaHints", "mediaFingerprints", "proxyLinks", "proxyAssets", "mediaPool", "mediaMetadata", "smartCollections", "targetTrackId", "multicams", "tachies", "readingDictionary", "subtitleY", "scenes", "camera", "transcriptScripts"]
 
     public init() {}
 
@@ -128,6 +130,7 @@ public struct Project: Codable, Equatable {
         // Electron 版: 空配列・欠落のときは既定に戻す
         if let v: [Character] = l.value("characters"), !v.isEmpty { characters = v }
         if let v: [Track] = l.value("tracks"), !v.isEmpty { tracks = v }
+        mixerBuses = l.value("mixerBuses") ?? []
         markers = l.value("markers") ?? []
         reviewComments = l.value("reviewComments") ?? []
         rangeIn = l.value("rangeIn"); rangeOut = l.value("rangeOut")
@@ -167,6 +170,7 @@ public struct Project: Codable, Equatable {
         if proxyLinks.isEmpty, let raw: JSONValue = l.value("proxyLinks"), raw != .object([:]) { extra["proxyLinks"] = raw }
         if proxyAssets.isEmpty, let raw: JSONValue = l.value("proxyAssets"), raw != .object([:]) { extra["proxyAssets"] = raw }
         if mediaPool.isEmpty, let raw: JSONValue = l.value("mediaPool"), raw != .array([]) { extra["mediaPool"] = raw }
+        if mixerBuses.isEmpty, let raw: JSONValue = l.value("mixerBuses"), raw != .array([]) { extra["mixerBuses"] = raw }
         if markers.isEmpty, let raw: JSONValue = l.value("markers"), raw != .array([]) { extra["markers"] = raw }
         if rangeIn == nil, let raw: JSONValue = l.value("rangeIn"), raw != .null { extra["rangeIn"] = raw }
         if rangeOut == nil, let raw: JSONValue = l.value("rangeOut"), raw != .null { extra["rangeOut"] = raw }
@@ -190,6 +194,7 @@ public struct Project: Codable, Equatable {
         try c.encode(aquestalkCommand, forKey: AnyKey("aquestalkCommand"))
         try c.encode(characters, forKey: AnyKey("characters"))
         try c.encode(tracks, forKey: AnyKey("tracks"))
+        if !mixerBuses.isEmpty { try c.encode(mixerBuses, forKey: AnyKey("mixerBuses")) }
         if !markers.isEmpty { try c.encode(markers, forKey: AnyKey("markers")) }
         if !reviewComments.isEmpty { try c.encode(reviewComments, forKey: AnyKey("reviewComments")) }
         try c.encodeIfPresent(rangeIn, forKey: AnyKey("rangeIn"))
@@ -377,12 +382,16 @@ public struct Track: Codable, Equatable, Identifiable {
     public var syncLock: Bool? = nil
     /// レイヤーの言語(BCP 47 の短いコード。例 "ja" / "en")。字幕レイヤーの言語分けに使う。未設定は書かない。
     public var language: String? = nil
+    /// ミキサーのバス: このレイヤーの出力先バスの id。未設定はマスターへ直行。未設定は書かない。
+    public var outputBusId: String? = nil
+    /// ミキサーのバス: このレイヤーからバスへのセンド(出力先とは別に送る)。空は書かない。
+    public var busSends: [BusSend] = []
     public var clips: [Clip] = []
     public var extra: [String: JSONValue] = [:]
     /// B-1(案B): 読み込み時に退避した既知キーの記録(ファイルには書かない。等しさにも入れない)
     public var salvageTracker = ExtraSalvageTracker()
 
-    static let knownKeys: Set<String> = ["id", "name", "hidden", "muted", "locked", "solo", "height", "volume", "pan", "clips", "syncLock", "language"]
+    static let knownKeys: Set<String> = ["id", "name", "hidden", "muted", "locked", "solo", "height", "volume", "pan", "clips", "syncLock", "language", "outputBus", "busSends"]
 
     public init() {}
     public init(name: String) { self.name = name }
@@ -421,10 +430,12 @@ public struct Track: Codable, Equatable, Identifiable {
         volume = l.double("volume")
         pan = l.double("pan")
         language = l.string("language")
+        outputBusId = l.string("outputBus")
+        busSends = l.value("busSends") ?? []
         clips = l.value("clips") ?? []
         extra = l.extra()
         // 型が違って読めなかった A6・トラックミキサーの項目は、捨てずにそのまま書き戻す
-        for (key, ok) in [("hidden", hidden != nil), ("muted", muted != nil), ("locked", locked != nil), ("solo", solo != nil), ("height", height != nil), ("volume", volume != nil), ("pan", pan != nil), ("syncLock", syncLock != nil), ("language", language != nil)] where !ok {
+        for (key, ok) in [("hidden", hidden != nil), ("muted", muted != nil), ("locked", locked != nil), ("solo", solo != nil), ("height", height != nil), ("volume", volume != nil), ("pan", pan != nil), ("syncLock", syncLock != nil), ("language", language != nil), ("outputBus", outputBusId != nil), ("busSends", !busSends.isEmpty)] where !ok {
             if let raw: JSONValue = l.value(key) { extra[key] = raw }
         }
         salvageTracker.salvagedKeys = Set(extra.keys).intersection(Self.knownKeys)
@@ -444,6 +455,8 @@ public struct Track: Codable, Equatable, Identifiable {
         try c.encodeIfPresent(pan, forKey: AnyKey("pan"))
         try c.encodeIfPresent(syncLock, forKey: AnyKey("syncLock"))
         try c.encodeIfPresent(language, forKey: AnyKey("language"))
+        try c.encodeIfPresent(outputBusId, forKey: AnyKey("outputBus"))
+        if !busSends.isEmpty { try c.encode(busSends, forKey: AnyKey("busSends")) }
         try c.encode(clips, forKey: AnyKey("clips"))
     }
 }

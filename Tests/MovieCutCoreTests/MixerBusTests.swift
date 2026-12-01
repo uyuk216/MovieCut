@@ -1,0 +1,123 @@
+import XCTest
+@testable import MovieCutCore
+
+/// ミキサーのバス／サブミックス(第7波 項目2の仮コード。統括作成・Claude 精査待ち)。
+/// 棚卸し: バス／サブミックス／センドは無かった(TrackMixer はレイヤー単位の音量・パンのみ)。
+final class MixerBusTests: XCTestCase {
+    private func projectWithBus() -> (Project, Track) {
+        var p = Project()
+        p.mixerBuses = [MixerBus(id: "bus1", name: "BGMまとめ", gain: 0.5, pan: -1)]
+        p.tracks[0].outputBusId = "bus1"
+        return (p, p.tracks[0])
+    }
+
+    func testEffectiveGainsMultiplyBusGainAndPan() {
+        let (p, t) = projectWithBus()
+        // レイヤーのゲイン 1・中央に、バスの音量 0.5・左いっぱいを掛ける
+        let got = MixerRouting.effectiveGains(.identity, for: t, in: p)
+        XCTAssertEqual(got.l, 0.5, accuracy: 1e-6)
+        XCTAssertEqual(got.r, 0, accuracy: 1e-6)
+        // バスの設定が標準なら何も変わらない
+        var p2 = Project()
+        p2.mixerBuses = [MixerBus(id: "b", name: "素通り")]
+        p2.tracks[0].outputBusId = "b"
+        XCTAssertEqual(MixerRouting.effectiveGains(.identity, for: p2.tracks[0], in: p2), .identity)
+    }
+
+    func testUnknownOutputBusFallsBackToMaster() {
+        var p = Project()
+        p.tracks[0].outputBusId = "no-such-bus"
+        XCTAssertNil(MixerRouting.outputBus(for: p.tracks[0], in: p))
+        XCTAssertEqual(MixerRouting.effectiveGains(.identity, for: p.tracks[0], in: p), .identity)
+        // 未設定もマスター直行
+        var p2 = Project()
+        XCTAssertNil(MixerRouting.outputBus(for: p2.tracks[0], in: p2))
+        XCTAssertEqual(MixerRouting.effectiveGains(TrackMixGains(l: 0.25, r: 0.75), for: p2.tracks[0], in: p2), TrackMixGains(l: 0.25, r: 0.75))
+    }
+
+    func testDuplicateBusIdFirstWins() {
+        var p = Project()
+        p.mixerBuses = [
+            MixerBus(id: "dup", name: "先", gain: 0.5),
+            MixerBus(id: "dup", name: "後", gain: 0.25),
+        ]
+        XCTAssertEqual(MixerRouting.bus(id: "dup", in: p)?.name, "先")
+        XCTAssertTrue(MixerRouting.problems(in: p).contains { $0.contains("重複") })
+    }
+
+    func testResolvedSendsDropUnknownAndClamp() {
+        var p = Project()
+        p.mixerBuses = [MixerBus(id: "verb", name: "リバーブ送り")]
+        p.tracks[0].busSends = [
+            BusSend(busId: "verb", level: 3, preFader: true), // 3 は 2 に丸める
+            BusSend(busId: "ghost"), // 未知のバスは落とす
+            BusSend(busId: ""), // 空も落とす
+        ]
+        let sends = MixerRouting.resolvedSends(for: p.tracks[0], in: p)
+        XCTAssertEqual(sends.count, 1)
+        XCTAssertEqual(sends[0].bus.id, "verb")
+        XCTAssertEqual(sends[0].level, 2, accuracy: 1e-9)
+        XCTAssertTrue(sends[0].preFader)
+        // 未設定の量は 1、未設定はポストフェーダー
+        var p2 = Project()
+        p2.mixerBuses = [MixerBus(id: "v", name: "送り")]
+        p2.tracks[0].busSends = [BusSend(busId: "v")]
+        XCTAssertEqual(MixerRouting.resolvedSends(for: p2.tracks[0], in: p2)[0].level, 1, accuracy: 1e-9)
+        XCTAssertFalse(MixerRouting.resolvedSends(for: p2.tracks[0], in: p2)[0].preFader)
+    }
+
+    func testProjectRoundTripKeepsBusesAndAssignment() throws {
+        var p = Project()
+        p.mixerBuses = [
+            MixerBus(id: "bus1", name: "BGMまとめ", gain: 0.5, pan: -1),
+            MixerBus(id: "bus2", name: "声まとめ"),
+        ]
+        p.tracks[0].outputBusId = "bus1"
+        p.tracks[0].busSends = [BusSend(busId: "bus2", level: 0.75)]
+        let enc = JSONEncoder()
+        enc.outputFormatting = [.sortedKeys]
+        let once = try enc.encode(p)
+        let back = try JSONDecoder().decode(Project.self, from: once)
+        XCTAssertEqual(back.mixerBuses, p.mixerBuses)
+        XCTAssertEqual(back.tracks[0].outputBusId, "bus1")
+        XCTAssertEqual(back.tracks[0].busSends, [BusSend(busId: "bus2", level: 0.75)])
+        // 書き直してもバイト一致(往復で値が変わらない)
+        XCTAssertEqual(once, try enc.encode(back))
+        // 問題は無い
+        XCTAssertTrue(MixerRouting.problems(in: back).isEmpty)
+    }
+
+    func testOldJsonWithoutBusKeysDecodesWithDefaults() throws {
+        let json = #"{"formatVersion":2,"tracks":[{"id":"t1","name":"L1","clips":[]}]}"#
+        let p = try JSONDecoder().decode(Project.self, from: Data(json.utf8))
+        XCTAssertTrue(p.mixerBuses.isEmpty)
+        XCTAssertNil(p.tracks[0].outputBusId)
+        XCTAssertTrue(p.tracks[0].busSends.isEmpty)
+        // バス無しのプロジェクトは mixerBuses を書かない
+        let enc = JSONEncoder()
+        enc.outputFormatting = [.sortedKeys]
+        XCTAssertFalse(String(decoding: try enc.encode(p), as: UTF8.self).contains("mixerBuses"))
+        XCTAssertFalse(String(decoding: try enc.encode(p), as: UTF8.self).contains("outputBus"))
+    }
+
+    func testTypeMismatchedOutputBusIsSalvaged() throws {
+        // outputBus の型違い(数値)は捨てずに退避し、書き戻す
+        let json = #"{"formatVersion":2,"tracks":[{"id":"t1","name":"L1","outputBus":123,"clips":[]}]}"#
+        let p = try JSONDecoder().decode(Project.self, from: Data(json.utf8))
+        XCTAssertNil(p.tracks[0].outputBusId)
+        let enc = JSONEncoder()
+        enc.outputFormatting = [.sortedKeys]
+        let text = String(decoding: try enc.encode(p), as: UTF8.self)
+        XCTAssertTrue(text.contains("\"outputBus\":123"), text)
+    }
+
+    func testProblemsReportUnknownRefs() {
+        var p = Project()
+        p.tracks[0].outputBusId = "ghost-out"
+        p.tracks[0].busSends = [BusSend(busId: "ghost-send")]
+        let problems = MixerRouting.problems(in: p)
+        XCTAssertEqual(problems.count, 2)
+        XCTAssertTrue(problems.contains { $0.contains("ghost-out") })
+        XCTAssertTrue(problems.contains { $0.contains("ghost-send") })
+    }
+}
