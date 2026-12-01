@@ -223,4 +223,14 @@ final class FFmpegRunnerTests: XCTestCase {
         XCTAssertLessThan(Date().timeIntervalSince(t0), 2, "起動前キャンセルなのに実行し続けた")
         XCTAssertFalse(FileManager.default.fileExists(atPath: marker.path), "起動前キャンセルなのにプロセスが起動した")
     }
+
+final class Img2WebPArgumentLengthTests: XCTestCase {
+    /// 相対名なら 1 コマあたり十数バイトで、約 7,000 コマ超でも引数の合計が ARG_MAX(約 1 MB)に収まる。
+    func testRelativeNamesKeepArgumentsShort() {
+        let names = (1...20_000).map { String(format: "frame%06d.png", $0) }
+        let args = Img2WebPComposer.arguments(frameFiles: names, durationsMs: Array(repeating: 33, count: names.count))
+        XCTAssertEqual(args.last, "frame020000.png")
+        XCTAssertLessThan(args.reduce(0) { $0 + $1.utf8.count + 1 }, 400_000)
+    }
+}
 }

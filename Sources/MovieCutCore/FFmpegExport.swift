@@ -256,7 +256,8 @@ public enum Img2WebPComposer {
         return out
     }
 
-    /// img2webp の引数(出力先 `-o` は呼び出し側が足す)。`-d` は後続フレームの表示時間(ms)で、
+    /// img2webp の引数(出力先 `-o` は呼び出し側が足す)。コマは相対名(`frame000001.png`)で渡し、
+    /// 呼び出し側がカレントをコマのフォルダにする(絶対パスを並べると約 7,000 コマで引数が長すぎて起動できない)。`-d` は後続フレームの表示時間(ms)で、
     /// 値が変わるときだけ差し込む(フレームごとに指定できることを対象 Mac で確認済み)。
     public static func arguments(frameFiles: [String], durationsMs: [Int], loopCount: Int = 0) -> [String] {
         var args = ["-loop", "\(max(0, loopCount))", "-lossy", "-q", "\(quality)"]
@@ -361,14 +362,14 @@ public enum FFmpegVideoExporter {
         let names = ((try? FileManager.default.contentsOfDirectory(atPath: framesDir.path)) ?? [])
             .filter { $0.hasSuffix(".png") }.sorted()
         guard !names.isEmpty else { throw FFmpegExportError.img2webpFailed("中間 MP4 からフレームを取り出せませんでした") }
-        let files = names.map { framesDir.appendingPathComponent($0).path }
-        let durations = Img2WebPComposer.frameDurationsMs(frameCount: files.count, fps: fps)
-        try await runImg2WebP(img2webp, arguments: Img2WebPComposer.arguments(frameFiles: files, durationsMs: durations) + ["-o", part.path])
+        let durations = Img2WebPComposer.frameDurationsMs(frameCount: names.count, fps: fps)
+        try await runImg2WebP(img2webp, arguments: Img2WebPComposer.arguments(frameFiles: names, durationsMs: durations) + ["-o", part.path],
+                              currentDirectory: framesDir)
         progress(1.0)
     }
 
     /// img2webp を実行する(進捗出力が無いので待つだけ)。失敗時は標準エラーの末尾つきで投げる。
-    private static func runImg2WebP(_ tool: URL, arguments: [String]) async throws {
+    private static func runImg2WebP(_ tool: URL, arguments: [String], currentDirectory: URL? = nil) async throws {
         let box = ProcessBox()
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
@@ -376,13 +377,14 @@ public enum FFmpegVideoExporter {
                 box.process = proc
                 proc.executableURL = tool
                 proc.arguments = arguments
+                proc.currentDirectoryURL = currentDirectory
                 let errPipe = Pipe()
                 proc.standardOutput = Pipe()
                 proc.standardError = errPipe
                 let errBuffer = ErrorTail()
                 errPipe.fileHandleForReading.readabilityHandler = { h in errBuffer.append(h.availableData) }
                 proc.terminationHandler = { p in
-                    errPipe.fileHandleForReading.readabilityHandler = nil
+                    errBuffer.drain(errPipe.fileHandleForReading)
                     if box.cancelled {
                         cont.resume(throwing: CancellationError())
                     } else if p.terminationStatus == 0 {
