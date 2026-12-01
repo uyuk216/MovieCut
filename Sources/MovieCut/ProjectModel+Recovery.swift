@@ -73,6 +73,23 @@ extension ProjectModel {
         restoredFromRecovery = false
     }
 
+    /// 保存先のファイルの中身が、いま書いた写しと同じになったことを確かめてから `documentDidSave()` を呼ぶ。
+    /// `fileWrapper` は「書く中身を作った」時点で、ディスクへ書けたかはまだ分からない(満杯・権限なし・取り外しで失敗しうる)。
+    /// 書けていなければ下げない(= 復元した内容の写しを消さない)。書き込みの完了が遅れることがあるので、少し待って数回見直す。
+    func confirmSavedToDisk(snapshot: Data, attempt: Int = 0) {
+        if Self.fileMatches(url: fileURL, snapshot: snapshot) { documentDidSave(); return }
+        guard attempt < 6 else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            MainActor.assumeIsolated { self?.confirmSavedToDisk(snapshot: snapshot, attempt: attempt + 1) }
+        }
+    }
+
+    /// 保存先(あれば)の中身が写しと一致するか。
+    nonisolated static func fileMatches(url: URL?, snapshot: Data) -> Bool {
+        guard let url, let disk = try? Data(contentsOf: url, options: .mappedIfSafe) else { return false }
+        return disk == snapshot
+    }
+
     /// 書類を閉じるとき: タイマーを止め、写しを消す(閉じた = 捨てた、か、保存済み)。
     func closeRecovery() {
         recoveryTimer?.invalidate()

@@ -147,6 +147,26 @@ final class AutosaveRecoveryAppTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: file.path), "保存済みなので写しを消す")
     }
 
+    /// 項目5の修正: 書けていない(保存失敗)ときはフラグを下げず、中身が一致して初めて下げる
+    func testRestoredFlagLowersOnlyWhenDiskMatchesSnapshot() throws {
+        let dir = try tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let snap = try Project.new().encoded()
+        let url = dir.appendingPathComponent("a.mcpjc")
+        // 書けていない(ファイルが無い / 古い中身)
+        XCTAssertFalse(ProjectModel.fileMatches(url: url, snapshot: snap))
+        try Data("old".utf8).write(to: url)
+        XCTAssertFalse(ProjectModel.fileMatches(url: url, snapshot: snap))
+        XCTAssertFalse(ProjectModel.fileMatches(url: nil, snapshot: snap))
+        let m = ProjectModel(project: Project.new())
+        m.restoredFromRecovery = true
+        m.confirmSavedToDisk(snapshot: snap, attempt: 99)  // 見直しの上限: 失敗扱い
+        XCTAssertTrue(m.restoredFromRecovery, "保存失敗ではフラグが下がらない")
+        // 書けた
+        try snap.write(to: url)
+        XCTAssertTrue(ProjectModel.fileMatches(url: url, snapshot: snap))
+    }
+
     func testRecoveryListSkipsBrokenFilesAndSortsByTime() throws {
         let dir = try tempDir()
         defer { try? FileManager.default.removeItem(at: dir) }
