@@ -74,4 +74,17 @@ final class Wave6PackageAtomicTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path))
         XCTAssertEqual(siblings(of: folder).filter { $0.contains(".tmp-") || $0.contains(".old-") }, [])
     }
+
+    /// 精査で追加: パッケージでない既存フォルダ(関係ないファイル入り)は入れ替えない。
+    func testRefusesToReplaceNonPackageFolder() throws {
+        let folder = tmp.appendingPathComponent("書類")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let keep = folder.appendingPathComponent("大事.txt")
+        try Data("keep".utf8).write(to: keep)
+        let src = try makeSource("a.wav", "A")
+        XCTAssertThrowsError(try MediaPackage.write(MediaPackage.plan(project(withSrc: src)), to: folder, projectName: "作品")) { e in
+            XCTAssertEqual(e as? MediaPackageError, .notAPackage(path: folder.path))
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: keep.path), "関係ないファイルは残る")
+    }
 }

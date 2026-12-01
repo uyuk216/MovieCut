@@ -107,9 +107,16 @@ public enum MediaPackage {
     /// 完成してから入れ替える。素材のコピー等で失敗しても、例外になるだけで
     /// `folder` は手付かずのまま(既存のパッケージも壊れない)。一時フォルダは
     /// 成功・失敗どちらでも残さない。
+    ///
+    /// 既存の `folder` は丸ごと入れ替えるので、中身がパッケージ(直下にプロジェクトファイルがある)
+    /// でないフォルダは入れ替えずに `MediaPackageError.notAPackage` にする(関係ないファイルを消さないため)。
+    /// 退避→配置の間でプロセスが落ちた場合は、隣に `.<名前>.old-…`(元のパッケージ)が残る。
     @discardableResult
     public static func write(_ plan: Plan, to folder: URL, projectName: String, fileManager: FileManager = .default) throws -> URL {
         let parent = folder.deletingLastPathComponent()
+        if fileManager.fileExists(atPath: folder.path), !isPackageFolder(folder, fileManager: fileManager) {
+            throw MediaPackageError.notAPackage(path: folder.path)
+        }
         try fileManager.createDirectory(at: parent, withIntermediateDirectories: true)
         let tmp = parent.appendingPathComponent(".\(folder.lastPathComponent).tmp-\(UUID().uuidString)")
         do {
@@ -141,5 +148,21 @@ public enum MediaPackage {
         }
         if hadExisting { try? fileManager.removeItem(at: backup) }
         return folder.appendingPathComponent("\(projectName).\(ProjectFileExtension.current)")
+    }
+
+    /// 空のフォルダか、直下にプロジェクトファイルがあるフォルダなら true(入れ替えてよい)。
+    static func isPackageFolder(_ folder: URL, fileManager: FileManager) -> Bool {
+        guard let names = try? fileManager.contentsOfDirectory(atPath: folder.path) else { return false }
+        let visible = names.filter { !$0.hasPrefix(".") }
+        return visible.isEmpty || visible.contains { ProjectFileExtension.isReadableFile(URL(fileURLWithPath: $0)) }
+    }
+}
+
+public enum MediaPackageError: Error, LocalizedError, Equatable {
+    case notAPackage(path: String)
+    public var errorDescription: String? {
+        switch self {
+        case .notAPackage(let path): return "パッケージではないフォルダは上書きしません: \(path)"
+        }
     }
 }
