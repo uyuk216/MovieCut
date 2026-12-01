@@ -365,10 +365,12 @@ public struct Track: Codable, Equatable, Identifiable {
     /// 同期ロック: 挿入編集などで他のレイヤーがずれるとき、このレイヤーも一緒にずらす。
     /// 既定はオンなので、外したとき(false)だけ書く。
     public var syncLock: Bool? = nil
+    /// レイヤーの言語(BCP 47 の短いコード。例 "ja" / "en")。字幕レイヤーの言語分けに使う。未設定は書かない。
+    public var language: String? = nil
     public var clips: [Clip] = []
     public var extra: [String: JSONValue] = [:]
 
-    static let knownKeys: Set<String> = ["id", "name", "hidden", "muted", "locked", "solo", "height", "volume", "pan", "clips", "syncLock"]
+    static let knownKeys: Set<String> = ["id", "name", "hidden", "muted", "locked", "solo", "height", "volume", "pan", "clips", "syncLock", "language"]
 
     public init() {}
     public init(name: String) { self.name = name }
@@ -406,10 +408,11 @@ public struct Track: Codable, Equatable, Identifiable {
         height = l.string("height")
         volume = l.double("volume")
         pan = l.double("pan")
+        language = l.string("language")
         clips = l.value("clips") ?? []
         extra = l.extra()
         // 型が違って読めなかった A6・トラックミキサーの項目は、捨てずにそのまま書き戻す
-        for (key, ok) in [("hidden", hidden != nil), ("muted", muted != nil), ("locked", locked != nil), ("solo", solo != nil), ("height", height != nil), ("volume", volume != nil), ("pan", pan != nil), ("syncLock", syncLock != nil)] where !ok {
+        for (key, ok) in [("hidden", hidden != nil), ("muted", muted != nil), ("locked", locked != nil), ("solo", solo != nil), ("height", height != nil), ("volume", volume != nil), ("pan", pan != nil), ("syncLock", syncLock != nil), ("language", language != nil)] where !ok {
             if let raw: JSONValue = l.value(key) { extra[key] = raw }
         }
     }
@@ -427,6 +430,7 @@ public struct Track: Codable, Equatable, Identifiable {
         try c.encodeIfPresent(volume, forKey: AnyKey("volume"))
         try c.encodeIfPresent(pan, forKey: AnyKey("pan"))
         try c.encodeIfPresent(syncLock, forKey: AnyKey("syncLock"))
+        try c.encodeIfPresent(language, forKey: AnyKey("language"))
         try c.encode(clips, forKey: AnyKey("clips"))
     }
 }
