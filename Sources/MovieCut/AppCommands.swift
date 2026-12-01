@@ -299,6 +299,7 @@ struct AppCommands: Commands {
                 MenuItemView(spec: AppMenuSpec.ymmpExport(s), perform: run)
                 MenuItemView(spec: AppMenuSpec.webVideoExport(s), perform: run)
                 MenuItemView(spec: AppMenuSpec.pngWavExport(s), perform: run)
+                MenuItemView(spec: AppMenuSpec.stemExport(s), perform: run)
                 MenuItemView(spec: AppMenuSpec.exoExport(s), perform: run)
                 MenuItemView(spec: AppMenuSpec.fcpXmlExport(s), perform: run)
                 MenuItemView(spec: AppMenuSpec.edlExport(s), perform: run)

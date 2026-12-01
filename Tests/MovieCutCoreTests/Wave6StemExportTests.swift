@@ -49,4 +49,23 @@ final class Wave6StemExportTests: XCTestCase {
         t = Track(name: "")
         XCTAssertEqual(StemExport.fileBaseName(for: t, index: 2), "レイヤー3")
     }
+
+    /// 精査で追加: 他レイヤーを消音した写しでも、BGM のステムは元のプロジェクトどおり声の区間で下がる。
+    func testBgmStemKeepsDuckingFromVoiceLayer() throws {
+        let voiceWav = tmp.appendingPathComponent("voice.wav")
+        try AudioFixture.writeSine(voiceWav, sampleRate: 24000, channels: 1, frequency: 440, segments: [(0.5, 0.5)])
+        let bgmWav = tmp.appendingPathComponent("bgm.wav")
+        try AudioFixture.writeSine(bgmWav, sampleRate: 24000, channels: 1, frequency: 880, segments: [(1.5, 0.5)])
+        var v = Clip(); v.type = .voice; v.src = voiceWav.path; v.start = 0; v.duration = 0.5
+        var b = Clip(); b.type = .audio; b.src = bgmWav.path; b.start = 0; b.duration = 1.5; b.duck = Duck(amount: -20)
+        var p = Project()
+        p.tracks = [Track(name: "声"), Track(name: "BGM")]
+        p.tracks[0].clips = [v]
+        p.tracks[1].clips = [b]
+        let stems = try StemExport.exportStems(project: p, to: tmp.appendingPathComponent("duck"))
+        let bgm = try XCTUnwrap(stems.first { $0.trackIndex == 1 })
+        let during = try AudioFixture.peak(bgm.file, from: 0.15, to: 0.4)
+        let after = try AudioFixture.peak(bgm.file, from: 1.2, to: 1.45)
+        XCTAssertLessThan(during, after * 0.3, "声の区間で BGM が下がる: during \(during) / after \(after)")
+    }
 }

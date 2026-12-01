@@ -592,7 +592,9 @@ public enum AudioMixer {
     /// `keepHeadroom`: 書き込み時に ±1 へ丸めず、Float のまま書く(書き出し時の
     /// ラウドネス正規化が、潰れていない波形を測るため。正規化が有効なときだけ使う)。
     /// 既定は従来どおり丸める(プレビュー・試聴はビット同一)。
-    static func mixdownDetailed(project: Project, to url: URL, range: ExportRange? = nil, vst3Provider: (any AudioEffectProviding)? = nil, trackMixOverride: TrackMixGains? = nil, keepHeadroom: Bool = false) throws -> MixResult {
+    /// `voiceSpansOverride`: ダッキングの声の区間を外から渡す(ステム書き出しで、他レイヤーを
+    /// 消音した写しでも元のプロジェクトどおりに下がるように)。nil なら `project` から数える。
+    static func mixdownDetailed(project: Project, to url: URL, range: ExportRange? = nil, vst3Provider: (any AudioEffectProviding)? = nil, trackMixOverride: TrackMixGains? = nil, keepHeadroom: Bool = false, voiceSpansOverride: [Ducking.Span]? = nil) throws -> MixResult {
         let sr = mixSampleRate
         // 範囲の頭(サンプル)。クリップの位置をこの分だけ前へずらすと、負の開始と同じ扱いで頭が切られる
         let shift = range.map { Int(($0.start * sr).rounded()) } ?? 0
@@ -600,7 +602,7 @@ public enum AudioMixer {
         // 対象クリップを開始フレーム順に
         var items: [Item] = []
         // ダッキング: 声(ボイスクリップ)の区間。BGM が複数あっても 1 回だけ数える
-        let voiceSpans = project.allClips.contains(where: { $0.hasDuck }) ? Ducking.voiceSpans(in: project) : []
+        let voiceSpans = voiceSpansOverride ?? (project.allClips.contains(where: { $0.hasDuck }) ? Ducking.voiceSpans(in: project) : [])
         // 複合クリップの中の音は、親と同じ列に平らにして混ぜる(レイヤーの消音・ソロは各階層で決まる)
         for (c, tmix) in CompoundEditing.audibleClipsWithTrackMix(in: project) where c.type == .audio || c.type == .voice || c.type == .video {
                 guard let s = c.src, !s.isEmpty, c.duration > 0, !c.isFreeze else { continue }   // フリーズフレームは無音

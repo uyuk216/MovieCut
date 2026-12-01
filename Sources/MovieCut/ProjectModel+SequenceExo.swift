@@ -58,6 +58,44 @@ extension ProjectModel {
         }
     }
 
+    // MARK: ステム(第6波)
+
+    /// 出力 ▸ レイヤーごとの音声(ステム)を書き出す…: フォルダを選び、音の出るレイヤーごとに WAV を書く。
+    func chooseAndExportStems() {
+        guard canExport else { return }
+        if reportMissingMediaForExport() { return }
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.title = L10n.t("レイヤーごとの音声(ステム)を書き出す")
+        panel.message = L10n.t("選んだフォルダに「レイヤー名.wav」(16 ビット / 48 kHz)を書きます。同じ名前のファイルは上書きします。")
+        panel.prompt = L10n.t("ここに書き出す")
+        let range = project.exportRange
+        let run: (NSApplication.ModalResponse) -> Void = { [weak self] resp in
+            guard resp == .OK, let dir = panel.url, let self else { return }
+            Task { @MainActor in
+                if case .success(let done) = await self.runStemExport(to: dir, range: range) {
+                    NSWorkspace.shared.activateFileViewerSelecting([done])
+                }
+            }
+        }
+        FilePanelPresenter.shared.present(panel, window: window, completion: run)
+    }
+
+    /// 書き出しシートを出してステムを書く(進み具合はレイヤーの数で刻む)。
+    func runStemExport(to directory: URL, range: ExportRange? = nil) async -> ExportOutcome {
+        guard !directExportBlocked() else { return .failure(ExportError.writerFailed(nil)) }
+        let snapshot = project
+        return await runJob(title: "ステムを書き出しています", fileName: directory.lastPathComponent, notices: [],
+                            success: String(format: L10n.t("%@ にレイヤーごとの WAV を書き出しました"), directory.lastPathComponent), result: directory) { progress in
+            nonisolated(unsafe) let vst3 = AppServices.vst3EffectProvider   // 専用タスクの中だけで使う
+            let stems = try await Task.detached { try StemExport.exportStems(project: snapshot, to: directory, range: range, vst3Provider: vst3) }.value
+            progress(1)
+            if stems.isEmpty { throw ExportError.noAudio }
+        }
+    }
+
     // MARK: exo
 
     /// 保存パネルで保存先を選び、AviUtl 拡張編集用の .exo を書く。対応できない要素はレポートで必ず見せる(ymmp と同じ流儀)。

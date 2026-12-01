@@ -31,6 +31,9 @@ public enum StemExport {
         try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: tmpDir) }
 
+        // ダッキングの声の区間は元のプロジェクトで数える(他レイヤーを消音した写しで数えると
+        // 声のレイヤーが消えて、BGM のステムが下がらなくなる)。
+        let voiceSpans = Ducking.voiceSpans(in: project)
         for (i, track) in project.tracks.enumerated() {
             guard !track.clips.isEmpty, project.isAudible(track) else { continue }
             var solo = project
@@ -39,7 +42,7 @@ public enum StemExport {
                 solo.tracks[j].muted = j == i ? nil : true
             }
             let caf = tmpDir.appendingPathComponent("stem-\(i).caf")
-            let mix = try AudioMixer.mixdownDetailed(project: solo, to: caf, range: range, vst3Provider: vst3Provider)
+            let mix = try AudioMixer.mixdownDetailed(project: solo, to: caf, range: range, vst3Provider: vst3Provider, voiceSpansOverride: voiceSpans)
             guard mix.sourceCount > 0 else { continue }
             let base = fileBaseName(for: track, index: i)
             var name = base
@@ -47,7 +50,7 @@ public enum StemExport {
             while usedNames.contains(name.lowercased()) { name = "\(base)-\(n)"; n += 1 }
             usedNames.insert(name.lowercased())
             let wav = folder.appendingPathComponent("\(name).wav")
-            try convertToWav16(input: caf, output: wav)
+            try WavFileWriter.convertToWav16(input: caf, output: wav)
             stems.append(Stem(trackIndex: i, trackName: track.name, file: wav, duration: mix.duration))
         }
         return stems
@@ -59,40 +62,5 @@ public enum StemExport {
         let cleaned = track.name.components(separatedBy: invalid).joined(separator: " ")
             .trimmingCharacters(in: .whitespaces)
         return cleaned.isEmpty ? "レイヤー\(index + 1)" : cleaned
-    }
-
-    /// Float32 CAF(48kHz ステレオ)を 16bit WAV へ変換する。±1 で丸める。
-    static func convertToWav16(input: URL, output: URL) throws {
-        let inFile = try AVAudioFile(forReading: input)
-        let settings: [String: Any] = [
-            AVFormatIDKey: kAudioFormatLinearPCM,
-            AVSampleRateKey: inFile.processingFormat.sampleRate,
-            AVNumberOfChannelsKey: 2,
-            AVLinearPCMBitDepthKey: 16,
-            AVLinearPCMIsFloatKey: false,
-            AVLinearPCMIsBigEndianKey: false,
-            AVLinearPCMIsNonInterleaved: false,
-        ]
-        try? FileManager.default.removeItem(at: output)
-        let outFile = try AVAudioFile(forWriting: output, settings: settings, commonFormat: .pcmFormatInt16, interleaved: true)
-        let inFmt = inFile.processingFormat
-        let outFmt = outFile.processingFormat
-        let chunk: AVAudioFrameCount = 16384
-        guard let inBuf = AVAudioPCMBuffer(pcmFormat: inFmt, frameCapacity: chunk),
-              let outBuf = AVAudioPCMBuffer(pcmFormat: outFmt, frameCapacity: chunk) else { return }
-        while inFile.framePosition < inFile.length {
-            let want = AVAudioFrameCount(min(Int64(chunk), inFile.length - inFile.framePosition))
-            try inFile.read(into: inBuf, frameCount: want)
-            let n = Int(inBuf.frameLength)
-            guard n > 0, let src = inBuf.floatChannelData, let dst = outBuf.int16ChannelData else { break }
-            outBuf.frameLength = AVAudioFrameCount(n)
-            for ch in 0..<2 {
-                for k in 0..<n {
-                    let v = min(max(src[ch][k], -1), 1)
-                    dst[0][k * 2 + ch] = Int16(v * 32767)
-                }
-            }
-            try outFile.write(from: outBuf)
-        }
     }
 }
