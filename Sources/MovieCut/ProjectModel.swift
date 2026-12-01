@@ -585,10 +585,23 @@ final class ProjectModel: ObservableObject {
     private func replace(with newView: Project, name: String) {
         // シーンの中にいるあいだは、見え方をシーンの定義へ戻してから根にする(複合スコープとは同時に入らない)
         var rootCandidate = newView
-        if let sid = editingSceneId, let sr = sceneScopeRoot, let e = SceneScope.embed(view: newView, into: sr, sceneId: sid) { rootCandidate = e }
+        if let sid = editingSceneId, let sr = sceneScopeRoot {
+            // シーンの定義へ戻せなかったときは、シーンの中身を根として適用しない(複合スコープと同じ防御)
+            guard let e = SceneScope.embed(view: newView, into: sr, sceneId: sid) else {
+                statusText = Self.scopeLostNotice
+                return
+            }
+            rootCandidate = e
+        }
         guard let rootNew = compoundPath.isEmpty ? rootCandidate : scopeRoot.flatMap({ CompoundScope.embed(view: rootCandidate, into: $0, path: compoundPath) }) else {
             // 通常は届かない(applyRoot が「path 非空 ⇒ scopeRoot あり・path は根に実在」を保つ)。崩れたときに無言で捨てない
             statusText = Self.scopeLostNotice
+            return
+        }
+        // シーンの循環を新しく作る編集は断る(貼り付け・複製で、開いているシーン自身への参照が入るのを防ぐ)。
+        // 既に循環がある書類では、循環を新たに作らない編集まで止めない
+        if !SceneEditing.hasCycle(in: rootProject), SceneEditing.hasCycle(in: rootNew) {
+            statusText = "シーンの循環参照ができるため、この操作はできません"
             return
         }
         applyRoot(rootNew, name: name)
