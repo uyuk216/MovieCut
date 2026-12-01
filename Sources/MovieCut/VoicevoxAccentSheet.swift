@@ -139,8 +139,30 @@ struct VoicevoxAccentSheet: View {
     }
 
     /// 核位置を変える。範囲は句のモーラ数に収める(0 = 平板)。
+    /// 核位置だけでは合成の音が変わらないので(/synthesis はモーラの音高をそのまま使う)、
+    /// エンジンに核どおりの音高を計算させ、その句の音高だけ差し替える(ほかの句の手修正は残す)。
     private func setAccent(_ v: Int, at i: Int) {
         phrases = VoicevoxAccent.settingAccent(v, at: i, in: phrases)
+        let snapshot = phrases
+        Task { @MainActor in
+            guard let recomputed = await recomputePitches(snapshot), phrases == snapshot else { return }   // 待つ間に別の操作があれば捨てる
+            phrases = VoicevoxAccent.takingPitches(ofPhrase: i, from: recomputed, into: snapshot)
+        }
+    }
+
+    /// /mora_pitch で音高を計算し直す。エンジンに届かなければ nil(核位置だけ変わり、知らせを出す)。
+    private func recomputePitches(_ p: [VoicevoxAccentPhrase]) async -> [VoicevoxAccentPhrase]? {
+        guard let c = clip, let ch = model.project.characters.first(where: { $0.id == (c.charId ?? "") }) else { return nil }
+        do {
+            if ch.engine == "voicevox" {
+                return try await RealVoiceProvider(project: model.project, engine: AppServices.engine).voicevox.moraPitch(accentPhrases: p, speaker: ch.speaker ?? 3)
+            } else if let spec = VoicevoxFamily.spec(forEngine: ch.engine) {
+                return try await VoicevoxFamilyPluginClient(spec: spec).moraPitch(accentPhrases: p, speaker: ch.speaker ?? 3)
+            }
+        } catch {
+            errorText = "核位置に合わせた音高を計算できませんでした(エンジンに接続できません)。音高のスライダーで調整してください。"
+        }
+        return nil
     }
 
     /// モーラ全体の長さを変える(子音・母音の比率は Core 側で保つ)。
