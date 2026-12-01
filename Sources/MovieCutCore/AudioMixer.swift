@@ -589,7 +589,7 @@ public enum AudioMixer {
     }
 
     /// `range` があれば、その区間だけを切り出して書く(出力の 0 秒 = range.start)。nil なら全体。
-    static func mixdownDetailed(project: Project, to url: URL, range: ExportRange? = nil, vst3Provider: (any AudioEffectProviding)? = nil) throws -> MixResult {
+    static func mixdownDetailed(project: Project, to url: URL, range: ExportRange? = nil, vst3Provider: (any AudioEffectProviding)? = nil, trackMixOverride: TrackMixGains? = nil) throws -> MixResult {
         let sr = mixSampleRate
         // 範囲の頭(サンプル)。クリップの位置をこの分だけ前へずらすと、負の開始と同じ扱いで頭が切られる
         let shift = range.map { Int(($0.start * sr).rounded()) } ?? 0
@@ -615,7 +615,8 @@ public enum AudioMixer {
                 var item = Item(clip: c, startFrame: sf, endFrame: ef, offset: off, remapped: remap, gain: Float(c.volume ?? 1))
                 item.voiceSpeed = voiceSpeed
                 item.fullStart = fullStart
-                item.trackL = tmix.l; item.trackR = tmix.r
+                let applied = trackMixOverride ?? tmix   // 試聴は元のミックスでのゲインを外から渡す
+                item.trackL = applied.l; item.trackR = applied.r
                 if c.hasAudioFade {
                     item.fadeStart = fullStart; item.length = fullLength
                     item.fadeInFrames = min(fullLength, Int((c.fadeInOrDefault * sr).rounded()))

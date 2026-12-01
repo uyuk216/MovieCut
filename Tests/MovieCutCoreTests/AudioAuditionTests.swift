@@ -135,4 +135,23 @@ final class AudioAuditionTests: XCTestCase {
         XCTAssertNil(try AudioAudition.renderSnippet(project: p, clipId: "a", at: 5, to: tmp.appendingPathComponent("x.caf")), "範囲の外")
         XCTAssertNil(try AudioAudition.renderSnippet(project: p, clipId: "zzz", at: 0.2, to: tmp.appendingPathComponent("y.caf")), "対象が無い")
     }
+
+    func testSnippetFollowsLayerVolumeAndCompoundTrackGain() throws {
+        let a = try wav("a.wav", amp: 0.4), kid = try wav("kid2.wav", amp: 0.4)
+        var p = project([[clip("a", src: a, start: 0, duration: 4)]])
+        p.tracks[0].volume = 0.5
+        let out = tmp.appendingPathComponent("vol.caf")
+        _ = try AudioAudition.renderSnippet(project: p, clipId: "a", at: 1, to: out)
+        XCTAssertEqual(try AudioFixture.peak(out, from: 0.05, to: 0.45), 0.2, accuracy: 0.02, "レイヤーの音量が試聴にも効く")
+
+        // 複合の中: 外側レイヤー 0.5 × 中のレイヤー 0.5 = 0.25
+        var comp = clip("comp", .compound, src: nil, start: 0, duration: 4)
+        var kt = Track(name: "中"); kt.volume = 0.5; kt.clips = [clip("kid", src: kid, start: 0, duration: 4)]
+        comp.tracks = [kt]
+        var q = project([[comp]])
+        q.tracks[0].volume = 0.5
+        let out2 = tmp.appendingPathComponent("vol2.caf")
+        _ = try AudioAudition.renderSnippet(project: q, clipId: "kid", at: 1, to: out2)
+        XCTAssertEqual(try AudioFixture.peak(out2, from: 0.05, to: 0.45), 0.1, accuracy: 0.02)
+    }
 }
