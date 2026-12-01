@@ -67,6 +67,12 @@ extension ProjectModel {
         }
     }
 
+    /// 保存が成功したとき: 復元した書類でも「保存済み」に戻す(復元用の写しを次の周期で消せるようにする)。
+    /// 下げないと、保存後にクラッシュしたとき、保存済みの内容を「未保存の編集」として復元に出してしまう。
+    func documentDidSave() {
+        restoredFromRecovery = false
+    }
+
     /// 書類を閉じるとき: タイマーを止め、写しを消す(閉じた = 捨てた、か、保存済み)。
     func closeRecovery() {
         recoveryTimer?.invalidate()

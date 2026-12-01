@@ -131,6 +131,22 @@ final class AutosaveRecoveryAppTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
     }
 
+    /// 項目5(B-4 の (2)): 復元した書類を保存したら復旧フラグが下がり、次の周期で写しが消える
+    func testSaveLowersRestoredFlagSoRecoveryFileIsRemoved() throws {
+        let dir = try tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let m = ProjectModel(project: Project.new())
+        m.restoredFromRecovery = true
+        m.autosaveTick(directory: dir, edited: m.restoredFromRecovery, synchronous: true)
+        let file = dir.appendingPathComponent(AutosaveRecovery.fileName(sessionID: m.recoverySessionID))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
+
+        m.documentDidSave()
+        XCTAssertFalse(m.restoredFromRecovery, "保存成功でフラグが下がる")
+        m.autosaveTick(directory: dir, edited: m.restoredFromRecovery, synchronous: true)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path), "保存済みなので写しを消す")
+    }
+
     func testRecoveryListSkipsBrokenFilesAndSortsByTime() throws {
         let dir = try tempDir()
         defer { try? FileManager.default.removeItem(at: dir) }

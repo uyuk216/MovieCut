@@ -67,6 +67,7 @@ final class ProjectDocument: ReferenceFileDocument {
         // あわせて、保存した中身を世代バックアップへ残す(保存先が決まっているときだけ。別のキューで書き、保存を待たせない)
         DispatchQueue.main.async { [model] in
             MainActor.assumeIsolated {
+                model.documentDidSave()
                 RecentProjectsController.shared.record(url: model.fileURL)
                 ProjectVersionRecorder.record(data: snapshot, projectURL: model.fileURL)
             }
