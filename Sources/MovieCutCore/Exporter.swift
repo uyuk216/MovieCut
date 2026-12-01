@@ -213,6 +213,9 @@ public final class Exporter {
         let url = finalURL.deletingLastPathComponent()
             .appendingPathComponent(".moviecut-\(UUID().uuidString).part.\(finalURL.pathExtension)")
         try? FileManager.default.removeItem(at: url)
+        // writer を作った後のどの失敗(canAdd・音声読み込み・startWriting など)でも一時ファイルだけは残さない。
+        // 成功時は AtomicReplace で移動済みなので何もしない(最終の出力先には触らない)
+        defer { try? FileManager.default.removeItem(at: url) }
         nonisolated(unsafe) let writer: AVAssetWriter
         let isProRes = plan.isProRes
         do { writer = try AVAssetWriter(outputURL: url, fileType: plan.container == .mov ? .mov : .mp4) }
