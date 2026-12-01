@@ -13,9 +13,10 @@ final class MixerBusTests: XCTestCase {
 
     func testEffectiveGainsMultiplyBusGainAndPan() {
         let (p, t) = projectWithBus()
-        // レイヤーのゲイン 1・中央に、バスの音量 0.5・左いっぱいを掛ける
+        // レイヤーのゲイン 1・中央に、バスの音量 0.5・左いっぱいを掛ける。
+        // AudioPan は等パワーで端は +3dB(√2倍)なので、左は 0.5×√2
         let got = MixerRouting.effectiveGains(.identity, for: t, in: p)
-        XCTAssertEqual(got.l, 0.5, accuracy: 1e-6)
+        XCTAssertEqual(got.l, 0.70710678, accuracy: 1e-6)
         XCTAssertEqual(got.r, 0, accuracy: 1e-6)
         // バスの設定が標準なら何も変わらない
         var p2 = Project()

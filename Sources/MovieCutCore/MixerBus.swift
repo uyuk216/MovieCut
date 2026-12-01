@@ -23,8 +23,8 @@ public struct MixerBus: Codable, Equatable, Sendable {
     static let knownKeys: Set<String> = ["id", "name", "gain", "pan"]
 
     public init() {}
-    public init(id: String = newId(), name: String, gain: Double? = nil, pan: Double? = nil) {
-        self.id = id
+    public init(id: String? = nil, name: String, gain: Double? = nil, pan: Double? = nil) {
+        self.id = id ?? newId()
         self.name = name
         self.gain = gain
         self.pan = pan

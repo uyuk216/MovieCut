@@ -68,12 +68,12 @@ final class PlanarTrackTests: XCTestCase {
         let b = quad((0.2, 0), (1, 0), (1, 1), (0.2, 1))
         let track = PlanarTrack(sourceClipId: "src",
                                 startQuad: a,
-                                samples: [PlanarTrackSample(t: 0, quad: a), PlanarTrackSample(t: 2, quad: b)])
-        // 中間は線形補間
-        XCTAssertEqual(track.quad(at: 1)?.corners[0].x, 0.1, accuracy: 1e-9)
+                                samples: [PlanarTrackSample(t: 0, quad: a), PlanarTrackSample(t: 1, quad: b)])
+        // 中間は線形補間(サンプル間隔は maxGap=1.0 秒以内にすること)
+        XCTAssertEqual(track.quad(at: 0.5)?.corners[0].x ?? -1, 0.1, accuracy: 1e-9)
         // 端より外は端の値のまま
-        XCTAssertEqual(track.quad(at: -1)?.corners[0].x, 0, accuracy: 1e-9)
-        XCTAssertEqual(track.quad(at: 5)?.corners[0].x, 0.2, accuracy: 1e-9)
+        XCTAssertEqual(track.quad(at: -1)?.corners[0].x ?? -1, 0, accuracy: 1e-9)
+        XCTAssertEqual(track.quad(at: 5)?.corners[0].x ?? -1, 0.2, accuracy: 1e-9)
         // 検出の無い区間が maxGap より大きいと nil
         let gapped = PlanarTrack(sourceClipId: "src",
                                  startQuad: a,
@@ -82,7 +82,7 @@ final class PlanarTrackTests: XCTestCase {
         // 見失い以降は nil
         let lost = PlanarTrack(sourceClipId: "src",
                                startQuad: a,
-                               samples: [PlanarTrackSample(t: 0, quad: a), PlanarTrackSample(t: 2, quad: b)],
+                               samples: [PlanarTrackSample(t: 0, quad: a), PlanarTrackSample(t: 1, quad: b)],
                                lostAt: 1)
         XCTAssertNil(lost.quad(at: 1.5))
         XCTAssertNotNil(lost.quad(at: 0.5))

@@ -396,7 +396,7 @@ public struct Track: Codable, Equatable, Identifiable {
     /// トラックミキサーのエフェクト: レイヤーの音をまとめたあとにかける AudioFx。未設定は書かない。
     public var trackFx: AudioFx? = nil
     /// トラックミキサーのオートメーション: プロジェクト時刻基準のキーフレーム(キー "volume" / "pan")。空は書かない。
-    public var trackAutomation: [String: [Keyframe]] = []
+    public var trackAutomation: [String: [Keyframe]] = [:]
     public var clips: [Clip] = []
     public var extra: [String: JSONValue] = [:]
     /// B-1(案B): 読み込み時に退避した既知キーの記録(ファイルには書かない。等しさにも入れない)

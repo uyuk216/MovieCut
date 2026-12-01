@@ -71,9 +71,9 @@ final class LensCorrectionTests: XCTestCase {
          "lensCorrection":{"profileName":"Sony FE 24-70mm","k1":-0.2,"k2":0.05}}
         """
         let clip = try JSONDecoder().decode(Clip.self, from: Data(json.utf8))
-        XCTAssertEqual(clip.rollingShutter?.strengthOrDefault, 0.8, accuracy: 1e-9)
+        XCTAssertEqual(clip.rollingShutter?.strengthOrDefault ?? -1, 0.8, accuracy: 1e-9)
         XCTAssertEqual(clip.lensCorrection?.profileName, "Sony FE 24-70mm")
-        XCTAssertEqual(clip.lensCorrection?.k1OrDefault, -0.2, accuracy: 1e-9)
+        XCTAssertEqual(clip.lensCorrection?.k1OrDefault ?? -1, -0.2, accuracy: 1e-9)
         let enc = JSONEncoder()
         enc.outputFormatting = [.sortedKeys]
         let once = try enc.encode(clip)

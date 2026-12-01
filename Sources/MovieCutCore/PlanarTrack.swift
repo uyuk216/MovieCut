@@ -44,6 +44,13 @@ public struct PlanarQuad: Codable, Equatable, Sendable {
     /// 有効か(4点・有限・面積が正で、角が潰れていない)。
     public var isValid: Bool {
         guard corners.count == 4, corners.allSatisfy({ $0.isFinite }) else { return false }
+        // 角が重なっていると面積があっても4点対応が作れない(ホモグラフィが解けない)
+        for i in 0..<4 {
+            for j in (i + 1)..<4 {
+                let dx = corners[i].x - corners[j].x, dy = corners[i].y - corners[j].y
+                if dx * dx + dy * dy <= 1e-18 { return false }
+            }
+        }
         return PlanarMath.area(of: self) > 1e-9
     }
 
