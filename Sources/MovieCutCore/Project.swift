@@ -44,6 +44,8 @@ public struct Project: Codable, Equatable {
     public var mixerBuses: [MixerBus] = []
     /// 色管理のプロジェクト全体設定(既定の入力色空間など)。既定どおりは書かない。
     public var colorSettings: ProjectColorSettings = .init()
+    /// HDR 書き出しの設定。既定(SDR)は書かない。定義は `HdrOutput.swift`。
+    public var hdrOutput: HdrOutputSettings = .init()
     /// タイムライン上のマーカー(M7)。空のときはファイルに書かない。
     public var markers: [Marker] = []
     /// レビューコメント(タイムコード付きの指摘)。空のときはファイルに書かない(使っていないプロジェクトは従来と完全一致)。定義は ReviewComments.swift。
@@ -112,7 +114,7 @@ public struct Project: Codable, Equatable {
     /// B-1(案B): 読み込み時に退避した既知キーの記録(ファイルには書かない。等しさにも入れない)
     public var salvageTracker = ExtraSalvageTracker()
 
-    static let knownKeys: Set<String> = ["formatVersion", "scriptText", "width", "height", "fps", "bg", "codec", "container", "voicevoxUrl", "aquestalkCommand", "characters", "tracks", "mixerBuses", "colorSettings", "markers", "reviewComments", "rangeIn", "rangeOut", "mediaHints", "mediaFingerprints", "proxyLinks", "proxyAssets", "mediaPool", "mediaMetadata", "smartCollections", "targetTrackId", "multicams", "tachies", "readingDictionary", "subtitleY", "scenes", "camera", "transcriptScripts"]
+    static let knownKeys: Set<String> = ["formatVersion", "scriptText", "width", "height", "fps", "bg", "codec", "container", "voicevoxUrl", "aquestalkCommand", "characters", "tracks", "mixerBuses", "colorSettings", "hdrOutput", "markers", "reviewComments", "rangeIn", "rangeOut", "mediaHints", "mediaFingerprints", "proxyLinks", "proxyAssets", "mediaPool", "mediaMetadata", "smartCollections", "targetTrackId", "multicams", "tachies", "readingDictionary", "subtitleY", "scenes", "camera", "transcriptScripts"]
 
     public init() {}
 
@@ -135,6 +137,8 @@ public struct Project: Codable, Equatable {
         mixerBuses = l.value("mixerBuses") ?? []
         let decodedColorSettings: ProjectColorSettings? = l.value("colorSettings")
         colorSettings = decodedColorSettings ?? .init()
+        let decodedHdrOutput: HdrOutputSettings? = l.value("hdrOutput")
+        hdrOutput = decodedHdrOutput ?? .init()
         markers = l.value("markers") ?? []
         reviewComments = l.value("reviewComments") ?? []
         rangeIn = l.value("rangeIn"); rangeOut = l.value("rangeOut")
@@ -177,6 +181,8 @@ public struct Project: Codable, Equatable {
         if mixerBuses.isEmpty, let raw: JSONValue = l.value("mixerBuses"), raw != .array([]) { extra["mixerBuses"] = raw }
         // colorSettings は読めなかったときだけ退避する(読めたものに未知のキーが入っていても、構造体側の extra が保つ)
         if decodedColorSettings == nil, let raw: JSONValue = l.value("colorSettings"), raw != .object([:]) { extra["colorSettings"] = raw }
+        // hdrOutput は読めなかったときだけ退避する(読めたものに未知のキーが入っていても、構造体側の extra が保つ)
+        if decodedHdrOutput == nil, let raw: JSONValue = l.value("hdrOutput"), raw != .object([:]) { extra["hdrOutput"] = raw }
         if markers.isEmpty, let raw: JSONValue = l.value("markers"), raw != .array([]) { extra["markers"] = raw }
         if rangeIn == nil, let raw: JSONValue = l.value("rangeIn"), raw != .null { extra["rangeIn"] = raw }
         if rangeOut == nil, let raw: JSONValue = l.value("rangeOut"), raw != .null { extra["rangeOut"] = raw }
@@ -202,6 +208,7 @@ public struct Project: Codable, Equatable {
         try c.encode(tracks, forKey: AnyKey("tracks"))
         if !mixerBuses.isEmpty { try c.encode(mixerBuses, forKey: AnyKey("mixerBuses")) }
         if !colorSettings.isDefault { try c.encode(colorSettings, forKey: AnyKey("colorSettings")) }
+        if !hdrOutput.isDefault { try c.encode(hdrOutput, forKey: AnyKey("hdrOutput")) }
         if !markers.isEmpty { try c.encode(markers, forKey: AnyKey("markers")) }
         if !reviewComments.isEmpty { try c.encode(reviewComments, forKey: AnyKey("reviewComments")) }
         try c.encodeIfPresent(rangeIn, forKey: AnyKey("rangeIn"))
