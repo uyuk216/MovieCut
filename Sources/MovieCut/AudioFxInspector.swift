@@ -160,7 +160,7 @@ struct AudioFxPanel: View {
                                      step: 0.005, format: { Self.hzText(pow(10, $0)) }, undo: "イコライザーの周波数の変更") {
                                 _ = AudioFxEditing.setEQFreq(&$0, band: band, hz: pow(10, $1))
                             }
-                            fxSlider(band.shortName + "Q", value: band.q(of: eq), range: AudioFx.EQ.qRange, step: 0.05,
+                            fxSlider(band.shortName + "Q", value: band.q(of: eq), range: band == .mid ? AudioFx.EQ.qRange : AudioFx.EQ.shelfQRange.lowerBound...AudioFx.EQ.shelfQDefaultDisplay, step: 0.05,
                                      format: { String(format: "%.2f", $0) }, undo: "イコライザーのQの変更") {
                                 _ = AudioFxEditing.setEQQ(&$0, band: band, q: $1)
                             }

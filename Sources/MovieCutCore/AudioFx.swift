@@ -137,6 +137,11 @@ public struct AudioFx: Codable, Equatable, Sendable {
         /// 周波数・Q の範囲は拡張のフィルター(`AudioFx.Filter`)と同じ。
         public static let freqRange: ClosedRange<Double> = Filter.freqRange
         public static let qRange: ClosedRange<Double> = Filter.qRange
+        /// シェルフ(低域・高域)の Q の範囲。RBJ のシェルフは Q が 1/√2 を超えると肩の近くで山と谷ができ、
+        /// ゲインの範囲(±12 dB)を超えたり、下げたのに持ち上がったりするので、上限は 1/√2(表示 0.71)。
+        public static let shelfQRange: ClosedRange<Double> = 0.3...(1.0 / 2.0.squareRoot())
+        /// UI に出すシェルフ Q の上限(0.01 単位)。この値で確定したら従来式(nil)に戻す。
+        public static let shelfQDefaultDisplay = 0.71
         public static let defaultLowFreq = 100.0, defaultMidFreq = 1000.0, defaultHighFreq = 8000.0, defaultMidQ = 1.0
         public var low: Double?
         public var mid: Double?
@@ -169,8 +174,8 @@ public struct AudioFx: Codable, Equatable, Sendable {
         public var highFreqHz: Double { Self.clampOr(highFreq, Self.freqRange, Self.defaultHighFreq) }
         public var midQValue: Double { Self.clampOr(midQ, Self.qRange, Self.defaultMidQ) }
         /// シェルフの Q。nil は従来のスロープ形式(Q = 1/√2 相当)。
-        public var lowQCustom: Double? { Self.clampOpt(lowQ, Self.qRange) }
-        public var highQCustom: Double? { Self.clampOpt(highQ, Self.qRange) }
+        public var lowQCustom: Double? { Self.clampOpt(lowQ, Self.shelfQRange) }
+        public var highQCustom: Double? { Self.clampOpt(highQ, Self.shelfQRange) }
         /// 周波数か Q を既定から動かしている(再生用ミックスの鍵に足す)。
         public var hasCustomShape: Bool { lowFreq != nil || lowQ != nil || midFreq != nil || midQ != nil || highFreq != nil || highQ != nil }
         public var isFlat: Bool { lowDb == 0 && midDb == 0 && highDb == 0 }

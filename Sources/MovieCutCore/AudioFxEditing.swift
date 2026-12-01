@@ -40,9 +40,9 @@ public enum AudioFxEditing {
         /// UI に出す Q(シェルフの未設定は従来のスロープ形式 = 約 0.71)。
         public func q(of e: AudioFx.EQ) -> Double {
             switch self {
-            case .low: return e.lowQCustom ?? 0.71
+            case .low: return e.lowQCustom.map { min($0, AudioFx.EQ.shelfQDefaultDisplay) } ?? AudioFx.EQ.shelfQDefaultDisplay
             case .mid: return e.midQValue
-            case .high: return e.highQCustom ?? 0.71
+            case .high: return e.highQCustom.map { min($0, AudioFx.EQ.shelfQDefaultDisplay) } ?? AudioFx.EQ.shelfQDefaultDisplay
             }
         }
     }
@@ -72,15 +72,21 @@ public enum AudioFxEditing {
         }
     }
 
-    /// 帯域の Q。中域は既定 1 に戻したら書かない。シェルフは既定(従来のスロープ形式)へ戻すには `resetEQShape`。
+    /// 帯域の Q。中域は既定 1、シェルフは上限(0.71 = 従来のスロープ形式)に戻したら書かない。
+    /// シェルフは 0.3〜0.71 に収める(それより大きいとゲインを超えて山ができる)。
     @discardableResult
     public static func setEQQ(_ c: inout Clip, band: Band, q: Double) -> Bool {
-        let v = q.isFinite ? (min(max(q, AudioFx.EQ.qRange.lowerBound), AudioFx.EQ.qRange.upperBound) * 100).rounded() / 100 : AudioFx.EQ.defaultMidQ
+        func rounded(_ r: ClosedRange<Double>, _ d: Double) -> Double {
+            q.isFinite ? (min(max(q, r.lowerBound), r.upperBound) * 100).rounded() / 100 : d
+        }
+        let shelfMax = AudioFx.EQ.shelfQDefaultDisplay
+        let shelf = min(rounded(AudioFx.EQ.shelfQRange, shelfMax), shelfMax)
+        let mid = rounded(AudioFx.EQ.qRange, AudioFx.EQ.defaultMidQ)
         return editEQShape(&c) { e in
             switch band {
-            case .low: e.lowQ = v
-            case .mid: e.midQ = v == AudioFx.EQ.defaultMidQ ? nil : v
-            case .high: e.highQ = v
+            case .low: e.lowQ = shelf == shelfMax ? nil : shelf
+            case .mid: e.midQ = mid == AudioFx.EQ.defaultMidQ ? nil : mid
+            case .high: e.highQ = shelf == shelfMax ? nil : shelf
             }
         }
     }

@@ -79,6 +79,31 @@ final class Wave3AudioParamTests: XCTestCase {
         XCTAssertEqual(c.audioFx?.eq?.highDb, 4); XCTAssertFalse(c.audioFx!.eq!.hasCustomShape)
     }
 
+    /// 第3波修正 項目1: シェルフの Q は 1/√2 まで。最大にしてもゲインの範囲を大きく超えず、カットで持ち上がらない。
+    func testShelfQIsCappedSoResponseStaysWithinGain() throws {
+        var c = clip()
+        XCTAssertTrue(AudioFxEditing.setEQ(&c, band: .low, db: -12))
+        XCTAssertFalse(AudioFxEditing.setEQQ(&c, band: .low, q: 20), "上限は既定と同じなので書かない")
+        XCTAssertNil(c.audioFx?.eq?.lowQ, "上限(0.71)は従来式のまま nil")
+        // 範囲外の保存値(Q=20)を直接読んでも暴れない
+        var eq = AudioFx.EQ(low: -12, high: 12); eq.lowQ = 20; eq.highQ = 20
+        XCTAssertLessThanOrEqual(try XCTUnwrap(eq.lowQCustom), 0.7072)
+        for f in stride(from: 20.0, through: 20000.0, by: 7.0) {
+            XCTAssertLessThanOrEqual(dB(EQProcessor.magnitude(eq, at: f, sr: sr)), 12.3, "f=\(f)")
+        }
+        var cut = AudioFx.EQ(low: -12); cut.lowQ = 20
+        for f in stride(from: 20.0, through: 20000.0, by: 7.0) {
+            XCTAssertLessThanOrEqual(dB(EQProcessor.magnitude(cut, at: f, sr: sr)), 0.05, "f=\(f)")
+        }
+        // 絞った Q(0.5)は書かれ、既定 0.71 に戻すと消える
+        XCTAssertTrue(AudioFxEditing.setEQQ(&c, band: .high, q: 0.5))
+        XCTAssertEqual(c.audioFx?.eq?.highQ, 0.5)
+        _ = AudioFxEditing.setEQQ(&c, band: .high, q: 0.71)
+        XCTAssertNil(c.audioFx?.eq?.highQ)
+        // 5 バンド側は全部ピーキングなので上限は従来どおり 0.3〜20
+        XCTAssertEqual(AudioFx.ParametricEQ.qRange, 0.3...20)
+    }
+
     func testParametricEQOldJSONAndCustomBands() throws {
         let old: AudioFx.ParametricEQ = try decode(#"{"g250":4,"g4000":-5}"#)
         XCTAssertFalse(old.hasCustomShape)
