@@ -19,3 +19,12 @@
 ## 備考
 - 作業開始時、`.build` のリンク先ディレクトリが無く swift が失敗したため作成した(`.build` は未追跡のまま)。
 - 仕様判断が要る項目は無かった。
+
+## 第1波修正(2026-12-01、Opus チェックを受けて)
+- 項目1 復旧フラグ: `fileWrapper` で「書く中身を作った」時点では下げず、保存先のファイルの中身が写しと一致したのを確かめてから `documentDidSave()` を呼ぶ(`confirmSavedToDisk`。書き込みの完了が遅れる場合に備え 0.5 秒おき最大6回見直す)。書き込み失敗では下がらない。テスト `testRestoredFlagLowersOnlyWhenDiskMatchesSnapshot` を追加。
+- 項目2 Exporter: writer 作成後のどの失敗でも一時ファイルだけ消す(`defer`)。
+- 項目3 AudioExporter(.m4a): 同じフォルダの一時ファイルへ書き、最後に `AtomicReplace` で置く。失敗・キャンセルでは一時ファイルだけ消す。
+- 項目4 `docs/オブジェクトマスク.md` の旧 `boundingRect(ofMask:)` の記述を「修正済み」に訂正。
+- 今回触らなかった(一時ファイル用途か未確認): `AudioMixer.swift:634/902`、`AIImage.swift:78`、`MediaPackage.swift:111`。
+- 全体テスト(`swift test`、Core＋App): 4049件、失敗4アサーション。すべて AquesTalk 実機系3件(AquesTalkPluginTests.testRealPlayerMatchesElectronReference / AquesTalkSpeedTests.testRealPlayerSpeedNilMatchesElectronReference(2) / RealEngineTests.testAquesTalkReimuMatchesElectronReference)で既知。
+- 注意: 上書き書き出しのキャンセルで既存が残る統合テストは、実エンコードが要るため追加していない。
