@@ -250,7 +250,9 @@ final class VST3HostTests: XCTestCase {
         let dry = try mix(provider: nil, "dry.caf")
         let info = VST3BundleInfo(bundleURL: tmp.appendingPathComponent("FakeGain.vst3"),
                                   name: "FakeGain", bundleIdentifier: "com.example.fakegain", architectures: ["arm64"])
-        let provider = VST3EffectProvider(plugins: [info], backendFactory: { _ in FakeBackend() })
+        // この偽物は遅れなしのゲインなので、遅れを申告させない(第6波で遅れ補償が入ったため。申告 128 のままだと
+        // 実際には遅れていない音を 128 フレーム前へずらしてしまう = 申告と実際が合わない偽物)
+        let provider = VST3EffectProvider(plugins: [info], backendFactory: { _ in let f = FakeBackend(); f.latencyTail = nil; return f })
         let wet = try mix(provider: provider, "wet.caf")
         XCTAssertEqual(wet.count, dry.count)
         for (w, d) in zip(wet, dry) {

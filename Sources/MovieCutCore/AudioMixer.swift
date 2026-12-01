@@ -671,7 +671,7 @@ public enum AudioMixer {
             let n = ce - cs
             mL.update(repeating: 0, count: n); mR.update(repeating: 0, count: n)
             for (idx, it) in items.enumerated() where it.startFrame < ce && it.endFrame > cs && !failed.contains(idx) {
-                let src: PCMSource
+                var src: PCMSource
                 if let s = sources[idx] { src = s } else {
                     guard let s = try openItem(it, remapDir: remapDir) else { failed.insert(idx); continue }
                     sources[idx] = s; opened += 1; src = s
@@ -679,6 +679,11 @@ public enum AudioMixer {
                         let processors = vst3Provider.map { vst3Processors(for: fx, provider: $0, sampleRate: sr) } ?? []
                         if fx.hasChain || !processors.isEmpty { chains[idx] = AudioFxChain(fx, sr: sr, vst3Processors: processors) }
                         if let n = fx.normalize, n.isActive { normGains[idx] = try normalizeGain(for: it, fx: fx, normalize: n, remapDir: remapDir, tL: tL, tR: tR, vst3Provider: vst3Provider) }
+                    }
+                    // VST3 の遅れ補償(第6波): 遅れがあれば、チェーンを先読みつきの読み出し側へ移す
+                    if let ch = chains[idx], ch.latencyFrames > 0 {
+                        src = LatencyCompensatedSource(inner: s, chain: ch, latency: ch.latencyFrames)
+                        sources[idx] = src; chains[idx] = nil
                     }
                 }
                 let a = max(cs, it.startFrame), b = min(ce, it.endFrame)
@@ -959,12 +964,18 @@ extension AudioMixer {
                 if let v = voices[idx] { voice = v } else {
                     if it.remapped || it.fx != nil {
                         guard let s = try openItem(it, remapDir: remapDir) else { failed.insert(idx); continue }
-                        voice = .stereo(s)
+                        var v: SurroundVoice = .stereo(s)
                         if let fx = it.fx {
                             let processors = vst3Provider.map { vst3Processors(for: fx, provider: $0, sampleRate: sr) } ?? []
                             if fx.hasChain || !processors.isEmpty { chains[idx] = AudioFxChain(fx, sr: sr, vst3Processors: processors) }
                             if let nz = fx.normalize, nz.isActive { normGains[idx] = try normalizeGain(for: it, fx: fx, normalize: nz, remapDir: remapDir, tL: tL, tR: tR, vst3Provider: vst3Provider) }
                         }
+                        // VST3 の遅れ補償(ステレオと同じ)
+                        if let ch = chains[idx], ch.latencyFrames > 0 {
+                            v = .stereo(LatencyCompensatedSource(inner: s, chain: ch, latency: ch.latencyFrames))
+                            chains[idx] = nil
+                        }
+                        voice = v
                     } else {
                         guard let m = try openMultiSource(it.clip, offset: it.offset, span: it.clip.duration) else { failed.insert(idx); continue }
                         let roles = m.multiChannelRoles.count == m.multiChannelCount ? m.multiChannelRoles : MultichannelDownmix.roles(channelCount: m.multiChannelCount)
