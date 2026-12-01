@@ -41,7 +41,10 @@ struct AudioCacheKey: Hashable {
             if c.hasAudioRemap {
                 remap = "|rate=\(c.effectiveSpeed),rev=\(c.effectiveReverse ? 1 : 0)"
                 if c.effectiveSpeed != 1 && !c.keepPitchOrDefault { remap += ",pitch=0" }
-                if let r = c.rampPoints { remap += "|ramp=" + r.map { "\($0.t):\($0.v):\($0.ease.token)" }.joined(separator: ",") }
+                if let r = c.rampPoints {
+                    remap += "|ramp=" + r.map { "\($0.t):\($0.v):\($0.ease.token)" }.joined(separator: ",")
+                    if c.rampKeepPitchOrDefault { remap += ",keep=1" }   // ランプで音程を保つ(描き方が変わる)
+                }
             }
             if let vs = c.voiceStretchSpeed { remap += "|vspeed=\(vs)" }
             return "\(c.type.rawValue)|\(src)|\(c.start)|\(c.duration)|\(c.offset)|\(c.volumeOrDefault)|\(date)\(fade)\(remap)\(extras(for: c, mix: mix))"

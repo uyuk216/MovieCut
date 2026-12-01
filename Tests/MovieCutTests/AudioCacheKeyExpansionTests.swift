@@ -68,4 +68,14 @@ final class AudioCacheKeyExpansionTests: XCTestCase {
         var pOff = p; pOff.tracks[0].clips[0].disabled = true
         XCTAssertNotEqual(k0, AudioCacheKey.make(for: pOff, fileDate: dates), "無効化で鍵が変わる")
     }
+
+    /// 第6波 A-5: ランプで音程を保つを切り替えると描き方が変わるので、鍵も変わる。
+    func testKeyChangesWithRampKeepPitch() {
+        var c = audioClip("r"); c.speedRamp = [SpeedKey(t: 0, v: 1), SpeedKey(t: 3, v: 2)]
+        var t = Track(); t.clips = [c]
+        var p = Project(); p.tracks = [t]
+        let k1 = AudioCacheKey.make(for: p, fileDate: dates)
+        p.tracks[0].clips[0].rampKeepPitch = true
+        XCTAssertNotEqual(k1, AudioCacheKey.make(for: p, fileDate: dates))
+    }
 }

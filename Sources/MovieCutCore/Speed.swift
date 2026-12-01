@@ -217,6 +217,15 @@ public enum SpeedEditing {
         return true
     }
 
+    /// 速度ランプでも音程を保つ(ランプ専用。既定 = 保たない)。ランプが無いクリップでも値は持てる(ランプを付けたときに効く)。
+    @discardableResult
+    public static func setRampKeepPitch(_ c: inout Clip, _ on: Bool) -> Bool {
+        guard supports(c), c.rampKeepPitchOrDefault != on || c.extra["rampKeepPitch"] != nil else { return false }
+        c.extra["rampKeepPitch"] = nil
+        c.rampKeepPitch = on ? true : nil
+        return true
+    }
+
     // MARK: フリーズフレーム
 
     /// 再生位置 `t` でフリーズフレームにできるか(動画で、フリーズ以外。頭を含み、終わりは含まない)。

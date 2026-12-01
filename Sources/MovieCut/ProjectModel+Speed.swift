@@ -82,6 +82,16 @@ extension ProjectModel {
         return true
     }
 
+    /// 速度ランプでも音程を保つ(ランプ専用トグル)。
+    @discardableResult
+    func setRampKeepPitch(_ on: Bool, clipId: String? = nil) -> Bool {
+        guard let c = speedTarget(clipId) else { return false }
+        var probe = c
+        guard SpeedEditing.setRampKeepPitch(&probe, on) else { return false }
+        setClipProperty({ _ = SpeedEditing.setRampKeepPitch(&$0, on) }, name: "ランプで音程を保つの切り替え", clipId: c.id)
+        return true
+    }
+
     /// メニュー「フリーズフレーム」: 選択クリップを再生位置で割り、間に 2 秒の静止画を入れる(1 回の Undo)。入れた静止画を選択する。
     @discardableResult
     func freezeFrameSelected() -> Bool {

@@ -735,7 +735,13 @@ struct ClipInspector: View {
             Toggle(L10n.t("音程を保つ"), isOn: Binding(get: { c.keepPitchOrDefault }, set: { model.setKeepPitch($0, clipId: clipId) }))
                 .toggleStyle(.checkbox)
                 .disabled(sp == 1 || c.rampPoints != nil)
-                .help(L10n.t("オフにすると、速くしたぶん音が高く、遅くしたぶん低くなります（速度ランプの音は音程が速度に従います）"))
+                .help(L10n.t("オフにすると、速くしたぶん音が高く、遅くしたぶん低くなります（速度ランプの音は下の「速度ランプでも音程を保つ」で決めます）"))
+            if c.type != .image {
+                Toggle(L10n.t("速度ランプでも音程を保つ"), isOn: Binding(get: { c.rampKeepPitchOrDefault }, set: { model.setRampKeepPitch($0, clipId: clipId) }))
+                    .toggleStyle(.checkbox)
+                    .disabled(c.rampPoints == nil)
+                    .help(L10n.t("速度ランプのあいだも音の高さを変えません。オフ（既定）では、速いところは高く、遅いところは低くなります"))
+            }
             if c.type != .image { TempoMatchGroup(model: model, clip: c) }
             HStack(spacing: 6) {
                 Text(L10n.t("元の長さ → 新しい長さ")).font(MCDesign.Font.callout).foregroundStyle(.secondary)

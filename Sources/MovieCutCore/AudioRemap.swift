@@ -157,7 +157,7 @@ enum AudioRemap {
         engine.attach(player); engine.attach(unit)
         engine.connect(player, to: unit, format: fmt)
         engine.connect(unit, to: engine.mainMixerNode, format: fmt)
-        let maxFrames: AVAudioFrameCount = 4096
+        let maxFrames: AVAudioFrameCount = 1024   // rate を更新する粒度(約 21 ms)
         do { try engine.enableManualRenderingMode(.offline, format: fmt, maximumFrameCount: maxFrames) }
         catch { throw Failure.engine("manual rendering: \(error.localizedDescription)") }
         engine.prepare()
@@ -172,10 +172,11 @@ enum AudioRemap {
         var written = 0
         var stalls = 0
         while written < outFrames {
-            // この塊の中央の時刻でのランプ速度を rate にする(遅れを捨てている間は大きな塊で進む)。
-            let tMid = (Double(written) + 512) / sampleRate
-            timePitch.rate = Float(min(max(SpeedRamp.speed(points, at: tMid), 0.25), 4))
+            // この塊で書く出力の中央の時刻でのランプ速度を rate にする(塊は小さめにして段差を細かく)。
             let want = AVAudioFrameCount(min(Int(maxFrames), outFrames - written + skip))
+            let emit = max(0, Int(want) - skip)
+            let tMid = (Double(written) + Double(emit) / 2) / sampleRate
+            timePitch.rate = Float(min(max(SpeedRamp.speed(points, at: tMid), ClipTiming.minSpeed), ClipTiming.maxSpeed))
             let st: AVAudioEngineManualRenderingStatus
             do { st = try engine.renderOffline(want, to: buf) } catch { throw Failure.engine("render: \(error.localizedDescription)") }
             switch st {
