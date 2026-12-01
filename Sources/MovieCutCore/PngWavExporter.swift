@@ -162,8 +162,7 @@ public enum PngWavExporter {
                 wavPartURL = partWav
                 do {
                     try WavFileWriter.convertToWav16(input: audioURL, output: partWav)
-                    try? FileManager.default.removeItem(at: wavURL)
-                    try FileManager.default.moveItem(at: partWav, to: wavURL)
+                    try AtomicReplace.place(partWav, at: wavURL)
                     // ここから先は wavURL が「この回の WAV」。失敗・キャンセル時の cleanup で消してよい。
                     wavCreated = true
                     wavPartURL = nil

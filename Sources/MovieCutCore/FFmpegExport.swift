@@ -342,8 +342,7 @@ public enum FFmpegVideoExporter {
                 progress?(0.7 + v * 0.3)
             }
         }
-        try? FileManager.default.removeItem(at: url)
-        do { try FileManager.default.moveItem(at: part, to: url) } catch { throw FFmpegExportError.ffmpegFailed(error.localizedDescription) }
+        do { try AtomicReplace.place(part, at: url) } catch { throw FFmpegExportError.ffmpegFailed(error.localizedDescription) }
         progress?(1.0)
     }
 

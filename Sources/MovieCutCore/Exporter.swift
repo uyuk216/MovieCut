@@ -145,7 +145,7 @@ public final class Exporter {
         }
     }
 
-    private func run(to url: URL, progress: ((Double) -> Void)?, control: ExportControl) async throws {
+    private func run(to finalURL: URL, progress: ((Double) -> Void)?, control: ExportControl) async throws {
         let rate = frameRate
         let fpsValue = rate.value
         let N = totalFrames
@@ -208,6 +208,10 @@ public final class Exporter {
             if control.cancelled || Task.isCancelled { throw CancellationError() }
         }
 
+        // 出力先に既存のファイルがあっても、書き終えるまでは触らない(同じフォルダの一時ファイルへ書き、最後に入れ替える)。
+        // 失敗・キャンセルで消すのは一時ファイルだけ。既存の書き出し結果は残る。
+        let url = finalURL.deletingLastPathComponent()
+            .appendingPathComponent(".moviecut-\(UUID().uuidString).part.\(finalURL.pathExtension)")
         try? FileManager.default.removeItem(at: url)
         nonisolated(unsafe) let writer: AVAssetWriter
         let isProRes = plan.isProRes
@@ -428,6 +432,10 @@ public final class Exporter {
             let e = writer.error
             try? FileManager.default.removeItem(at: url)
             throw ExportError.writerFailed(e)
+        }
+        do { try AtomicReplace.place(url, at: finalURL) } catch {
+            try? FileManager.default.removeItem(at: url)
+            throw ExportError.writerFailed(error)
         }
         progress?(1.0)
     }

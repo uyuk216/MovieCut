@@ -95,8 +95,7 @@ public enum APNGExporter {
             do { try write() } catch { cleanup(); throw error }
             if isCancelled() { cleanup(); throw CancellationError() }
             do {
-                try? FileManager.default.removeItem(at: url)
-                try FileManager.default.moveItem(at: part, to: url)
+                try AtomicReplace.place(part, at: url)   // 既存があっても、置けなければ既存を残す
             } catch {
                 cleanup()
                 throw ExportError.cannotCreateWriter(error)

@@ -228,8 +228,10 @@ public enum ImageSequenceImporter {
             try? fm.removeItem(at: part)
             throw ImageSequenceError.writeFailed
         }
-        try? fm.removeItem(at: url)
-        try fm.moveItem(at: part, to: url)
+        do { try AtomicReplace.place(part, at: url, fileManager: fm) } catch {
+            try? fm.removeItem(at: part)
+            throw error
+        }
     }
 
     /// 連番を APNG にまとめて `cacheDir` へ書き、そのパスを返す。すでにあれば作り直さない。
