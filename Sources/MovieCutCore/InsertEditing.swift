@@ -20,7 +20,7 @@ public enum InsertEditing {
     public static func insert(in project: Project, clip: Clip, trackIndex: Int, at: Double) -> Project? {
         guard project.tracks.indices.contains(trackIndex),
               !project.tracks[trackIndex].isLocked,
-              clip.duration > 0, at >= 0 else { return nil }
+              clip.duration.isFinite, clip.duration > 0, at.isFinite, at >= 0 else { return nil }
         var p = project
         var placed = clip
         placed.start = at
@@ -35,16 +35,25 @@ public enum InsertEditing {
         return p
     }
 
+    /// 切れ目がクリップの端からこれより近ければ、端ぴったりとみなす(浮動小数の誤差で長さほぼ 0 の断片を作らない)。
+    static let edgeEpsilon = 1e-6
+
+    /// t がクリップの内側(端から edgeEpsilon 以上離れている)か。
+    static func cutsInside(_ c: Clip, _ t: Double) -> Bool {
+        t > c.start + edgeEpsilon && t < c.start + c.duration - edgeEpsilon
+    }
+
     /// at をまたぐクリップを分割し、at 以降に始まるクリップを by だけ後ろへずらす。
+    /// 頭が at のごく手前(誤差の範囲)のクリップも「at 以降に始まる」として丸ごとずらす。
     static func shiftClips(_ clips: inout [Clip], at: Double, by: Double) {
         var out: [Clip] = []
         for c in clips {
-            if c.start < at, at < c.start + c.duration, let (l, r) = ClipEditing.split(c, at: at) {
+            if cutsInside(c, at), let (l, r) = ClipEditing.split(c, at: at) {
                 out.append(l)
                 var shifted = r
                 shifted.start += by
                 out.append(shifted)
-            } else if c.start >= at {
+            } else if c.start >= at - edgeEpsilon {
                 var shifted = c
                 shifted.start += by
                 out.append(shifted)
@@ -62,13 +71,13 @@ public enum InsertEditing {
     public static func overwrite(in project: Project, clip: Clip, trackIndex: Int, at: Double) -> Project? {
         guard project.tracks.indices.contains(trackIndex),
               !project.tracks[trackIndex].isLocked,
-              clip.duration > 0, at >= 0 else { return nil }
+              clip.duration.isFinite, clip.duration > 0, at.isFinite, at >= 0 else { return nil }
         var p = project
         let end = at + clip.duration
         var clips = p.tracks[trackIndex].clips
         clips = splitAt(clips, at: at)
         clips = splitAt(clips, at: end)
-        clips.removeAll { $0.start >= at && $0.start < end }
+        clips.removeAll { $0.start >= at - edgeEpsilon && $0.start < end - edgeEpsilon }
         var placed = clip
         placed.start = at
         clips.append(placed)
@@ -80,7 +89,7 @@ public enum InsertEditing {
     static func splitAt(_ clips: [Clip], at t: Double) -> [Clip] {
         var out: [Clip] = []
         for c in clips {
-            if c.start < t, t < c.start + c.duration, let (l, r) = ClipEditing.split(c, at: t) {
+            if cutsInside(c, t), let (l, r) = ClipEditing.split(c, at: t) {
                 out.append(l)
                 out.append(r)
             } else {
@@ -104,6 +113,8 @@ public enum InsertEditing {
         }
         guard ClipEditing.hasSourceTimeline(clip.type) else { return nil }
         if clip.isFreeze { return (clip, clip.offset) }
+        // ボイスの「ミックス時の伸縮」(speed が保存されたボイス)は、素材をその速さで読む
+        if let vs = clip.voiceStretchSpeed { return (clip, clip.offset + local * vs) }
         if let ramp = clip.rampPoints {
             return (clip, clip.offset + SpeedRamp.integral(ramp, upTo: local))
         }

@@ -132,4 +132,80 @@ final class Wave5InsertEditingTests: XCTestCase {
         XCTAssertFalse(back.tracks[1].isSyncLocked)
         XCTAssertEqual(back, p)
     }
+
+    // MARK: 精査で足した確認
+
+    /// 再生ヘッドがクリップの端から誤差ぶんだけずれていても、長さほぼ 0 の断片を作らない。
+    func testInsertNearEdgeDoesNotLeaveSliver() throws {
+        let p = project(tracks: [[mediaClip(start: 0, duration: 2), mediaClip(start: 2, duration: 2)]])
+        let out = try XCTUnwrap(InsertEditing.insert(in: p, clip: mediaClip(start: 0, duration: 1, src: "/media/new.mp4"), trackIndex: 0, at: 2 - 1e-9))
+        let clips = out.tracks[0].clips
+        XCTAssertEqual(clips.count, 3, "端の誤差では分割しない")
+        XCTAssertTrue(clips.allSatisfy { $0.duration > 0.5 })
+        XCTAssertEqual(clips[2].start, 3, accuracy: 1e-6, "端ぴったりで始まるクリップは丸ごとずれる")
+        let out2 = try XCTUnwrap(InsertEditing.insert(in: p, clip: mediaClip(start: 0, duration: 1), trackIndex: 0, at: 2 + 1e-9))
+        XCTAssertEqual(out2.tracks[0].clips.count, 3)
+        XCTAssertTrue(out2.tracks[0].clips.allSatisfy { $0.duration > 0.5 })
+    }
+
+    func testOverwriteNearEdgeDoesNotLeaveSliver() throws {
+        let p = project(tracks: [[mediaClip(start: 0, duration: 2), mediaClip(start: 2, duration: 2), mediaClip(start: 4, duration: 2)]])
+        let out = try XCTUnwrap(InsertEditing.overwrite(in: p, clip: mediaClip(start: 0, duration: 2, src: "/media/new.mp4"), trackIndex: 0, at: 2 + 1e-9))
+        let clips = out.tracks[0].clips
+        XCTAssertEqual(clips.count, 3)
+        XCTAssertTrue(clips.allSatisfy { $0.duration > 0.5 })
+        XCTAssertEqual(clips[1].src, "/media/new.mp4")
+    }
+
+    func testInsertRejectsNonFinite() {
+        let p = project(tracks: [[mediaClip(start: 0, duration: 2)]])
+        XCTAssertNil(InsertEditing.insert(in: p, clip: mediaClip(start: 0, duration: .infinity), trackIndex: 0, at: 1))
+        XCTAssertNil(InsertEditing.insert(in: p, clip: mediaClip(start: 0, duration: 1), trackIndex: 0, at: .nan))
+        XCTAssertNil(InsertEditing.overwrite(in: p, clip: mediaClip(start: 0, duration: .nan), trackIndex: 0, at: 1))
+    }
+
+    /// 対象レイヤー自身の同期ロックが外れていても、対象レイヤーはずれる(同期ロックは「連動するか」だけを決める)。
+    /// ロックされた同期ロックのレイヤーは動かさない。
+    func testInsertTargetIgnoresOwnSyncLockAndSkipsLockedTracks() throws {
+        var p = project(tracks: [[mediaClip(start: 5, duration: 1)], [mediaClip(start: 5, duration: 1)], [mediaClip(start: 5, duration: 1)]])
+        p.tracks[0].syncLock = false
+        p.tracks[2].locked = true
+        let out = try XCTUnwrap(InsertEditing.insert(in: p, clip: mediaClip(start: 0, duration: 2), trackIndex: 0, at: 1))
+        XCTAssertEqual(out.tracks[0].clips.last?.start, 7)
+        XCTAssertEqual(out.tracks[1].clips.first?.start, 7)
+        XCTAssertEqual(out.tracks[2].clips.first?.start, 5)
+    }
+
+    /// 分割の作法(ClipEditing.split)のまま: 頭のトランジションは左、終わりのトランジションは右に残り、キーフレームは振り分け。
+    func testInsertSplitKeepsTransitionsAtOuterEdges() throws {
+        var c = mediaClip(start: 0, duration: 10)
+        c.transitionIn = Transition(kind: "fade", duration: 0.5)
+        c.transitionOut = Transition(kind: "fade", duration: 0.5)
+        c.keyframes = ["opacity": [Keyframe(t: 0, v: 0), Keyframe(t: 10, v: 1)]]
+        let p = project(tracks: [[c]])
+        let out = try XCTUnwrap(InsertEditing.insert(in: p, clip: mediaClip(start: 0, duration: 2), trackIndex: 0, at: 4))
+        let clips = out.tracks[0].clips
+        XCTAssertNotNil(clips[0].transitionIn); XCTAssertNil(clips[0].transitionOut)
+        XCTAssertNil(clips[2].transitionIn); XCTAssertNotNil(clips[2].transitionOut)
+        XCTAssertEqual(clips[2].keyframes["opacity"]?.first?.v ?? -1, 0.4, accuracy: 1e-6, "右の頭は切れ目の値から")
+    }
+
+    func testMatchFrameVoiceStretch() throws {
+        var v = mediaClip(start: 0, duration: 4, offset: 1)
+        v.type = .voice
+        v.speed = 2
+        let p = project(tracks: [[v]])
+        let m = try XCTUnwrap(InsertEditing.matchFrame(in: p, trackIndex: 0, at: 1))
+        XCTAssertEqual(m.sourceTime, 3, accuracy: 1e-9)
+    }
+
+    /// 型が違う syncLock は捨てずに書き戻す(他の A6 項目と同じ作法)。未知キーとしても他の版と衝突しない。
+    func testSyncLockWrongTypeIsPreserved() throws {
+        let json = #"{"tracks":[{"id":"t1","name":"A","syncLock":"no","clips":[]}]}"#
+        let p = try JSONDecoder().decode(Project.self, from: Data(json.utf8))
+        XCTAssertNil(p.tracks[0].syncLock)
+        XCTAssertTrue(p.tracks[0].isSyncLocked)
+        let out = String(decoding: try JSONEncoder().encode(p), as: UTF8.self)
+        XCTAssertTrue(out.contains(#""syncLock":"no""#))
+    }
 }
