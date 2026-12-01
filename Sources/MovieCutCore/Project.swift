@@ -608,6 +608,10 @@ public struct Clip: Codable, Equatable, Identifiable {
     public var stabilize: Double? = nil
     /// 手ぶれ補正で傾き・拡大縮小も直す(true のときだけ書く。`stabilize` がオンのときだけ働く)。
     public var stabilizeRoll: Bool? = nil
+    /// ローリングシャッター補正の設定。未設定・強さ 0 はオフ。
+    public var rollingShutter: RollingShutterCorrection? = nil
+    /// レンズプロファイル補正の設定。未設定・係数 0 はオフ。
+    public var lensCorrection: LensCorrection? = nil
     /// 複合クリップの中のレイヤー(type が compound のときだけ。無いときは書かない)。子の `start` は複合クリップの頭からの秒。
     public var tracks: [Track]? = nil
     /// シーンクリップの参照先(type が scene のときだけ。`Project.scenes` の `SceneDefinition.id`)。無いときは書かない。
@@ -680,7 +684,7 @@ public struct Clip: Codable, Equatable, Identifiable {
     /// B-1(案B): 読み込み時に退避した既知キーの記録(ファイルには書かない。等しさにも入れない)
     public var salvageTracker = ExtraSalvageTracker()
 
-    static let knownKeys: Set<String> = ["id", "type", "voicevoxAccent", "subtitleText", "tachieId", "mouthDrive", "speakingOnly", "followsProjectEnd", "playsAnimation", "start", "duration", "offset", "src", "srcDuration", "x", "y", "scale", "opacity", "volume", "blur", "text", "fontSize", "color", "outline", "font", "charId", "subtitle", "w", "h", "strength", "shape", "blurMode", "bokehShape", "mosaicSize", "rotation", "flipH", "flipV", "crop", "keyframes", "transitionIn", "transitionOut", "effects", "fadeIn", "fadeOut", "fadeCurve", "speed", "reverse", "keepPitch", "rampKeepPitch", "freeze", "speedRamp", "frameBlend", "frameFlow", "audioFx", "pan", "channelMode", "textStyle", "textAnim", "bubble", "counter", "valueRef", "duck", "visualizer", "stabilize", "stabilizeRoll", "tracks", "sceneId", "mask", "meshWarp", "puppetWarp", "blendMode", "group", "ruby", "charDecor", "figure", "note", "locked", "muted", "disabled", "treatAsVoice", "audioCategory", "tracking", "planarTrack", "objectMask", "hslMask", "inputColorSpace", "gradeNodes", "shotMatch"]
+    static let knownKeys: Set<String> = ["id", "type", "voicevoxAccent", "subtitleText", "tachieId", "mouthDrive", "speakingOnly", "followsProjectEnd", "playsAnimation", "start", "duration", "offset", "src", "srcDuration", "x", "y", "scale", "opacity", "volume", "blur", "text", "fontSize", "color", "outline", "font", "charId", "subtitle", "w", "h", "strength", "shape", "blurMode", "bokehShape", "mosaicSize", "rotation", "flipH", "flipV", "crop", "keyframes", "transitionIn", "transitionOut", "effects", "fadeIn", "fadeOut", "fadeCurve", "speed", "reverse", "keepPitch", "rampKeepPitch", "freeze", "speedRamp", "frameBlend", "frameFlow", "audioFx", "pan", "channelMode", "textStyle", "textAnim", "bubble", "counter", "valueRef", "duck", "visualizer", "stabilize", "stabilizeRoll", "rollingShutter", "lensCorrection", "tracks", "sceneId", "mask", "meshWarp", "puppetWarp", "blendMode", "group", "ruby", "charDecor", "figure", "note", "locked", "muted", "disabled", "treatAsVoice", "audioCategory", "tracking", "planarTrack", "objectMask", "hslMask", "inputColorSpace", "gradeNodes", "shotMatch"]
 
     public init() {}
 
@@ -858,6 +862,14 @@ public struct Clip: Codable, Equatable, Identifiable {
         }
         if let raw: JSONValue = l.value("stabilizeRoll") {
             if let v: Bool = l.value("stabilizeRoll") { stabilizeRoll = v ? true : nil } else { extra["stabilizeRoll"] = raw }
+        }
+        // ローリングシャッター補正: 読めない型は捨てずに書き戻す。強さ 0 は未設定と同じ
+        if let raw: JSONValue = l.value("rollingShutter") {
+            if let v: RollingShutterCorrection = l.value("rollingShutter") { rollingShutter = v.isActive ? v : nil } else { extra["rollingShutter"] = raw }
+        }
+        // レンズプロファイル補正: 読めない型は捨てずに書き戻す。係数 0 は未設定と同じ
+        if let raw: JSONValue = l.value("lensCorrection") {
+            if let v: LensCorrection = l.value("lensCorrection") { lensCorrection = v.isActive ? v : nil } else { extra["lensCorrection"] = raw }
         }
         // 入力色空間: 知らない値は捨てずにそのまま書き戻す(Rec.709 は書かない)
         if let raw: JSONValue = l.value("inputColorSpace") {
@@ -1107,6 +1119,8 @@ public struct Clip: Codable, Equatable, Identifiable {
         }
         if let s = stabilize, s > 0 { try c.encode(min(s, 1), forKey: AnyKey("stabilize")) }
         if stabilizeRoll == true { try c.encode(true, forKey: AnyKey("stabilizeRoll")) }
+        if let rs = rollingShutter, rs.isActive { try c.encode(rs, forKey: AnyKey("rollingShutter")) }
+        if let lc = lensCorrection, lc.isActive { try c.encode(lc, forKey: AnyKey("lensCorrection")) }
     }
 }
 
