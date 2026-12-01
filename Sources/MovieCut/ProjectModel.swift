@@ -39,7 +39,6 @@ enum AppServices {
             }
         ])
         let host = PluginHost(loader: loader)
-        host.register(PluginDiscovery.discover(in: [dir]))
         host.register(manifest: VoicevoxPlugin.manifest, directory: dir)
         host.register(manifest: AquesTalkPlugin.manifest, directory: dir)
         host.register(manifest: CoeiroinkPlugin.manifest, directory: dir)
@@ -48,6 +47,10 @@ enum AppServices {
         host.register(manifest: PosterizeEffectPlugin.manifest, directory: dir)
         host.register(manifest: GIFExportPlugin.manifest, directory: dir)
         host.register(manifest: ProjectInfoExportPlugin.manifest, directory: dir)
+        // 組み込みを先に登録する: 探索で見つかった外部マニフェストが組み込みと
+        // 同じ id や担当 engine を名乗っても横取りできないように(全体精査 領域7 B-1)。
+        // 登録は同 id 先勝ちで、解決も登録順の最初に当たったものが使われる。
+        host.register(PluginDiscovery.discover(in: [dir]))
         return host
     }
     /// プラグインエフェクトのプロバイダ一覧(F-1 配線。プレビュー・書き出しの Renderer へ渡す)。

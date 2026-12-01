@@ -216,6 +216,12 @@ return loaded
 
 // MARK: - 音声フック
 
+/// その engine を担当すると名乗るマニフェストが登録されているか(本体は読まない)。
+/// 「担当が居ない」と「担当が居るのに読み込めない」を呼び出し側が区別するために使う。
+public func hasVoicePlugin(forEngine engineID: String) -> Bool {
+registeredManifests.contains { $0.handlesVoiceEngine(engineID) }
+}
+
 /// キャラの `engine` 識別子を担当するプラグインの `VoiceProvider` を解決する。
 /// 該当プラグインはこの呼び出しで初めて実体化される(遅延読み込み)。
 /// 担当プラグインが登録されていなければ nil(呼び出し側がコア既定の扱いに落とせるよう、ここでは投げない版)。

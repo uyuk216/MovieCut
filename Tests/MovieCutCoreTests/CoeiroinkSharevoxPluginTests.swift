@@ -327,17 +327,23 @@ final class CoeiroinkSharevoxPluginTests: XCTestCase {
         XCTAssertEqual(fb.engines, ["coeiroink", "sharevox"])
     }
 
-    // 14: 壊れたプラグインは fallback に落ちる(VOICEVOX プラグインと同じ方針)
-    func testRoutingBrokenPluginFallsBack() async throws {
+    // 14: 担当プラグインが登録されているのに壊れている場合、内蔵が扱えない
+    // engine(COEIROINK / SHAREVOX)では fallback に落とさず失敗を投げる
+    // (全体精査 領域7 B-1。内蔵経路では AquesTalk の声になってしまうため)。
+    func testRoutingBrokenPluginThrowsForNonFallbackEngines() async throws {
         struct Boom: Error {}
         let host = PluginHost(loader: ClosurePluginLoader { _, _ in throw Boom() })
         host.register(manifest: CoeiroinkPlugin.manifest, directory: tmp)
         host.register(manifest: SharevoxPlugin.manifest, directory: tmp)
         let fb = RecordingVoiceProvider()
         let router = PluginVoiceRoutingProvider(host: host, fallback: fb)
-        _ = try await router.synthesize(character: familyCharacter(engine: "coeiroink"), text: "a", in: tmp)
-        _ = try await router.synthesize(character: familyCharacter(engine: "sharevox"), text: "b", in: tmp)
-        XCTAssertEqual(fb.engines, ["coeiroink", "sharevox"])
+        for engine in ["coeiroink", "sharevox"] {
+            do {
+                _ = try await router.synthesize(character: familyCharacter(engine: engine), text: "a", in: tmp)
+                XCTFail("throw されるはず: \(engine)")
+            } catch { /* 解決失敗が伝わる */ }
+        }
+        XCTAssertTrue(fb.engines.isEmpty)
     }
 
     // 15: 遅延読み込み(登録だけでは本体を作らない)
