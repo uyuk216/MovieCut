@@ -150,23 +150,27 @@ public enum MidiParser {
             smpteTPF = division & 0xff
         }
 
-        struct RawNote { var track, channel, pitch, velocity, startTick, endTick, program, bank: Int }
+        struct RawNote { var track, channel, pitch, velocity, startTick, endTick, seq: Int
+                         var program = 0, bank = 0 }
         struct RawProgramChange { var tick, channel, bank, program: Int }
+        /// チャンネルの状態を変えるイベント(プログラム変更・バンクセレクト)。
+        /// ノートの音色は、読み終わってから tick 順に解決する(下記)。
+        struct RawChannelEvent {
+            var tick, seq, channel: Int
+            var kind: Kind
+            enum Kind { case program(Int), bankMSB(Int), bankLSB(Int) }
+        }
         var rawNotes: [RawNote] = []
         var rawProgramChanges: [RawProgramChange] = []
+        var channelEvents: [RawChannelEvent] = []
+        var eventSeq = 0
         var tempos: [MidiTempo] = []
         var trackNames: [Int: String] = [:]
         var lastTick = 0
-        // チャンネルごとのプログラム/バンクの現在値。SMF では本来チャンネル状態は
-        // トラックをまたいで共有されるが、このパーサはトラック順に読むため、
-        // 辞書をトラック間で共有して近似する(通常のファイルは同じトラック内で完結する)。
-        var channelProgram: [Int: Int] = [:]
-        var channelBankMSB: [Int: Int] = [:]
-        var channelBankLSB: [Int: Int] = [:]
-        func effectiveBank(_ ch: Int) -> Int {
-            if channelBankMSB[ch] == nil, channelBankLSB[ch] == nil { return ch == 9 ? 128 : 0 }
-            return ((channelBankMSB[ch] ?? 0) << 7) | (channelBankLSB[ch] ?? 0)
-        }
+        // チャンネル状態(プログラム/バンク)は SMF ではトラックをまたいで共有される。
+        // トラック順に読みながら即決すると、別トラックに置かれた音色変更が
+        // 先に読んだトラックのノートへ効かない。そのためイベントだけを集めておき、
+        // 全トラックを読み終わってから tick(と読み順)で併合して解決する。
 
         for trackIndex in 0..<ntrks {
             guard r.take(4) == Array("MTrk".utf8), let trackLength = r.u32() else { throw MidiError.truncated }
@@ -176,7 +180,7 @@ public enum MidiParser {
             var tick = 0
             var runningStatus: UInt8? = nil
             // 鳴っているノート: (チャンネル, 音の高さ) → 開始の列(同じ音の重なりは先入れ先出し)
-            var active: [Int: [(tick: Int, velocity: Int, program: Int, bank: Int)]] = [:]
+            var active: [Int: [(tick: Int, velocity: Int, seq: Int)]] = [:]
             func key(_ ch: Int, _ pitch: Int) -> Int { ch * 128 + pitch }
 
             while r.pos < trackEnd {
@@ -199,19 +203,20 @@ public enum MidiParser {
                     r.pos += 2
                     let ch = Int(status & 0x0f)
                     if status >= 0x90, velocity > 0 {
-                        active[key(ch, pitch), default: []].append((tick, velocity, channelProgram[ch] ?? 0, effectiveBank(ch)))
+                        active[key(ch, pitch), default: []].append((tick, velocity, eventSeq))
+                        eventSeq += 1
                     } else if var queue = active[key(ch, pitch)], !queue.isEmpty {
                         let head = queue.removeFirst()
                         active[key(ch, pitch)] = queue
-                        rawNotes.append(RawNote(track: trackIndex, channel: ch, pitch: pitch, velocity: head.velocity, startTick: head.tick, endTick: tick, program: head.program, bank: head.bank))
+                        rawNotes.append(RawNote(track: trackIndex, channel: ch, pitch: pitch, velocity: head.velocity, startTick: head.tick, endTick: tick, seq: head.seq))
                     }
                 case 0xb0...0xbf:                // コントロールチェンジ(2 バイト)。バンクセレクト(CC#0/#32)だけ拾う
                     guard r.pos + 2 <= trackEnd else { throw MidiError.truncated }
                     let controller = Int(data[r.pos]) & 0x7f, value = Int(data[r.pos + 1]) & 0x7f
                     r.pos += 2
                     let ch = Int(status & 0x0f)
-                    if controller == 0 { channelBankMSB[ch] = value }
-                    if controller == 32 { channelBankLSB[ch] = value }
+                    if controller == 0 { channelEvents.append(RawChannelEvent(tick: tick, seq: eventSeq, channel: ch, kind: .bankMSB(value))); eventSeq += 1 }
+                    if controller == 32 { channelEvents.append(RawChannelEvent(tick: tick, seq: eventSeq, channel: ch, kind: .bankLSB(value))); eventSeq += 1 }
                 case 0xa0...0xaf, 0xe0...0xef:   // ポリフォニックキー圧 / ピッチベンド(2 バイト)
                     guard r.pos + 2 <= trackEnd else { throw MidiError.truncated }
                     r.pos += 2
@@ -220,8 +225,8 @@ public enum MidiParser {
                     let program = Int(data[r.pos]) & 0x7f
                     r.pos += 1
                     let ch = Int(status & 0x0f)
-                    channelProgram[ch] = program
-                    rawProgramChanges.append(RawProgramChange(tick: tick, channel: ch, bank: effectiveBank(ch), program: program))
+                    channelEvents.append(RawChannelEvent(tick: tick, seq: eventSeq, channel: ch, kind: .program(program)))
+                    eventSeq += 1
                 case 0xd0...0xdf:                // チャンネル圧(1 バイト)
                     guard r.pos + 1 <= trackEnd else { throw MidiError.truncated }
                     r.pos += 1
@@ -251,10 +256,55 @@ public enum MidiParser {
             // トラックの終わりまで鳴りっぱなしのノートは、最後のティックで切る
             for (k, queue) in active {
                 for head in queue {
-                    rawNotes.append(RawNote(track: trackIndex, channel: k / 128, pitch: k % 128, velocity: head.velocity, startTick: head.tick, endTick: tick, program: head.program, bank: head.bank))
+                    rawNotes.append(RawNote(track: trackIndex, channel: k / 128, pitch: k % 128, velocity: head.velocity, startTick: head.tick, endTick: tick, seq: head.seq))
                 }
             }
             r.pos = trackEnd
+        }
+
+        // チャンネル状態の解決: イベントを tick(同 tick は読み順)で併合し、
+        // ノートオンより前に来た変更だけを、そのノートの音色として適用する。
+        // プログラム変更の一覧(公開用)も、解決済みのバンクで組み直す。
+        do {
+            let events = channelEvents.sorted { ($0.tick, $0.seq) < ($1.tick, $1.seq) }
+            func bank(of state: (msb: Int?, lsb: Int?), channel ch: Int) -> Int {
+                if state.msb == nil, state.lsb == nil { return ch == 9 ? 128 : 0 }
+                return ((state.msb ?? 0) << 7) | (state.lsb ?? 0)
+            }
+            var states: [Int: (program: Int?, msb: Int?, lsb: Int?)] = [:]
+            func apply(_ e: RawChannelEvent) {
+                var s = states[e.channel] ?? (nil, nil, nil)
+                switch e.kind {
+                case .program(let p):
+                    s.program = p
+                    rawProgramChanges.append(RawProgramChange(tick: e.tick, channel: e.channel, bank: bank(of: (s.msb, s.lsb), channel: e.channel), program: p))
+                case .bankMSB(let v): s.msb = v
+                case .bankLSB(let v): s.lsb = v
+                }
+                states[e.channel] = s
+            }
+            // プログラム変更は時刻順に全部たどる(公開用の一覧のため)。
+            // ノートは開始 tick の昇順にたどり、直前の状態を写す(別の状態管理で二度たどる)。
+            var noteStates: [Int: (program: Int?, msb: Int?, lsb: Int?)] = [:]
+            var ei = 0
+            let orderedNotes = rawNotes.indices.sorted { (rawNotes[$0].startTick, rawNotes[$0].seq) < (rawNotes[$1].startTick, rawNotes[$1].seq) }
+            for ni in orderedNotes {
+                let note = rawNotes[ni]
+                while ei < events.count, events[ei].tick < note.startTick || (events[ei].tick == note.startTick && events[ei].seq < note.seq) {
+                    let e = events[ei]; ei += 1
+                    var s = noteStates[e.channel] ?? (nil, nil, nil)
+                    switch e.kind {
+                    case .program(let p): s.program = p
+                    case .bankMSB(let v): s.msb = v
+                    case .bankLSB(let v): s.lsb = v
+                    }
+                    noteStates[e.channel] = s
+                }
+                let s = noteStates[note.channel] ?? (nil, nil, nil)
+                rawNotes[ni].program = s.program ?? 0
+                rawNotes[ni].bank = bank(of: (s.msb, s.lsb), channel: note.channel)
+            }
+            for e in events { apply(e) }
         }
 
         tempos.sort { $0.tick < $1.tick }
