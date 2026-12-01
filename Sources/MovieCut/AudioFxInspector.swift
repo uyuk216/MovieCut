@@ -39,10 +39,10 @@ struct AudioFxPanel: View {
                 set: { s.wrappedValue = $0; InspectorDisclosurePersistence.save($0, id: id) })
     }
 
-    /// 数値スライダー(ドラッグ = 1 回の Undo)。
     /// 周波数の表示(1 kHz 以上は kHz)。
     static func hzText(_ hz: Double) -> String { hz >= 1000 ? String(format: "%.2f kHz", hz / 1000) : String(format: "%.0f Hz", hz) }
 
+    /// 数値スライダー(ドラッグ = 1 回の Undo)。
     private func fxSlider(_ label: String, value: Double, range: ClosedRange<Double>, step: Double, format: @escaping (Double) -> String,
                           undo: String, apply: @escaping (inout Clip, Double) -> Void) -> some View {
         LiveSlider(label: label, value: value, range: range, step: step, format: format,
