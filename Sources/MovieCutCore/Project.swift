@@ -41,12 +41,27 @@ public struct Project: Codable, Equatable {
     public var characters: [Character] = Character.defaults()
     public var tracks: [Track] = Track.defaultLayers()
     /// ミキサーのバス(サブミックス)の一覧。空は書かない。
-    public var mixerBuses: [MixerBus] = []
+    public var mixerBuses: [MixerBus] {
+        get { finishingStore.first?.mixerBuses ?? [] }
+        set { var f = finishing; f.mixerBuses = newValue; finishing = f }
+    }
     /// 色管理のプロジェクト全体設定(既定の入力色空間など)。既定どおりは書かない。
-    public var colorSettings: ProjectColorSettings = .init()
+    public var colorSettings: ProjectColorSettings {
+        get { finishingStore.first?.colorSettings ?? .init() }
+        set { var f = finishing; f.colorSettings = newValue; finishing = f }
+    }
     /// HDR 書き出しの設定。既定(SDR)は書かない。定義は `HdrOutput.swift`。
-    public var hdrOutput: HdrOutputSettings = .init()
-    /// タイムライン上のマーカー(M7)。空のときはファイルに書かない。
+    public var hdrOutput: HdrOutputSettings {
+        get { finishingStore.first?.hdrOutput ?? .init() }
+        set { var f = finishing; f.hdrOutput = newValue; finishing = f }
+    }
+    /// 第7波の 3 項目(バス・色管理・HDR)の実体。すべて既定のときは空配列で、`Project` の構造体サイズへは
+    /// ポインタ 1 つ分(8 バイト)しか足さない(3 つを直に持つと 24 バイト増える。ProjectSizeGuardTests)。
+    private var finishingStore: [ProjectFinishing] = []
+    private var finishing: ProjectFinishing {
+        get { finishingStore.first ?? .init() }
+        set { finishingStore = newValue.isEmpty ? [] : [newValue] }
+    }
     public var markers: [Marker] = []
     /// レビューコメント(タイムコード付きの指摘)。空のときはファイルに書かない(使っていないプロジェクトは従来と完全一致)。定義は ReviewComments.swift。
     public var reviewComments: [ReviewComment] = []
@@ -942,11 +957,23 @@ public struct Clip: Codable, Equatable, Identifiable {
         }
         // 3D カメラトラッキング: 読めない型は捨てずに書き戻す。空(有効サンプルなし)は未設定と同じ
         if let raw: JSONValue = l.value("cameraTrack3D") {
-            if let v: CameraTrack3D = l.value("cameraTrack3D") { cameraTrack3D = v.hasValidSamples ? v.normalized : nil } else { extra["cameraTrack3D"] = raw }
+            if let v: CameraTrack3D = l.value("cameraTrack3D"), !v.hasUnreadableKeys {
+                cameraTrack3D = v.hasValidSamples ? v.normalized : nil
+            } else {
+                // 読めなかった(型違い)ものは、捨てずにそのまま書き戻す
+                extra["cameraTrack3D"] = raw
+            }
         }
         // 画面内文字検出: 読めない型は捨てずに書き戻す。行が空の結果は未設定と同じ
         if let raw: JSONValue = l.value("screenText") {
-            if let v: ScreenTextResult = l.value("screenText") { screenText = v.hasLines ? v : nil } else { extra["screenText"] = raw }
+            if let v: ScreenTextResult = l.value("screenText"), v.hasLines {
+                screenText = v
+            } else if ScreenTextResult.isTrivialEmpty(raw) {
+                screenText = nil
+            } else {
+                // 行が読めなかった(型違い)・未知のキーを持つ結果は、捨てずにそのまま書き戻す
+                extra["screenText"] = raw
+            }
         }
         // オブジェクトマスク: 読めない型は捨てずに書き戻す。空(有効サンプルなし)は未設定と同じ
         if let raw: JSONValue = l.value("objectMask") {
@@ -1228,4 +1255,12 @@ public final class ExtraSalvageTracker: Equatable {
         guard !droppedKeys.isEmpty else { return extra }
         return extra.filter { !droppedKeys.contains($0.key) }
     }
+}
+
+/// `Project` の第7波の設定(バス・色管理・HDR)をまとめた入れ物。構造体サイズを抑えるための内部の型。
+struct ProjectFinishing: Equatable {
+    var mixerBuses: [MixerBus] = []
+    var colorSettings: ProjectColorSettings = .init()
+    var hdrOutput: HdrOutputSettings = .init()
+    var isEmpty: Bool { mixerBuses.isEmpty && colorSettings.isDefault && hdrOutput.isDefault }
 }

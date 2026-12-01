@@ -56,13 +56,19 @@ public struct ScopeRefreshGate {
         self.interval = interval
     }
 
+    /// 再生ヘッドのシーク・停止中のスクラブ・素材の差し替えなど、前回の結果が無効になったとき。
+    /// 次の `shouldRecompute` は間隔に関係なく true になる(追従を間引きで遅らせない)。
+    public mutating func invalidate() { lastComputedAt = nil }
+
     /// 今測り直すか。初回は必ず true。間隔内は false(前回の結果を使い回す)。
     public mutating func shouldRecompute(now: Date) -> Bool {
         guard let last = lastComputedAt else {
             lastComputedAt = now
             return true
         }
-        guard now.timeIntervalSince(last) >= interval else { return false }
+        let elapsed = now.timeIntervalSince(last)
+        // 時計が巻き戻ったとき(elapsed < 0)は、間隔が空くのを待たず測り直す
+        guard elapsed < 0 || elapsed >= interval else { return false }
         lastComputedAt = now
         return true
     }

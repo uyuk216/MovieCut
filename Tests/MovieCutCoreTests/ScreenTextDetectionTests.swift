@@ -69,3 +69,32 @@ final class ScreenTextDetectionTests: XCTestCase {
         XCTAssertNil(clip.screenText)
     }
 }
+
+final class ScreenTextDetectionWave7ReviewTests: XCTestCase {
+    private func line(_ t: String, x: Double, y: Double, w: Double = 0.05, h: Double = 0.05) -> ScreenTextLine {
+        ScreenTextLine(text: t, confidence: 0.9, rect: TrackRect(x: x, y: y, w: w, h: h), t: 0)
+    }
+
+    func testVerticalReadingOrderIsRightToLeftTopToBottom() {
+        let ls = [line("左2", x: 0.2, y: 0.4), line("右1", x: 0.8, y: 0.1), line("左1", x: 0.2, y: 0.1), line("右2", x: 0.8, y: 0.4)]
+        XCTAssertEqual(ScreenTextDetection.sortedForReading(ls, vertical: true).map(\.text), ["右1", "右2", "左1", "左2"])
+        XCTAssertEqual(ScreenTextDetection.joinedText(ls, separator: "|", vertical: true), "右1|右2|左1|左2")
+    }
+
+    func testDefaultThresholdDropsLowConfidence() {
+        var low = line("x", x: 0, y: 0); low.confidence = 0.2
+        XCTAssertEqual(ScreenTextDetection.filter([low, line("y", x: 0, y: 0)]).map(\.text), ["y"])
+    }
+
+    func testUnreadableLinesAreKeptAsExtraOnClip() throws {
+        let json = #"{"id":"c1","type":"video","start":0,"duration":1,"screenText":{"lines":"oops","language":"ja"}}"#
+        let c = try JSONDecoder().decode(Clip.self, from: Data(json.utf8))
+        XCTAssertNil(c.screenText)
+        let out = String(data: try JSONEncoder().encode(c), encoding: .utf8)!
+        XCTAssertTrue(out.contains("oops"))
+        // 空の結果は書かない
+        let empty = #"{"id":"c1","type":"video","start":0,"duration":1,"screenText":{"lines":[]}}"#
+        let c2 = try JSONDecoder().decode(Clip.self, from: Data(empty.utf8))
+        XCTAssertFalse(String(data: try JSONEncoder().encode(c2), encoding: .utf8)!.contains("screenText"))
+    }
+}

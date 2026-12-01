@@ -127,16 +127,19 @@ public struct LensCorrection: Codable, Equatable, Sendable {
         guard isActive else { return p }
         let c = centerOrDefault
         var q = p
-        for _ in 0..<8 {
+        for _ in 0..<40 {
             let dx = p.x - c.x, dy = p.y - c.y
             let rx = q.x - c.x, ry = q.y - c.y
             let f = factor(r2: rx * rx + ry * ry)
             guard f.isFinite, abs(f) > 1e-9 else { return nil }
             let next = PlanePoint(x: c.x + dx / f, y: c.y + dy / f)
             guard next.isFinite else { return nil }
-            if abs(next.x - q.x) < 1e-12 && abs(next.y - q.y) < 1e-12 { return next }
+            let done = abs(next.x - q.x) < 1e-12 && abs(next.y - q.y) < 1e-12
             q = next
+            if done { break }
         }
+        // 係数が極端だと不動点の繰り返しが発散・振動する。歪ませて元の点に戻らなければ解けなかったものとして nil
+        guard let back = distort(q), abs(back.x - p.x) < 1e-6, abs(back.y - p.y) < 1e-6 else { return nil }
         return q
     }
 

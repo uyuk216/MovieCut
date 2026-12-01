@@ -51,7 +51,16 @@ public struct PlanarQuad: Codable, Equatable, Sendable {
                 if dx * dx + dy * dy <= 1e-18 { return false }
             }
         }
-        return PlanarMath.area(of: self) > 1e-9
+        guard PlanarMath.area(of: self) > 1e-9 else { return false }
+        // 平面を斜めから見た四角形は凸のまま。ねじれた(蝶ネクタイ)・へこんだ四角形は追跡の取り違えとして無効にする
+        var sign = 0.0
+        for i in 0..<4 {
+            let a = corners[i], b = corners[(i + 1) % 4], c = corners[(i + 2) % 4]
+            let cross = (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x)
+            if abs(cross) <= 1e-12 { return false }   // 3点が一直線(ホモグラフィが解けない)
+            if sign == 0 { sign = cross } else if sign * cross < 0 { return false }
+        }
+        return true
     }
 
     /// 範囲に収めたもの(位置は画面の少し外まで。TrackRect.normalized と同じ考え方)。
@@ -115,24 +124,33 @@ public struct PlanarTrack: Codable, Equatable, Sendable {
         return o
     }
 
-    /// 時刻 t での四角形(前後のサンプルを線形補間。最初より前・最後より後は端の値のまま。
-    /// 検出の無い区間が maxGap より大きい・見失い以降は nil)。
+    /// 時刻 t での四角形。前後のサンプルを線形補間する(`ObjectTrack.rect(at:)` と同じ規則)。
+    /// 前後の間隔が maxGap の 2 倍以内なら補間、それを超えるときは近い側の端から maxGap 以内だけ端の値を保ち、
+    /// 外は nil。有効な検出が無い・見失い(lostAt)以降も nil。
     public func quad(at t: Double) -> PlanarQuad? {
-        let valid = samples.filter { $0.quad?.isValid == true }.sorted { $0.t < $1.t }
-        guard let first = valid.first, let last = valid.last else { return nil }
+        guard t.isFinite else { return nil }
         if let l = lostAt, t >= l { return nil }
-        if t <= first.t { return first.quad }
-        if t >= last.t { return last.quad }
-        for i in 0..<(valid.count - 1) {
-            let a = valid[i], b = valid[i + 1]
-            guard let qa = a.quad, let qb = b.quad else { continue }
-            if a.t <= t && t <= b.t {
-                guard b.t - a.t <= Self.maxGap else { return nil }
-                let k = (b.t - a.t) > 0 ? (t - a.t) / (b.t - a.t) : 0
-                return PlanarMath.interpolate(qa, qb, k: k)
+        let valid = samples.filter { $0.quad?.isValid == true }.sorted { $0.t < $1.t }
+        guard !valid.isEmpty else { return nil }
+        let before = valid.last { $0.t <= t }
+        let after = valid.first { $0.t >= t }
+        switch (before, after) {
+        case let (b?, a?) where b.t == a.t:
+            return b.quad
+        case let (b?, a?):
+            if a.t - b.t <= 2 * Self.maxGap, let p = b.quad, let q = a.quad {
+                return PlanarMath.interpolate(p, q, k: (t - b.t) / (a.t - b.t))
             }
+            if t - b.t <= Self.maxGap { return b.quad }
+            if a.t - t <= Self.maxGap { return a.quad }
+            return nil
+        case let (b?, nil):
+            return t - b.t <= Self.maxGap ? b.quad : nil
+        case let (nil, a?):
+            return a.t - t <= Self.maxGap ? a.quad : nil
+        default:
+            return nil
         }
-        return nil
     }
 }
 

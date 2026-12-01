@@ -286,15 +286,25 @@ public struct CameraTrack3D: Codable, Equatable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let l = Lenient(c: try decoder.container(keyedBy: AnyKey.self), known: Self.knownKeys)
-        intrinsics = l.value("intrinsics") ?? CameraIntrinsics()
-        poses = l.value("poses") ?? []
-        points = l.value("points") ?? []
+        let i: CameraIntrinsics? = l.value("intrinsics")
+        let ps: [CameraPoseSample]? = l.value("poses")
+        let pts: [CameraTrackPoint]? = l.value("points")
+        intrinsics = i ?? CameraIntrinsics()
+        poses = ps ?? []
+        points = pts ?? []
         extra = l.extra()
+        // 型が違って読めなかった項目は捨てずに extra へ退避する(Clip 側が、退避があるときは生の値ごと書き戻す)
+        for (key, ok) in [("intrinsics", i != nil), ("poses", ps != nil), ("points", pts != nil)] where !ok {
+            if let raw: JSONValue = l.value(key) { extra[key] = raw }
+        }
     }
+
+    /// 読めずに退避した項目があるか(あれば Clip は読めた部分で上書きせず、生の値をそのまま書き戻す)。
+    var hasUnreadableKeys: Bool { extra.keys.contains { Self.knownKeys.contains($0) } }
 
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: AnyKey.self)
-        for (k, v) in extra { try c.encode(v, forKey: AnyKey(k)) }
+        for (k, v) in extra where !Self.knownKeys.contains(k) { try c.encode(v, forKey: AnyKey(k)) }
         try c.encode(intrinsics, forKey: AnyKey("intrinsics"))
         try c.encode(poses, forKey: AnyKey("poses"))
         try c.encode(points, forKey: AnyKey("points"))
@@ -319,7 +329,8 @@ public enum CameraTrackMath {
         let a = d1.dot(d1), b = d1.dot(d2), c = d2.dot(d2)
         let d = d1.dot(w0), e = d2.dot(w0)
         let denom = a * c - b * b
-        guard denom.isFinite, abs(denom) > 1e-12 else { return nil }
+        // 単位ベクトル同士なので denom = sin²(視差角)。視差が約 0.002° 未満の光線は平行とみなす(奥行きが不定)
+        guard denom.isFinite, abs(denom) > 1e-9 else { return nil }
         let t = (b * e - c * d) / denom
         let s = (a * e - b * d) / denom
         guard t.isFinite, s.isFinite, t > 0, s > 0 else { return nil }

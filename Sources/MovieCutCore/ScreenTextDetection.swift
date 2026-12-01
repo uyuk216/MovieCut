@@ -53,6 +53,14 @@ public struct ScreenTextResult: Codable, Equatable, Sendable {
     /// 行があるか。
     public var hasLines: Bool { !lines.isEmpty }
 
+    /// 保存された生の値が「何も入っていない結果」か(行が空・無し、キーは lines と language だけ)。
+    /// 行が読めなかった・未知のキーがあるものは false(読み込み側が退避して書き戻す)。
+    static func isTrivialEmpty(_ raw: JSONValue) -> Bool {
+        guard case .object(let o) = raw else { return false }
+        if let ls = o["lines"], ls != .array([]) { return false }
+        return o.keys.allSatisfy { $0 == "lines" || $0 == "language" }
+    }
+
     public init(from decoder: Decoder) throws {
         let l = Lenient(c: try decoder.container(keyedBy: AnyKey.self), known: Self.knownKeys)
         lines = l.value("lines") ?? []
@@ -72,14 +80,31 @@ public struct ScreenTextResult: Codable, Equatable, Sendable {
 public enum ScreenTextDetection {
     /// 同じ行とみなす上下の許容幅(正規化座標)。
     public static let rowTolerance = 0.02
+    /// 検出結果を残す確信度の既定の閾値(Vision の .accurate で誤検出が混じり始める目安)。
+    public static let defaultMinConfidence = 0.5
 
     /// 確信度が低い行を落とす。
-    public static func filter(_ lines: [ScreenTextLine], minConfidence: Double) -> [ScreenTextLine] {
+    public static func filter(_ lines: [ScreenTextLine], minConfidence: Double = defaultMinConfidence) -> [ScreenTextLine] {
         lines.filter { $0.confidenceOrDefault >= minConfidence }
     }
 
-    /// 読む順に並べる(上から下へ、同じ行は左から右へ)。
-    public static func sortedForReading(_ lines: [ScreenTextLine]) -> [ScreenTextLine] {
+    /// 読む順に並べる。横書きは上から下へ・同じ行は左から右へ、`vertical` なら右の列から左へ・
+    /// 同じ列は上から下へ。複数列の段組みは行ごとに左から右へ並ぶ(列ごとのまとまりにはしない)。
+    /// 時刻の違う行が混ざる場合は、呼び出し側で時刻ごとに分けてから渡す。
+    public static func sortedForReading(_ lines: [ScreenTextLine], vertical: Bool = false) -> [ScreenTextLine] {
+        if vertical {
+            func cx(_ l: ScreenTextLine) -> Double { l.rect.x + l.rect.w / 2 }
+            let byX = lines.sorted { cx($0) > cx($1) }
+            var cols: [[ScreenTextLine]] = []
+            for line in byX {
+                if let first = cols.last?.first, abs(cx(line) - cx(first)) <= rowTolerance {
+                    cols[cols.count - 1].append(line)
+                } else {
+                    cols.append([line])
+                }
+            }
+            return cols.flatMap { $0.sorted { $0.rect.y < $1.rect.y } }
+        }
         // 上端で並べ、上下が rowTolerance 以内なら同じ行として左から右へ並べる
         let byY = lines.sorted { $0.rect.y < $1.rect.y }
         var rows: [[ScreenTextLine]] = []
@@ -94,8 +119,8 @@ public enum ScreenTextDetection {
     }
 
     /// 全文(読む順に並べてつなぐ)。
-    public static func joinedText(_ lines: [ScreenTextLine], separator: String = "\n") -> String {
-        sortedForReading(lines).map { $0.text }.joined(separator: separator)
+    public static func joinedText(_ lines: [ScreenTextLine], separator: String = "\n", vertical: Bool = false) -> String {
+        sortedForReading(lines, vertical: vertical).map { $0.text }.joined(separator: separator)
     }
 
     /// 文字列を含む行を探す(大文字・小文字を区別しない部分一致)。時刻順に返す。

@@ -263,7 +263,7 @@ public struct HdrOutputSettings: Codable, Equatable, Sendable {
 
     /// 既定どおりか(SDR で、追加の指定が無い)。既定どおりはファイルに書かない。
     public var isDefault: Bool {
-        transfer == .sdr && peakNits == 1000 && maxCLL == nil && maxFALL == nil && masteringDisplay == nil
+        transfer == .sdr && peakNits == 1000 && maxCLL == nil && maxFALL == nil && masteringDisplay == nil && extra.isEmpty
     }
 
     /// 問題を人間向けの文で返す(空 = 問題なし)。
@@ -287,12 +287,15 @@ public struct HdrOutputSettings: Codable, Equatable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let l = Lenient(c: try decoder.container(keyedBy: AnyKey.self), known: Self.knownKeys)
-        transfer = l.value("transfer") ?? .sdr
+        let decodedTransfer: HdrTransferFunction? = l.value("transfer")
+        transfer = decodedTransfer ?? .sdr
         peakNits = l.double("peakNits") ?? 1000
         maxCLL = l.double("maxCLL")
         maxFALL = l.double("maxFALL")
         masteringDisplay = l.value("masteringDisplay")
         extra = l.extra()
+        // 知らない転送関数名(将来の形式など)は SDR として扱いつつ、捨てずにそのまま書き戻す
+        if decodedTransfer == nil, let raw: JSONValue = l.value("transfer") { extra["transfer"] = raw }
         for (key, ok) in [("maxCLL", maxCLL != nil), ("maxFALL", maxFALL != nil),
                           ("masteringDisplay", masteringDisplay != nil)] where !ok {
             if let raw: JSONValue = l.value(key) { extra[key] = raw }
@@ -305,9 +308,11 @@ public struct HdrOutputSettings: Codable, Equatable, Sendable {
             if k == "maxCLL" && maxCLL != nil { continue }
             if k == "maxFALL" && maxFALL != nil { continue }
             if k == "masteringDisplay" && masteringDisplay != nil { continue }
+            if k == "transfer" && transfer != .sdr { continue }
             try c.encode(v, forKey: AnyKey(k))
         }
-        try c.encode(transfer, forKey: AnyKey("transfer"))
+        // 読めずに退避した transfer(extra 側)があり、まだ SDR のままなら、退避した生値を正とする
+        if !(transfer == .sdr && extra["transfer"] != nil) { try c.encode(transfer, forKey: AnyKey("transfer")) }
         if peakNits != 1000 { try c.encode(peakNits, forKey: AnyKey("peakNits")) }
         try c.encodeIfPresent(maxCLL, forKey: AnyKey("maxCLL"))
         try c.encodeIfPresent(maxFALL, forKey: AnyKey("maxFALL"))

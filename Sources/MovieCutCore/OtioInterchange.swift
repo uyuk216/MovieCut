@@ -233,7 +233,8 @@ public enum OtioExporter {
     /// 保持できず、あれば droppedFeatures に載せる Clip の属性(網羅テスト用)。
     static let reportedClipKeys: Set<String> = [
         "keyframes", "transitionIn", "transitionOut", "effects", "fadeIn", "fadeOut", "speedRamp", "reverse", "freeze", "audioFx",
-        "channelMode", "stabilize", "duck", "mask", "objectMask", "hslMask", "meshWarp", "puppetWarp", "gradeNodes", "frameFlow"]
+        "channelMode", "stabilize", "duck", "mask", "objectMask", "hslMask", "meshWarp", "puppetWarp", "gradeNodes", "frameFlow",
+        "shotMatch", "rollingShutter", "lensCorrection", "planarTrack", "cameraTrack3D", "screenText"]
 
     private static func clipJSON(_ clip: Clip, rate: Double, frames: (Double) -> Int, report: inout Report, durationFrames: Int) -> [String: Any] {
         var features: [String] = []
@@ -256,6 +257,10 @@ public enum OtioExporter {
         if clip.duck != nil { features.append("自動ダッキング") }
         if clip.channelMode != nil { features.append("素材チャンネルの使い方") }
         if clip.frameFlow == true { features.append("オプティカルフロー補間") }
+        if clip.shotMatch != nil { features.append("ショットマッチ") }
+        if clip.rollingShutter != nil || clip.lensCorrection != nil { features.append("ローリングシャッター・レンズ補正") }
+        if clip.planarTrack != nil || clip.cameraTrack3D != nil { features.append("平面・3Dカメラトラッキング") }
+        if clip.screenText != nil { features.append("画面内文字検出の結果") }
         if !clip.extra.filter({ $0.key != "scriptSentenceId" }).isEmpty { features.append("クリップの未知の拡張情報") }
         for f in features { report.droppedFeatures[f, default: 0] += 1 }
 

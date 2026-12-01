@@ -153,3 +153,18 @@ final class CameraTrack3DTests: XCTestCase {
         XCTAssertFalse(String(decoding: empty, as: UTF8.self).contains("cameraTrack3D"))
     }
 }
+
+final class CameraTrack3DWave7ReviewTests: XCTestCase {
+    func testUnreadablePosesAreKeptVerbatimOnClip() throws {
+        let json = #"{"id":"c1","type":"video","start":0,"duration":1,"cameraTrack3D":{"poses":"oops","points":[]}}"#
+        let c = try JSONDecoder().decode(Clip.self, from: Data(json.utf8))
+        XCTAssertNil(c.cameraTrack3D)
+        XCTAssertTrue(String(data: try JSONEncoder().encode(c), encoding: .utf8)!.contains("oops"))
+    }
+
+    func testNearlyParallelRaysAreRejected() {
+        let a = CameraPose(rotation: .identity, center: Vec3(x: 0, y: 0, z: 0))
+        let b = CameraPose(rotation: .identity, center: Vec3(x: 1e-9, y: 0, z: 0))
+        XCTAssertNil(CameraTrackMath.triangulate(poseA: a, pointA: PlanePoint(x: 0.5, y: 0.5), poseB: b, pointB: PlanePoint(x: 0.5, y: 0.5), intrinsics: CameraIntrinsics()))
+    }
+}

@@ -101,3 +101,28 @@ final class LensCorrectionTests: XCTestCase {
         XCTAssertNil(clip.lensCorrection)
     }
 }
+
+final class LensCorrectionExtremeTests: XCTestCase {
+    func testUndistortReturnsNilWhenItCannotConverge() {
+        // 極端な係数: 戻せない点は嘘の値を返さず nil、NaN・無限大も出さない
+        let lc = LensCorrection(k1: 50, k2: -80)
+        for p in [PlanePoint(x: 0.9, y: 0.9), PlanePoint(x: 0.1, y: 0.7)] {
+            if let q = lc.undistort(p) {
+                XCTAssertTrue(q.isFinite)
+                let back = lc.distort(q)!
+                XCTAssertEqual(back.x, p.x, accuracy: 1e-6)
+                XCTAssertEqual(back.y, p.y, accuracy: 1e-6)
+            }
+        }
+        XCTAssertNil(LensCorrection(k1: .infinity).distort(PlanePoint(x: 0.9, y: 0.9)).flatMap { $0.isFinite ? nil : $0 })
+    }
+
+    func testMildBarrelRoundTripIsTight() {
+        let lc = LensCorrection(k1: -0.12, k2: 0.03)
+        let p = PlanePoint(x: 0.95, y: 0.9)
+        let d = lc.distort(p)!
+        let u = lc.undistort(d)!
+        XCTAssertEqual(u.x, p.x, accuracy: 1e-6)
+        XCTAssertEqual(u.y, p.y, accuracy: 1e-6)
+    }
+}

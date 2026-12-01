@@ -309,6 +309,8 @@ public final class AUUnitInstance {
     }
 
     deinit {
+        // 初期化済みの unit は、先に解除してから破棄する(順序を守らないと破棄が失敗して unit が残る)
+        AudioUnitUninitialize(unit)
         AudioComponentInstanceDispose(unit)
     }
 

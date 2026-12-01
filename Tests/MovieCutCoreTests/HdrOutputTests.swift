@@ -168,3 +168,26 @@ final class HdrOutputTests: XCTestCase {
         XCTAssertFalse(HdrChromaticity(x: 0.5, y: 0).isValid, "y が 0 は不正")
     }
 }
+
+final class HdrOutputWave7ReviewTests: XCTestCase {
+    func testUnknownKeysSurviveWhenTransferIsSdr() throws {
+        let json = #"{"transfer":"sdr","futureKey":{"a":1}}"#
+        let s = try JSONDecoder().decode(HdrOutputSettings.self, from: Data(json.utf8))
+        XCTAssertFalse(s.isDefault)
+        XCTAssertTrue(String(data: try JSONEncoder().encode(s), encoding: .utf8)!.contains("futureKey"))
+    }
+
+    func testUnknownTransferNameIsKeptAndSdrIsUsed() throws {
+        let json = #"{"transfer":"dolbyVision"}"#
+        let s = try JSONDecoder().decode(HdrOutputSettings.self, from: Data(json.utf8))
+        XCTAssertEqual(s.transfer, .sdr)
+        let out = String(data: try JSONEncoder().encode(s), encoding: .utf8)!
+        XCTAssertTrue(out.contains("dolbyVision"))
+        XCTAssertEqual(out.components(separatedBy: "\"transfer\"").count - 1, 1)
+        // 値を HDR に変えたら新しい値を書く(古い生値は重ねない)
+        var h = s; h.transfer = .pq
+        let out2 = String(data: try JSONEncoder().encode(h), encoding: .utf8)!
+        XCTAssertFalse(out2.contains("dolbyVision"))
+        XCTAssertEqual(out2.components(separatedBy: "\"transfer\"").count - 1, 1)
+    }
+}

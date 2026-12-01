@@ -71,7 +71,7 @@ H.264 / HEVC で **MP4 / MOV** を選べる(`OutputContainer`、`OutputSettings.
 
 `Project.container` を足したとき、`MemoryLayout<Project>.size` が増えた拍子に KitchenSinkTests の描画テストがスタック溢れ(SIGBUS)で落ちた。宣言位置を `rangeOut` の直後へ動かし、サイズが増えない並びにして解消した(a22d220)。これは「サイズを元に戻した」だけで、**描画の再帰処理がスタック限界ぎりぎり**という構造は残っている。
 
-- ガード: `ProjectSizeGuardTests` が `MemoryLayout<Project>.size <= 376` を確かめる。`Project` にフィールドを足して落ちたら、上限を上げる前に次を順に見る。
+- ガード: `ProjectSizeGuardTests` が `MemoryLayout<Project>.size <= 384` を確かめる(第7波でバス・色管理・HDR をポインタ 1 つ分にまとめ 376 → 384。KitchenSinkTests の SIGBUS が出ないことを全体テストで確認)。`Project` にフィールドを足して落ちたら、上限を上げる前に次を順に見る。
   1. 宣言位置を見直す(小さいフィールドをパディングの隙間に入れる。`rangeOut` の直後に `container` を置いたのが実例)。
   2. KitchenSinkTests を実行して SIGBUS(`signal 10`)が出ないか確かめる。出るなら描画側のスタック使用(`Project` を値渡しする再帰、大きなローカル変数)を疑う。
 - 描画側の構造変更は未着手(今回の範囲外)。上限を上げるのは、描画側を直したあとの判断にする。

@@ -182,3 +182,15 @@ final class Wave7FinishingTests: XCTestCase {
         XCTAssertEqual(floats[last + 2], 1, accuracy: 1e-6)
     }
 }
+
+final class ScopeRefreshGateReviewTests: XCTestCase {
+    func testInvalidateForcesRecomputeAndClockRewindDoesNotStall() {
+        var g = ScopeRefreshGate(interval: 0.25)
+        let t0 = Date(timeIntervalSince1970: 1000)
+        XCTAssertTrue(g.shouldRecompute(now: t0))
+        XCTAssertFalse(g.shouldRecompute(now: t0.addingTimeInterval(0.1)))
+        g.invalidate()
+        XCTAssertTrue(g.shouldRecompute(now: t0.addingTimeInterval(0.11)))
+        XCTAssertTrue(g.shouldRecompute(now: t0.addingTimeInterval(-50)))
+    }
+}
