@@ -154,12 +154,9 @@ case "migrate" where args.count == 3:
 case "edit" where args.count == 4:
     // edit <in.mcpjc> <commands.json> <out.mcpjc>: JSON の命令列(split/delete/move/trimLeft/trimRight/addMedia/insert/overwrite)で編集して保存する。失敗したら保存しない
     do {
-        let p = try Project.load(from: URL(fileURLWithPath: args[1]))
         let data = try Data(contentsOf: URL(fileURLWithPath: args[2]))
-        let commands = try ScriptEditing.decodeCommands(from: data)
-        let out = try ScriptEditing.applyAll(commands, to: p)
-        try out.save(to: URL(fileURLWithPath: args[3]))
-        print("編集: \(commands.count) 件の命令を適用しました")
+        let n = try ScriptEditing.editFile(projectPath: args[1], commandsJSON: data, outputPath: args[3])
+        print("編集: \(n) 件の命令を適用しました")
     } catch { fail("編集できませんでした: \(error)") }
 case "psd-info" where args.count >= 2:
     // psd-info <file.psd>: レイヤーの一覧(グループは字下げ)。読み取り専用

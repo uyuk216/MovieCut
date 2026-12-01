@@ -88,4 +88,21 @@ final class Wave6ScriptEditingTests: XCTestCase {
             XCTAssertTrue(($0 as? ScriptEditing.Failure)?.description.contains("適用できません") == true)
         }
     }
+
+    /// 精査で追加: ファイルへの一括編集(CLI / AppleScript 共通)。失敗したら保存しない。
+    func testEditFileSavesOnlyOnSuccess() throws {
+        let (p, id) = project()
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("wave6-editfile-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("a.mcpjc")
+        try p.save(to: file)
+        let before = try Data(contentsOf: file)
+        let bad = #"[{"op":"split","clipId":"\#(id)","at":4},{"op":"bogus"}]"#
+        XCTAssertThrowsError(try ScriptEditing.editFile(projectPath: file.path, commandsJSON: Data(bad.utf8)))
+        XCTAssertEqual(try Data(contentsOf: file), before, "途中で失敗したら元のファイルは変わらない")
+        let good = #"[{"op":"split","clipId":"\#(id)","at":4}]"#
+        XCTAssertEqual(try ScriptEditing.editFile(projectPath: file.path, commandsJSON: Data(good.utf8)), 1)
+        XCTAssertEqual(try Project.load(from: file).tracks[0].clips.count, 2)
+    }
 }

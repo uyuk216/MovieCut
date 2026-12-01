@@ -16,6 +16,17 @@
       </parameter>
       <result type="file" description="書き出したファイル"/>
     </command>
+    <command name="edit project" code="McCtEdit" description="JSON の命令の配列(split / delete / move / trimLeft / trimRight / addMedia / insert / overwrite)でプロジェクトを編集して保存します。1 つでも失敗したら保存しません。アプリで開いている書類には使わないでください">
+      <cocoa class="EditProjectScriptCommand"/>
+      <direct-parameter type="file" description="プロジェクトファイル"/>
+      <parameter name="commands" code="Cmds" type="text" description="命令の JSON(例: [{&quot;op&quot;:&quot;split&quot;,&quot;clipId&quot;:&quot;…&quot;,&quot;at&quot;:12.5}])">
+        <cocoa key="commands"/>
+      </parameter>
+      <parameter name="output" code="Outp" type="file" optional="yes" description="保存先(省略時は元のファイルへ上書き)">
+        <cocoa key="output"/>
+      </parameter>
+      <result type="text" description="結果の要約"/>
+    </command>
     <command name="project info" code="McCtInfo" description="プロジェクトの大きさ・長さ・クリップ数をテキストで返します">
       <cocoa class="ProjectInfoScriptCommand"/>
       <direct-parameter type="file" description="プロジェクトファイル"/>

@@ -133,4 +133,16 @@ public enum ScriptEditing {
             throw Failure.unknownOp(command.op)
         }
     }
+
+    /// ファイルに対する一括編集(CLI の `edit` と AppleScript の「edit project」の共通部分)。
+    /// `projectPath` を読み、`commandsJSON`(命令の配列)を全部適用できたときだけ `outputPath`
+    /// (省略時は元のファイル)へ保存する。戻り値は適用した命令の数。
+    @discardableResult
+    public static func editFile(projectPath: String, commandsJSON: Data, outputPath: String? = nil) throws -> Int {
+        let p = try Project.load(from: URL(fileURLWithPath: projectPath))
+        let commands = try decodeCommands(from: commandsJSON)
+        let out = try applyAll(commands, to: p)
+        try out.save(to: URL(fileURLWithPath: outputPath ?? projectPath))
+        return commands.count
+    }
 }
