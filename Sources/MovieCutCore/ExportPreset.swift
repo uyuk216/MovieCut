@@ -209,7 +209,7 @@ public enum AudioExporter {
             nonisolated(unsafe) let vst3 = vst3Provider   // 専用キューの中だけで使う(プロバイダはスレッドをまたがない)
             mix = try await Task.detached { () throws -> AudioMixer.MixResult in
                 if useSurround { return try AudioMixer.mixdownSurround51(project: proj, to: mixURL, range: range, vst3Provider: vst3) }
-                return try AudioMixer.mixdownDetailed(project: proj, to: mixURL, range: range, vst3Provider: vst3)
+                return try AudioMixer.mixdownDetailed(project: proj, to: mixURL, range: range, vst3Provider: vst3, clampOutput: !loudness.enabled)   // 正規化が有効なときは、測る前の中間ミックスを潰さない
             }.value
         } catch {
             if error is CancellationError { throw error }

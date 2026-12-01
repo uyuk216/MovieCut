@@ -148,7 +148,7 @@ public enum PngWavExporter {
                 defer { try? FileManager.default.removeItem(at: tmpDir) }
                 let mixURL = tmpDir.appendingPathComponent("mix.caf")
                 let mix: AudioMixer.MixResult
-                do { mix = try AudioMixer.mixdownDetailed(project: project, to: mixURL, range: range, vst3Provider: vst3Provider) }
+                do { mix = try AudioMixer.mixdownDetailed(project: project, to: mixURL, range: range, vst3Provider: vst3Provider, clampOutput: !loudness.enabled) }   // 正規化が有効なときは、測る前の中間ミックスを潰さない
                 catch { throw ExportError.audioMixFailed(error) }
                 var audioURL = mixURL
                 if mix.sourceCount > 0, loudness.enabled {

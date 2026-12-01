@@ -184,7 +184,7 @@ public final class Exporter {
             // 複合クリップの展開(CompoundEditing.flatten)も入れ子の深さぶん再帰するので、大きいスタックのスレッドで回す
             mix = try await ExportRenderThread.run { () throws -> AudioMixer.MixResult in
                 if surround { return try AudioMixer.mixdownSurround51(project: proj, to: mixURL, range: self.range, vst3Provider: vst3) }
-                return try AudioMixer.mixdownDetailed(project: proj, to: mixURL, range: self.range, vst3Provider: vst3)
+                return try AudioMixer.mixdownDetailed(project: proj, to: mixURL, range: self.range, vst3Provider: vst3, clampOutput: !self.loudness.enabled)   // 正規化が有効なときは、測る前の中間ミックスを潰さない
             }
         } catch {
             if error is CancellationError { throw error }
