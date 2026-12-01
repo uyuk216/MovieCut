@@ -157,7 +157,8 @@ public struct AafTimeline: Codable, Equatable {
                 }
                 if let mob = sourceMobs.first(where: { $0.id == clip.sourceMobId }),
                    let srcDur = mob.sourceDurationFrames,
-                   clip.sourceStartFrames + clip.durationFrames > srcDur {
+                   clip.speed.isFinite, clip.speed > 0,
+                   clip.sourceStartFrames + Int((Double(clip.durationFrames) * clip.speed).rounded()) > srcDur {
                     issues.append("クリップ「\(clip.name)」が素材の長さを超えています")
                 }
                 if !clip.speed.isFinite || clip.speed <= 0 {
@@ -219,10 +220,11 @@ public enum AafExporter {
     /// Project から AAF 書き出しの計画を作る。バイナリ自体は書かない。
     public static func plan(project: Project, name: String = "MovieCut") -> Output {
         var report = Report()
-        var rate = project.fps
-        if !rate.isFinite || rate < 1 || rate > 240 {
-            report.notes.append("fps が範囲外のため 30fps として書き出しました")
-            rate = 30
+        // OTIO 書き出しと同じ物差し(`Project.frameRate`: 29.97 などの正規のレートへ寄せ、範囲外は端へ丸める)。
+        // 30fps へ寄せる独自の扱いはしない(OTIO と同じレートで往復できるように)。丸めたときは注記する
+        let rate = project.frameRate.value
+        if !project.fps.isFinite || abs(project.fps - rate) > 0.01 && (project.fps < 1 || project.fps > 240) {
+            report.notes.append("fps(\(project.fps))が範囲外のため \(rate)fps に丸めて書き出しました")
         }
         func frames(_ s: Double) -> Int { AafTimecode.frames(seconds: s, fps: rate) }
 
@@ -282,45 +284,36 @@ public enum AafExporter {
                                                           reason: "素材ファイルが無いため書きません"))
                             continue
                         }
-                        let speed = clip.speed ?? 1
-                        if speed != 1 {
-                            report.droppedFeatures["速度変更", default: 0] += 1
-                        }
-                        if clip.reverse == true {
-                            report.droppedFeatures["逆再生", default: 0] += 1
-                        }
-                        if clip.transitionIn != nil || clip.transitionOut != nil {
-                            report.droppedFeatures["トランジション", default: 0] += 1
-                        }
-                        if !clip.effects.isEmpty {
-                            report.droppedFeatures["エフェクト", default: 0] += 1
-                        }
-                        if !clip.keyframes.isEmpty {
-                            report.droppedFeatures["キーフレーム", default: 0] += 1
-                        }
+                        // 落ちた要素の報告は OTIO と同じ(`OtioExporter.droppedFeatureLabels`)。速度ランプ・逆再生・フリーズは 1 倍で書いて報告する
+                        let (features, speed) = OtioExporter.droppedFeatureLabels(for: clip)
+                        for f in features { report.droppedFeatures[f, default: 0] += 1 }
+                        // AAF のクリップには無効化・消音の印が無い(OTIO は enabled / metadata で保つ)
+                        if clip.isDisabled || clip.isMuted { report.droppedFeatures["クリップの無効化・消音", default: 0] += 1 }
                         let s = max(0, frames(clip.start))
                         if clip.start < 0 {
                             report.notes.append("クリップ「\(label(clip))」の開始が負のため 0 に寄せました")
-                        }
-                        var sourceStart = frames(clip.offset)
-                        var dur = max(1, frames(clip.duration))
-                        // 素材の長さを超える部分は切り詰める(素材長が分かる場合のみ)。
-                        if let srcDur = m.sourceDurationFrames, sourceStart + dur > srcDur {
-                            let cut = max(1, srcDur - sourceStart)
-                            if cut < dur {
-                                report.droppedFeatures["素材の長さを超える部分", default: 0] += 1
-                                dur = cut
-                            }
                         }
                         if !speed.isFinite || speed <= 0 {
                             report.dropped.append(Dropped(label: label(clip),
                                                           reason: "速度が不正のため書きません"))
                             continue
                         }
+                        let sourceStart = frames(clip.offset)
+                        var dur = max(1, frames(clip.duration))
+                        // 素材の長さを超える部分は切り詰める(素材長が分かる場合のみ)。
+                        // 素材を読む長さはタイムライン上の長さ × 速度(OTIO の source_range と同じ)。
+                        if let srcDur = m.sourceDurationFrames, sourceStart + Int((Double(dur) * speed).rounded()) > srcDur {
+                            let availableSource = max(1, srcDur - sourceStart)
+                            let cut = max(1, Int((Double(availableSource) / speed).rounded(.down)))
+                            if cut < dur {
+                                report.droppedFeatures["素材の長さを超える部分", default: 0] += 1
+                                dur = cut
+                            }
+                        }
                         aafClips.append(AafTimelineClip(id: newId(), name: label(clip), sourceMobId: m.id,
                                                         startFrames: s, durationFrames: dur,
                                                         sourceStartFrames: sourceStart,
-                                                        speed: speed, reversed: clip.reverse == true))
+                                                        speed: speed, reversed: false))
                         report.clipCount += 1
                     }
                     let enabled = kind == "Video" ? !track.isHidden : !track.isMuted

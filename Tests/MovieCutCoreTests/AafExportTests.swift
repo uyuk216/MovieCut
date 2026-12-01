@@ -96,23 +96,61 @@ final class AafExportTests: XCTestCase {
         XCTAssertEqual(out.report.dropped.count, 1)
     }
 
-    func testSpeedAndReverseRecorded() {
+    func testSpeedKeptAndReverseReportedLikeOtio() {
         var p = Project()
         p.fps = 30
         var t = Track()
         var c = ClipEditing.makeMediaClip(path: "a.mp4", kind: .video, duration: 4, start: 0)
         c.srcDuration = 1000
         c.speed = 2
-        c.reverse = true
         t.clips = [c]
         p.tracks = [t]
-        let out = AafExporter.plan(project: p)
+        var out = AafExporter.plan(project: p)
+        XCTAssertEqual(out.timeline.tracks[0].clips[0].speed, 2)
+        XCTAssertNil(out.report.droppedFeatures["速度ランプ・逆再生・フリーズ"])
+        // 逆再生は OTIO と同じく 1 倍で書いて「落ちた要素」として報告する
+        p.tracks[0].clips[0].reverse = true
+        out = AafExporter.plan(project: p)
         XCTAssertEqual(out.report.clipCount, 1)
+        XCTAssertEqual(out.timeline.tracks[0].clips[0].speed, 1)
+        XCTAssertEqual(out.report.droppedFeatures["速度ランプ・逆再生・フリーズ"], 1)
+        // 報告は OTIO 書き出しと同じ(落ちた要素の名前が同じ)
+        let otio = OtioExporter.export(project: p).report
+        XCTAssertEqual(out.report.droppedFeatures["速度ランプ・逆再生・フリーズ"], otio.droppedFeatures["速度ランプ・逆再生・フリーズ"])
+    }
+
+    func testSourceOverrunUsesSpeed() {
+        var p = Project()
+        p.fps = 30
+        var c = ClipEditing.makeMediaClip(path: "a.mp4", kind: .video, duration: 4, start: 0)   // 120 フレーム
+        c.srcDuration = 4          // 素材は 120 フレーム
+        c.speed = 2                // 4 秒ぶんで素材 8 秒を読む → 超過
+        var t = Track(); t.clips = [c]; p.tracks = [t]
+        let out = AafExporter.plan(project: p)
         let tc = out.timeline.tracks[0].clips[0]
-        XCTAssertEqual(tc.speed, 2)
-        XCTAssertTrue(tc.reversed)
-        XCTAssertEqual(out.report.droppedFeatures["速度変更"], 1)
-        XCTAssertEqual(out.report.droppedFeatures["逆再生"], 1)
+        XCTAssertEqual(tc.durationFrames, 60)   // 素材 120 フレーム ÷ 速度 2
+        XCTAssertEqual(out.report.droppedFeatures["素材の長さを超える部分"], 1)
+        XCTAssertTrue(out.timeline.validate().isEmpty)
+    }
+
+    func testNewWave7ClipFeaturesAreReportedLikeOtio() {
+        var p = Project()
+        p.fps = 30
+        var c = ClipEditing.makeMediaClip(path: "a.mp4", kind: .video, duration: 2, start: 0)
+        c.shotMatch = ShotMatchSettings()
+        c.lensCorrection = LensCorrection(k1: 0.1)
+        var t = Track(); t.clips = [c]; p.tracks = [t]
+        let aaf = AafExporter.plan(project: p).report.droppedFeatures
+        let otio = OtioExporter.export(project: p).report.droppedFeatures
+        XCTAssertEqual(aaf["ショットマッチ"], 1)
+        XCTAssertEqual(aaf["ローリングシャッター・レンズ補正"], 1)
+        for (k, v) in otio { XCTAssertEqual(aaf[k], v, "OTIO が報告する「\(k)」を AAF も同じ数で報告する") }
+    }
+
+    func testNtscFrameRateIsCanonical() {
+        var p = projectWithClips()
+        p.fps = 29.97
+        XCTAssertEqual(AafExporter.plan(project: p).timeline.fps, OtioExporter.export(project: p).report.clipCount > 0 ? p.frameRate.value : 0, accuracy: 1e-9)
     }
 
     func testMarkersMapped() {
@@ -172,11 +210,12 @@ final class AafExportTests: XCTestCase {
         XCTAssertEqual(tc.string, "01:01:01:15")
     }
 
-    func testInvalidFpsFallsBackTo30() {
+    func testOutOfRangeFpsIsClampedLikeOtio() {
         var p = projectWithClips()
         p.fps = 0
         let out = AafExporter.plan(project: p)
-        XCTAssertEqual(out.timeline.fps, 30)
-        XCTAssertTrue(out.report.notes.contains { $0.contains("30fps") })
+        XCTAssertEqual(out.timeline.fps, p.frameRate.value)   // OTIO 書き出しと同じレート
+        XCTAssertTrue(out.report.notes.contains { $0.contains("範囲外") })
+        XCTAssertTrue(out.timeline.validate().isEmpty)
     }
 }

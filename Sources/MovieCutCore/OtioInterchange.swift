@@ -236,7 +236,9 @@ public enum OtioExporter {
         "channelMode", "stabilize", "duck", "mask", "objectMask", "hslMask", "meshWarp", "puppetWarp", "gradeNodes", "frameFlow",
         "shotMatch", "rollingShutter", "lensCorrection", "planarTrack", "cameraTrack3D", "screenText"]
 
-    private static func clipJSON(_ clip: Clip, rate: Double, frames: (Double) -> Int, report: inout Report, durationFrames: Int) -> [String: Any] {
+    /// 書き出しで保てず「落ちた要素」として報告する属性のラベルと、書き出す速度(ランプ・逆再生・フリーズは 1 倍で報告)。
+    /// OTIO と AAF の書き出しが同じ物差しで報告するために共用する(第7波 項目10)。
+    static func droppedFeatureLabels(for clip: Clip) -> (features: [String], speed: Double) {
         var features: [String] = []
         var speed = 1.0
         if clip.rampPoints != nil || clip.effectiveReverse || clip.isFreeze {
@@ -262,6 +264,11 @@ public enum OtioExporter {
         if clip.planarTrack != nil || clip.cameraTrack3D != nil { features.append("平面・3Dカメラトラッキング") }
         if clip.screenText != nil { features.append("画面内文字検出の結果") }
         if !clip.extra.filter({ $0.key != "scriptSentenceId" }).isEmpty { features.append("クリップの未知の拡張情報") }
+        return (features, speed)
+    }
+
+    private static func clipJSON(_ clip: Clip, rate: Double, frames: (Double) -> Int, report: inout Report, durationFrames: Int) -> [String: Any] {
+        let (features, speed) = droppedFeatureLabels(for: clip)
         for f in features { report.droppedFeatures[f, default: 0] += 1 }
 
         let srcStart = frames(clip.offset)
