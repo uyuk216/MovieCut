@@ -263,7 +263,9 @@ public enum MidiParser {
         }
 
         // チャンネル状態の解決: イベントを tick(同 tick は読み順)で併合し、
-        // ノートオンより前に来た変更だけを、そのノートの音色として適用する。
+        // ノートオンの tick までに来た変更を、そのノートの音色として適用する。
+        // 同じ tick の変更はトラックにかかわらずノートより先に効かせる(tick 0 の初期設定を
+        // 後ろのトラックに置くファイルが多いため。シーケンサの一般的な解釈と同じ)。
         // プログラム変更の一覧(公開用)も、解決済みのバンクで組み直す。
         do {
             let events = channelEvents.sorted { ($0.tick, $0.seq) < ($1.tick, $1.seq) }
@@ -290,7 +292,7 @@ public enum MidiParser {
             let orderedNotes = rawNotes.indices.sorted { (rawNotes[$0].startTick, rawNotes[$0].seq) < (rawNotes[$1].startTick, rawNotes[$1].seq) }
             for ni in orderedNotes {
                 let note = rawNotes[ni]
-                while ei < events.count, events[ei].tick < note.startTick || (events[ei].tick == note.startTick && events[ei].seq < note.seq) {
+                while ei < events.count, events[ei].tick <= note.startTick {
                     let e = events[ei]; ei += 1
                     var s = noteStates[e.channel] ?? (nil, nil, nil)
                     switch e.kind {

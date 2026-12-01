@@ -80,4 +80,27 @@ final class Wave6MidiMergeTests: XCTestCase {
         let note = try XCTUnwrap(parsed.notes.first)
         XCTAssertEqual(note.program, 10)
     }
+
+    /// 精査で追加: 同じ tick の音色変更は、先に読んだ別トラックのノートにも効く(tick 0 の初期設定)。
+    func testSameTickChangeOnLaterTrackApplies() throws {
+        var t0: [UInt8] = []
+        t0 += vlq(0) + [0x90, 60, 100]
+        t0 += vlq(480) + [0x80, 60, 0]
+        t0 += vlq(0) + [0xff, 0x2f, 0]
+        var t1: [UInt8] = []
+        t1 += vlq(0) + [0xc0, 33]
+        t1 += vlq(0) + [0xff, 0x2f, 0]
+        let parsed = try MidiParser.parse(smf(tracks: [t0, t1]))
+        XCTAssertEqual(try XCTUnwrap(parsed.notes.first).program, 33)
+    }
+
+    /// ドラム(ch10 = 9)はバンク指定が無ければ 128。
+    func testDrumChannelDefaultsToBank128() throws {
+        var t0: [UInt8] = []
+        t0 += vlq(0) + [0x99, 36, 100]
+        t0 += vlq(240) + [0x89, 36, 0]
+        t0 += vlq(0) + [0xff, 0x2f, 0]
+        let parsed = try MidiParser.parse(smf(tracks: [t0]))
+        XCTAssertEqual(try XCTUnwrap(parsed.notes.first).bank, 128)
+    }
 }
