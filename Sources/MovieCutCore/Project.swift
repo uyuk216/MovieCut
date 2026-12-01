@@ -94,10 +94,19 @@ public struct Project: Codable, Equatable {
     /// 左の台本欄の文字。空のときはファイルに書かない(古い版は知らないキーとして保持して書き戻す)。
     public var scriptText: String = ""
     /// ファイルから読んだ形式の版(`formatVersion`。無ければ 0)。書くときは `ProjectFormat.current` 以上を書く。`==` には入らない。
-    public var sourceFormat = SourceFormatVersion()
+    /// (実体は `salvageTracker` に同居させる: Project の構造体サイズを増やさないため。ProjectSizeGuardTests 参照)
+    public var sourceFormat: SourceFormatVersion {
+        get { SourceFormatVersion(salvageTracker.sourceFormatValue) }
+        set {
+            if !isKnownUniquelyReferenced(&salvageTracker) { salvageTracker = salvageTracker.copy() }
+            salvageTracker.sourceFormatValue = newValue.value
+        }
+    }
     public var isNewerFormat: Bool { ProjectFormat.isNewer(sourceFormat.value) }
     /// 知らないキー(保持して書き戻す)
     public var extra: [String: JSONValue] = [:]
+    /// B-1(案B): 読み込み時に退避した既知キーの記録(ファイルには書かない。等しさにも入れない)
+    public var salvageTracker = ExtraSalvageTracker()
 
     static let knownKeys: Set<String> = ["formatVersion", "scriptText", "width", "height", "fps", "bg", "codec", "container", "voicevoxUrl", "aquestalkCommand", "characters", "tracks", "markers", "reviewComments", "rangeIn", "rangeOut", "mediaHints", "mediaFingerprints", "proxyLinks", "proxyAssets", "mediaPool", "mediaMetadata", "smartCollections", "targetTrackId", "multicams", "tachies", "readingDictionary", "subtitleY", "scenes", "camera", "transcriptScripts"]
 
@@ -162,11 +171,12 @@ public struct Project: Codable, Equatable {
         if rangeIn == nil, let raw: JSONValue = l.value("rangeIn"), raw != .null { extra["rangeIn"] = raw }
         if rangeOut == nil, let raw: JSONValue = l.value("rangeOut"), raw != .null { extra["rangeOut"] = raw }
         if subtitleY == nil, let raw: JSONValue = l.value("subtitleY"), raw != .null { extra["subtitleY"] = raw }
+        salvageTracker.salvagedKeys = Set(extra.keys).intersection(Self.knownKeys)
     }
 
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: AnyKey.self)
-        for (k, v) in extra { try c.encode(v, forKey: AnyKey(k)) }
+        for (k, v) in salvageTracker.extraToWrite(extra: extra, probe: { var p = self; p.extra = [:]; return p }) { try c.encode(v, forKey: AnyKey(k)) }
         try c.encode(max(sourceFormat.value, ProjectFormat.current), forKey: AnyKey(ProjectFormat.key))
         try c.encode(width, forKey: AnyKey("width"))
         try c.encode(height, forKey: AnyKey("height"))
@@ -367,6 +377,8 @@ public struct Track: Codable, Equatable, Identifiable {
     public var syncLock: Bool? = nil
     public var clips: [Clip] = []
     public var extra: [String: JSONValue] = [:]
+    /// B-1(案B): 読み込み時に退避した既知キーの記録(ファイルには書かない。等しさにも入れない)
+    public var salvageTracker = ExtraSalvageTracker()
 
     static let knownKeys: Set<String> = ["id", "name", "hidden", "muted", "locked", "solo", "height", "volume", "pan", "clips", "syncLock"]
 
@@ -412,11 +424,12 @@ public struct Track: Codable, Equatable, Identifiable {
         for (key, ok) in [("hidden", hidden != nil), ("muted", muted != nil), ("locked", locked != nil), ("solo", solo != nil), ("height", height != nil), ("volume", volume != nil), ("pan", pan != nil), ("syncLock", syncLock != nil)] where !ok {
             if let raw: JSONValue = l.value(key) { extra[key] = raw }
         }
+        salvageTracker.salvagedKeys = Set(extra.keys).intersection(Self.knownKeys)
     }
 
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: AnyKey.self)
-        for (k, v) in extra { try c.encode(v, forKey: AnyKey(k)) }
+        for (k, v) in salvageTracker.extraToWrite(extra: extra, probe: { var p = self; p.extra = [:]; return p }) { try c.encode(v, forKey: AnyKey(k)) }
         try c.encode(id, forKey: AnyKey("id"))
         try c.encode(name, forKey: AnyKey("name"))
         try c.encodeIfPresent(hidden, forKey: AnyKey("hidden"))
@@ -625,6 +638,8 @@ public struct Clip: Codable, Equatable, Identifiable {
     /// HSL マスク(色相・彩度・輝度で選んだ範囲だけ残すマスク。Premiere 27.0「HSL マスキング」等価)。無いときはファイルに書かない。形のマスク(`mask`)・オブジェクトマスクとは別に、全部あれば全部かかる。
     public var hslMask: HSLMask? = nil
     public var extra: [String: JSONValue] = [:]
+    /// B-1(案B): 読み込み時に退避した既知キーの記録(ファイルには書かない。等しさにも入れない)
+    public var salvageTracker = ExtraSalvageTracker()
 
     static let knownKeys: Set<String> = ["id", "type", "voicevoxAccent", "subtitleText", "tachieId", "mouthDrive", "speakingOnly", "followsProjectEnd", "playsAnimation", "start", "duration", "offset", "src", "srcDuration", "x", "y", "scale", "opacity", "volume", "blur", "text", "fontSize", "color", "outline", "font", "charId", "subtitle", "w", "h", "strength", "shape", "blurMode", "bokehShape", "mosaicSize", "rotation", "flipH", "flipV", "crop", "keyframes", "transitionIn", "transitionOut", "effects", "fadeIn", "fadeOut", "fadeCurve", "speed", "reverse", "keepPitch", "freeze", "speedRamp", "frameBlend", "frameFlow", "audioFx", "pan", "channelMode", "textStyle", "textAnim", "bubble", "counter", "valueRef", "duck", "visualizer", "stabilize", "stabilizeRoll", "tracks", "sceneId", "mask", "meshWarp", "puppetWarp", "blendMode", "group", "ruby", "charDecor", "figure", "note", "locked", "muted", "disabled", "treatAsVoice", "audioCategory", "tracking", "objectMask", "hslMask", "inputColorSpace", "gradeNodes"]
 
@@ -933,11 +948,13 @@ public struct Clip: Codable, Equatable, Identifiable {
                 extra["keyframes"] = raw
             }
         }
+        // B-1(案B): 退避した既知キーを記録する(charDecor は要素単位の退避が別経路のため除く)
+        salvageTracker.salvagedKeys = Set(extra.keys).intersection(Self.knownKeys).subtracting(["charDecor"])
     }
 
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: AnyKey.self)
-        for (k, v) in extra where k != "charDecor" { try c.encode(v, forKey: AnyKey(k)) }
+        for (k, v) in salvageTracker.extraToWrite(extra: extra, probe: { var p = self; p.extra = [:]; return p }) where k != "charDecor" { try c.encode(v, forKey: AnyKey(k)) }
         try c.encode(id, forKey: AnyKey("id"))
         try c.encode(type, forKey: AnyKey("type"))
         try c.encode(start, forKey: AnyKey("start"))
@@ -1070,4 +1087,55 @@ public struct Crop: Codable, Equatable, Sendable {
     /// 残る部分の大きさ(元に対する割合)。
     public var keptWidth: Double { 1 - l - r }
     public var keptHeight: Double { 1 - t - b }
+}
+
+
+// MARK: - 退避した既知キーの記録(B-1 案B)
+
+/// 読み込み時に型違いで `extra` へ退避した既知キーの記録。
+/// 保存時に型付きの値が書かれたキーは、退避を捨てたものとして以後も書き戻さない
+/// (利用者が値を空に戻したとき、読み込み時の壊れた値が復活するのを防ぐ。方針は案B: 保存時に変わったキーだけ退避を捨てる)。
+/// プロジェクトの等しさには入れない(`SourceFormatVersion` と同じ作法)。ファイルにも書かない。
+public final class ExtraSalvageTracker: Equatable {
+    /// 読み込み時に退避した既知キー。
+    public var salvagedKeys: Set<String> = []
+    /// 型付きの値が保存で書かれたため、退避を捨てたキー。
+    public var droppedKeys: Set<String> = []
+    /// Project 用: 読み込んだ形式の版(`SourceFormatVersion` の実体。サイズを増やさないためここへ同居)。
+    public var sourceFormatValue = 0
+    public func copy() -> ExtraSalvageTracker {
+        let t = ExtraSalvageTracker()
+        t.salvagedKeys = salvagedKeys; t.droppedKeys = droppedKeys; t.sourceFormatValue = sourceFormatValue
+        return t
+    }
+    /// 探査の再入防止(自分自身を探査している間)。
+    private var probing = false
+    public init() {}
+    public static func == (a: ExtraSalvageTracker, b: ExtraSalvageTracker) -> Bool { true }
+
+    private static let probeGuardKey = "MovieCut.ExtraSalvageTracker.probe"
+
+    /// 保存時に書き出す `extra` を返す。
+    /// `probe` が返す「extra を空にした複製」を encode して型付きで書かれるキーを知り、
+    /// そのうち退避した既知キーがあれば `droppedKeys` に記録して、今回の保存から書き戻さない。
+    /// 探査に失敗した場合は、記録済みの `droppedKeys` だけを差し引く(従来の振る舞いに倒す)。
+    public func extraToWrite<T: Encodable>(extra: [String: JSONValue], probe: () -> T?) -> [String: JSONValue] {
+        guard !salvagedKeys.isEmpty || !droppedKeys.isEmpty else { return extra }
+        if !probing, Thread.current.threadDictionary[Self.probeGuardKey] == nil {
+            probing = true
+            Thread.current.threadDictionary[Self.probeGuardKey] = NSNumber(value: true)
+            defer {
+                probing = false
+                Thread.current.threadDictionary.removeObject(forKey: Self.probeGuardKey)
+            }
+            if let p = probe(),
+               let data = try? JSONEncoder().encode(p),
+               let root = try? JSONDecoder().decode(JSONValue.self, from: data),
+               case .object(let dict) = root {
+                droppedKeys.formUnion(dict.keys.filter { salvagedKeys.contains($0) })
+            }
+        }
+        guard !droppedKeys.isEmpty else { return extra }
+        return extra.filter { !droppedKeys.contains($0.key) }
+    }
 }
