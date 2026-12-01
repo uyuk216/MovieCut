@@ -706,6 +706,16 @@ public struct Renderer {
             let w0 = Double(im.width), h0 = Double(im.height)
             let fit = min(W / w0, H / h0) * pose.scale
             if let crop = c.crop, !crop.isEmpty, let cut = Renderer.cropped(im, crop) { im = cut }
+            // 平面トラッキング(第7波): 追跡した四角形へコーナーピンで貼る(位置・拡大・回転は四角形が決める)。
+            // 時刻が追跡の範囲外・見失い以降・四角形が使えないときは、通常の描き方のまま
+            if c.type == .image || c.type == .video, let pt = c.planarTrack, let quad = pt.quad(at: t - c.start),
+               let pinned = FrameGeometry.cornerPin(im, quad: quad, canvasWidth: Int(W.rounded()), canvasHeight: Int(H.rounded())) {
+                ctx.saveGState()
+                ctx.setAlpha(CGFloat(pose.opacity))
+                drawCG(ctx, pinned, CGRect(x: 0, y: 0, width: W, height: H))
+                ctx.restoreGState()
+                return
+            }
             let w = Double(im.width) * fit, h = Double(im.height) * fit
             if pose.isPlain(c) {
                 let r = CGRect(x: pose.x * W - w / 2, y: pose.y * H - h / 2, width: w, height: h)

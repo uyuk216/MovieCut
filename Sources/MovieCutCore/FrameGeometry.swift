@@ -105,3 +105,44 @@ final class ShotMatchStatsCache: @unchecked Sendable {
         return s
     }
 }
+
+// MARK: - 平面トラッキングの貼り付け(コーナーピン)
+
+extension FrameGeometry {
+    /// 画像を四角形(キャンバスの正規化座標・左上原点)へコーナーピンして、キャンバスと同じ大きさの透明な絵にする。
+    /// 画像の四隅(左上・右上・右下・左下)が四角形の四隅へ写る。四角形が潰れている・ホモグラフィが解けないときは nil。
+    public static func cornerPin(_ image: CGImage, quad: PlanarQuad, canvasWidth: Int, canvasHeight: Int) -> CGImage? {
+        guard canvasWidth > 0, canvasHeight > 0, image.width > 0, image.height > 0, quad.isValid else { return nil }
+        let unit = PlanarQuad(topLeft: PlanePoint(x: 0, y: 0), topRight: PlanePoint(x: 1, y: 0),
+                              bottomRight: PlanePoint(x: 1, y: 1), bottomLeft: PlanePoint(x: 0, y: 1))
+        // 出力の点(キャンバス正規化)→ 画像の点(0〜1)。四角形→単位四角形のホモグラフィ
+        guard let inv = PlanarMath.homography(from: quad, to: unit) else { return nil }
+        let sw = image.width, sh = image.height
+        var src = [UInt8](repeating: 0, count: sw * sh * 4)
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let sctx = CGContext(data: &src, width: sw, height: sh, bitsPerComponent: 8, bytesPerRow: sw * 4,
+                                   space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        sctx.draw(image, in: CGRect(x: 0, y: 0, width: sw, height: sh))
+        let w = canvasWidth, h = canvasHeight
+        var dst = [UInt8](repeating: 0, count: w * h * 4)
+        for py in 0..<h {
+            for px in 0..<w {
+                guard let u = PlanarMath.apply(inv, to: PlanePoint(x: (Double(px) + 0.5) / Double(w), y: (Double(py) + 0.5) / Double(h))),
+                      u.x >= 0, u.x < 1, u.y >= 0, u.y < 1 else { continue }
+                let cx = min(max(u.x * Double(sw) - 0.5, 0), Double(sw - 1)), cy = min(max(u.y * Double(sh) - 0.5, 0), Double(sh - 1))
+                let x0 = Int(cx.rounded(.down)), y0 = Int(cy.rounded(.down))
+                let x1 = min(x0 + 1, sw - 1), y1 = min(y0 + 1, sh - 1)
+                let fx = cx - Double(x0), fy = cy - Double(y0)
+                let di = (py * w + px) * 4
+                for ch in 0..<4 {
+                    let top = Double(src[(y0 * sw + x0) * 4 + ch]) * (1 - fx) + Double(src[(y0 * sw + x1) * 4 + ch]) * fx
+                    let bot = Double(src[(y1 * sw + x0) * 4 + ch]) * (1 - fx) + Double(src[(y1 * sw + x1) * 4 + ch]) * fx
+                    dst[di + ch] = UInt8(min(max((top * (1 - fy) + bot * fy).rounded(), 0), 255))
+                }
+            }
+        }
+        guard let dctx = CGContext(data: &dst, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                   space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        return dctx.makeImage()
+    }
+}

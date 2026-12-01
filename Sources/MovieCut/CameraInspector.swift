@@ -57,7 +57,7 @@ struct TrackingSection: View {
     var body: some View {
         let canFollow = model.canObjectTrack(clip)
         let isSource = (clip.type == .video || clip.type == .image) && clip.src != nil
-        if canFollow || isSource || clip.tracking != nil {
+        if canFollow || isSource || clip.tracking != nil || clip.planarTrack != nil || clip.screenText != nil || model.canPlanarTrack(clip) {
             InspectorTopSection("inspector.tracking") {
             VStack(alignment: .leading, spacing: 6) {
                 if let p = model.objectTrackingProgress {
@@ -73,6 +73,33 @@ struct TrackingSection: View {
                     if isSource {
                         Button(L10n.t("この映像の対象をぼかしで追従")) { model.addBlurFollower(clipId: clip.id) }
                             .help(L10n.t("映像の中央の対象を追うぼかし範囲クリップを新しく作ります"))
+                    }
+                    // 平面トラッキング(第7波): 下の映像の平面へコーナーピンで貼って追う
+                    if model.canPlanarTrack(clip) {
+                        Button(L10n.t("平面に貼り付けて追従（4隅）")) { model.runPlanarTracking(clipId: clip.id) }
+                            .help(L10n.t("下の映像の中央にある平面を 4 隅で追い、この絵をコーナーピンで貼ります"))
+                    }
+                    if let pt = clip.planarTrack {
+                        Text(String(format: L10n.t("平面追従中: %d サンプル"), pt.samples.count)).font(.caption).foregroundStyle(.secondary)
+                        if let lostAt = pt.lostAt {
+                            Text(String(format: L10n.t("%.1f 秒で見失ったため、平面追従はそこまでです"), lostAt))
+                                .font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                        }
+                        Button(L10n.t("平面追従を消す")) { model.clearPlanarTrack(clipId: clip.id) }
+                    }
+                    // 画面内の文字(OCR)
+                    if model.canDetectScreenText(clip) {
+                        Button(L10n.t("画面内の文字を検出")) { model.runScreenTextDetection(clipId: clip.id) }
+                            .help(L10n.t("映像は 1 秒おき(最大 30 コマ)、画像は 1 コマから文字を読みます(確信度 0.5 未満は除く)"))
+                    }
+                    if let st = clip.screenText, st.hasLines {
+                        Text(String(format: L10n.t("検出した文字: %d 行"), st.lines.count)).font(.caption).foregroundStyle(.secondary)
+                        HStack {
+                            Button(L10n.t("文字をコピー")) { model.copyScreenText(clipId: clip.id) }
+                            Button(L10n.t("縦書きでコピー")) { model.copyScreenText(clipId: clip.id, vertical: true) }
+                                .help(L10n.t("右の列から左へ読む順につなぎます"))
+                            Button(L10n.t("結果を消す")) { model.clearScreenText(clipId: clip.id) }
+                        }
                     }
                     if let track = clip.tracking {
                         Text(String(format: L10n.t("追従中: %d サンプル（元クリップ %@）"), track.samples.count, L10n.t(track.sourceClipId == clip.id ? "自身" : "下のレイヤー")))

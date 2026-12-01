@@ -112,4 +112,30 @@ final class Wave7RenderWiringTests: XCTestCase {
         // 強さ 0 は何もしない
         XCTAssertNil(FrameGeometry.correctRollingShutter(img, correction: RollingShutterCorrection(strength: 0), motion: (dx: 8, dy: 0)))
     }
+
+    // MARK: 平面トラッキングの貼り付け
+
+    func testPlanarQuadPinsImageIntoQuadOnly() throws {
+        var c = Clip(); c.type = .image; c.src = try solidPNG("red.png", r: 220, g: 20, b: 20); c.start = 0; c.duration = 2
+        let q = PlanarQuad(topLeft: PlanePoint(x: 0.5, y: 0.2), topRight: PlanePoint(x: 0.9, y: 0.2),
+                           bottomRight: PlanePoint(x: 0.9, y: 0.8), bottomLeft: PlanePoint(x: 0.5, y: 0.8))
+        c.planarTrack = PlanarTrack(sourceClipId: "x", startQuad: q, samples: [PlanarTrackSample(t: 0, quad: q), PlanarTrackSample(t: 1, quad: q)])
+        var p = Project(); p.width = 100; p.height = 100
+        p.tracks = [{ var t = Track(name: "t"); t.clips = [c]; return t }()]
+        let img = try XCTUnwrap(Renderer(project: p, assets: RenderAssets()).renderImage(t: 0.5))
+        let px = pixels(img)
+        func rgb(_ x: Int, _ y: Int) -> (Int, Int, Int) {   // BGRA premultipliedFirst little-endian
+            let i = (y * img.width + x) * 4; return (Int(px[i + 2]), Int(px[i + 1]), Int(px[i]))
+        }
+        let inside = rgb(70, 50), outside = rgb(20, 50)
+        XCTAssertGreaterThan(inside.0, 150)    // 四角形の中は赤
+        XCTAssertLessThan(inside.1, 100)
+        XCTAssertEqual(outside.0 + outside.1 + outside.2, 0)   // 外は背景(黒)のまま
+        // 追跡の範囲外(見失い以降)は通常の描き方に戻る = 画面全体に絵が出る
+        var lost = p
+        lost.tracks[0].clips[0].planarTrack?.lostAt = 0.4
+        let img2 = try XCTUnwrap(Renderer(project: lost, assets: RenderAssets()).renderImage(t: 0.5))
+        let px2 = pixels(img2)
+        XCTAssertGreaterThan(Int(px2[(50 * img2.width + 20) * 4 + 2]), 100)
+    }
 }
