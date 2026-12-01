@@ -748,12 +748,19 @@ public enum AudioMixer {
     private static func normalizeGain(for it: Item, fx: AudioFx, normalize n: AudioFx.Normalize, remapDir: URL,
                                       tL: UnsafeMutablePointer<Float>, tR: UnsafeMutablePointer<Float>,
                                       vst3Provider: (any AudioEffectProviding)? = nil) throws -> Float {
-        guard let src = try openItem(it, remapDir: remapDir) else { return 1 }
+        // 測定は、範囲で切る前のクリップ全体で測る(倍率が書き出し範囲・試聴範囲で変わらないように)。
+        // 読み出し位置はクリップ本来の頭に戻し、長さはクリップ全体にする
+        var m = it
+        m.offset = it.remapped ? 0 : it.clip.offset   // 組み立て時の「切る前の offset」と同じ規則(引き算で戻すと浮動小数の誤差が出る)
+        let fullFrames = Int((it.clip.duration * mixSampleRate).rounded())
+        m.startFrame = 0
+        m.endFrame = fullFrames
+        guard let src = try openItem(m, remapDir: remapDir) else { return 1 }
         // 測定にも本番と同じ処理を通す(VST3 処理器は状態を持つので、測定用に別インスタンスを作る)
         let processors = vst3Provider.map { vst3Processors(for: fx, provider: $0, sampleRate: mixSampleRate) } ?? []
         let chain: AudioFxChain? = (fx.hasChain || !processors.isEmpty) ? AudioFxChain(fx, sr: mixSampleRate, vst3Processors: processors) : nil
         let meter = LevelMeter()
-        var left = it.endFrame - it.startFrame
+        var left = fullFrames
         let block = 16384
         while left > 0 {
             let want = min(block, left)
