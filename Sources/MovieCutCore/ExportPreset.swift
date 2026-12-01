@@ -231,7 +231,13 @@ public enum AudioExporter {
         }
         progress?(0.05)
 
+        // 出力先の既存ファイルは書き終えるまで触らない(同じフォルダの一時ファイルへ書き、最後に入れ替える)。
+        // 失敗・キャンセルで消すのは一時ファイルだけ(Exporter と同じ作法)
+        let finalURL = url
+        let url = finalURL.deletingLastPathComponent()
+            .appendingPathComponent(".moviecut-\(UUID().uuidString).part.\(finalURL.pathExtension)")
         try? FileManager.default.removeItem(at: url)
+        defer { try? FileManager.default.removeItem(at: url) }
         nonisolated(unsafe) let writer: AVAssetWriter
         do { writer = try AVAssetWriter(outputURL: url, fileType: .m4a) } catch { throw ExportError.cannotCreateWriter(error) }
         nonisolated(unsafe) let ai = AVAssetWriterInput(mediaType: .audio, outputSettings: useSurround ? Surround51AAC.writerSettings : [
@@ -305,6 +311,7 @@ public enum AudioExporter {
             try? FileManager.default.removeItem(at: url)
             throw ExportError.writerFailed(e)
         }
+        do { try AtomicReplace.place(url, at: finalURL) } catch { throw ExportError.writerFailed(error) }
         progress?(1.0)
     }
 }
