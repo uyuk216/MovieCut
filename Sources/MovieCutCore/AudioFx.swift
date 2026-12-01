@@ -34,14 +34,18 @@ public struct AudioFx: Codable, Equatable, Sendable {
     /// 音はプロバイダを渡した経路(再生・書き出し等)でのみ変わり、それ以外はバイパスが仕様。
     /// `isActive` / `hasChain` / `cacheToken` には含めない(ミキサーと再生鍵が別枠で扱う)。
     public var vst3: [VST3Slot]?
+    /// AU プラグインの指定(スロット配列)。未設定/空 = なし。定義と到達範囲は `AudioUnitHost.swift`。
+    /// 音はプロバイダを渡した経路(再生・書き出し等)でのみ変わり、それ以外はバイパスが仕様。
+    /// `isActive` / `hasChain` / `cacheToken` には含めない(ミキサーと再生鍵が別枠で扱う)。
+    public var au: [AUSlot]?
     public var extra: [String: JSONValue] = [:]
 
-    static let knownKeys: Set<String> = ["eq", "compressor", "reverb", "normalize", "denoise", "denoiseSpectral", "pitch", "gate", "limiter", "delay", "extended", "vst3"]
+    static let knownKeys: Set<String> = ["eq", "compressor", "reverb", "normalize", "denoise", "denoiseSpectral", "pitch", "gate", "limiter", "delay", "extended", "vst3", "au"]
 
-    public init(eq: EQ? = nil, compressor: Compressor? = nil, reverb: Reverb? = nil, normalize: Normalize? = nil, denoise: Double? = nil, pitch: Double? = nil, gate: Double? = nil, limiter: Double? = nil, delay: Delay? = nil, extended: Extended? = nil, vst3: [VST3Slot]? = nil, dereverb: Double? = nil) {
+    public init(eq: EQ? = nil, compressor: Compressor? = nil, reverb: Reverb? = nil, normalize: Normalize? = nil, denoise: Double? = nil, pitch: Double? = nil, gate: Double? = nil, limiter: Double? = nil, delay: Delay? = nil, extended: Extended? = nil, vst3: [VST3Slot]? = nil, au: [AUSlot]? = nil, dereverb: Double? = nil) {
         self.dereverb = dereverb
         self.eq = eq; self.compressor = compressor; self.reverb = reverb; self.normalize = normalize; self.denoise = denoise; self.pitch = pitch
-        self.gate = gate; self.limiter = limiter; self.delay = delay; self.extended = extended; self.vst3 = vst3
+        self.gate = gate; self.limiter = limiter; self.delay = delay; self.extended = extended; self.vst3 = vst3; self.au = au
     }
 
     public static let gateRange: ClosedRange<Double> = -80 ... -20
@@ -59,7 +63,7 @@ public struct AudioFx: Codable, Equatable, Sendable {
     }
 
     /// 何も入っていない(ファイルに書かない)。
-    public var isEmpty: Bool { eq == nil && compressor == nil && reverb == nil && normalize == nil && denoiseStrength == 0 && dereverbStrength == 0 && pitchSemitones == 0 && gateDb == nil && limiterDb == nil && delay == nil && (extended?.isEmpty ?? true) && (vst3?.isEmpty ?? true) && extra.isEmpty }
+    public var isEmpty: Bool { eq == nil && compressor == nil && reverb == nil && normalize == nil && denoiseStrength == 0 && dereverbStrength == 0 && pitchSemitones == 0 && gateDb == nil && limiterDb == nil && delay == nil && (extended?.isEmpty ?? true) && (vst3?.isEmpty ?? true) && (au?.isEmpty ?? true) && extra.isEmpty }
 
     /// 音程の半音数(−24〜+24 に収めた値。有限でなければ 0)。0 でないときだけ音程を変える。
     public var pitchSemitones: Double { Self.clampPitch(pitch) }
@@ -439,7 +443,7 @@ public struct AudioFx: Codable, Equatable, Sendable {
         denoiseSpectral = l.bool("denoiseSpectral")
         pitch = l.double("pitch")
         gate = l.double("gate"); limiter = l.double("limiter")
-        delay = l.value("delay"); extended = l.value("extended"); vst3 = l.value("vst3")
+        delay = l.value("delay"); extended = l.value("extended"); vst3 = l.value("vst3"); au = l.value("au")
         extra = l.extra()
         // 読めなかった項目は捨てずに、そのまま書き戻す
         for key in Self.knownKeys {
@@ -457,6 +461,7 @@ public struct AudioFx: Codable, Equatable, Sendable {
             case "delay": ok = delay != nil
             case "extended": ok = extended != nil
             case "vst3": ok = vst3 != nil
+            case "au": ok = au != nil
             default: ok = normalize != nil
             }
             if !ok { extra[key] = raw }
@@ -478,6 +483,7 @@ public struct AudioFx: Codable, Equatable, Sendable {
         try c.encodeIfPresent(delay, forKey: AnyKey("delay"))
         if let x = extended, !x.isEmpty { try c.encode(x, forKey: AnyKey("extended")) }
         if let v = vst3, !v.isEmpty { try c.encode(v, forKey: AnyKey("vst3")) }
+        if let v = au, !v.isEmpty { try c.encode(v, forKey: AnyKey("au")) }
     }
 }
 
