@@ -1204,4 +1204,163 @@ final class PrprojImportTests: XCTestCase {
         XCTAssertEqual(clips[0].h ?? -1, 1, accuracy: 0.0001)
         XCTAssertTrue(out.report.notes.contains { $0.contains("#ff0000") })
     }
+
+    // MARK: フィクスチャ F(入れ子シーケンス)
+
+    /// 主シーケンス(先に置く)が、クリップ1本を持つシーケンス seq-n を入れ子で参照する。
+    private let fixtureF = #"""
+    <?xml version="1.0" encoding="UTF-8" ?>
+    <PremiereData Version="3">
+        <Project ObjectRef="1"/>
+        <Project ObjectID="1" ClassID="62ad66dd-0dcd-42da-a660-6d8fbde94876" Version="42">
+            <RootProjectItem ObjectURef="root-1"/>
+        </Project>
+        <Sequence ObjectUID="seq-f" Version="11">
+            <TrackGroups Version="1">
+                <TrackGroup Version="1" Index="0">
+                    <First>228cda18-3625-4d2d-951e-348879e4ed93</First>
+                    <Second ObjectRef="10"/>
+                </TrackGroup>
+            </TrackGroups>
+            <Name>本編</Name>
+        </Sequence>
+        <VideoTrackGroup ObjectID="10" Version="13">
+            <TrackGroup Version="1">
+                <Tracks Version="1">
+                    <Track Index="0" ObjectURef="track-f1"/>
+                </Tracks>
+                <FrameRate>10160640000</FrameRate>
+            </TrackGroup>
+            <FrameRect>0,0,1920,1080</FrameRect>
+        </VideoTrackGroup>
+        <VideoClipTrack ObjectUID="track-f1" Version="1">
+            <ClipTrack Version="2">
+                <Track Version="3">
+                    <IsLocked>false</IsLocked>
+                    <IsMuted>false</IsMuted>
+                </Track>
+                <ClipItems Version="3">
+                    <TrackItems Version="1">
+                        <TrackItem Index="0" ObjectRef="100"/>
+                    </TrackItems>
+                </ClipItems>
+            </ClipTrack>
+        </VideoClipTrack>
+        <VideoClipTrackItem ObjectID="100" Version="6">
+            <ClipTrackItem Version="8">
+                <TrackItem Version="3">
+                    <Start>254016000000</Start>
+                    <End>1270080000000</End>
+                </TrackItem>
+                <SubClip ObjectRef="400"/>
+            </ClipTrackItem>
+        </VideoClipTrackItem>
+        <SubClip ObjectID="400" Version="5">
+            <Clip ObjectRef="600"/>
+            <MasterClip ObjectURef="mc-f"/>
+            <Name>入れ子</Name>
+        </SubClip>
+        <MasterClip ObjectUID="mc-f" Version="11">
+            <Clips Version="1">
+                <Clip Index="0" ObjectRef="600"/>
+            </Clips>
+            <Name>入れ子</Name>
+        </MasterClip>
+        <VideoClip ObjectID="600" Version="11">
+            <Clip Version="18">
+                <Source ObjectRef="700"/>
+                <InPoint>0</InPoint>
+                <OutPoint>1016064000000</OutPoint>
+            </Clip>
+        </VideoClip>
+        <VideoSequenceSource ObjectID="700" Version="2">
+            <SequenceSource Version="4">
+                <Sequence ObjectURef="seq-n"/>
+            </SequenceSource>
+        </VideoSequenceSource>
+        <Sequence ObjectUID="seq-n" Version="11">
+            <TrackGroups Version="1">
+                <TrackGroup Version="1" Index="0">
+                    <First>228cda18-3625-4d2d-951e-348879e4ed93</First>
+                    <Second ObjectRef="20"/>
+                </TrackGroup>
+            </TrackGroups>
+            <Name>中身</Name>
+        </Sequence>
+        <VideoTrackGroup ObjectID="20" Version="13">
+            <TrackGroup Version="1">
+                <Tracks Version="1">
+                    <Track Index="0" ObjectURef="track-n1"/>
+                </Tracks>
+                <FrameRate>10160640000</FrameRate>
+            </TrackGroup>
+            <FrameRect>0,0,1920,1080</FrameRect>
+        </VideoTrackGroup>
+        <VideoClipTrack ObjectUID="track-n1" Version="1">
+            <ClipTrack Version="2">
+                <Track Version="3">
+                    <IsLocked>false</IsLocked>
+                    <IsMuted>false</IsMuted>
+                </Track>
+                <ClipItems Version="3">
+                    <TrackItems Version="1">
+                        <TrackItem Index="0" ObjectRef="110"/>
+                    </TrackItems>
+                </ClipItems>
+            </ClipTrack>
+        </VideoClipTrack>
+        <VideoClipTrackItem ObjectID="110" Version="6">
+            <ClipTrackItem Version="8">
+                <TrackItem Version="3">
+                    <Start>0</Start>
+                    <End>1016064000000</End>
+                </TrackItem>
+                <SubClip ObjectRef="410"/>
+            </ClipTrackItem>
+        </VideoClipTrackItem>
+        <SubClip ObjectID="410" Version="5">
+            <Clip ObjectRef="610"/>
+            <MasterClip ObjectURef="mc-n"/>
+            <Name>inner.mp4</Name>
+        </SubClip>
+        <MasterClip ObjectUID="mc-n" Version="11">
+            <Clips Version="1">
+                <Clip Index="0" ObjectRef="610"/>
+            </Clips>
+            <Name>inner.mp4</Name>
+        </MasterClip>
+        <VideoClip ObjectID="610" Version="11">
+            <Clip Version="18">
+                <Source ObjectRef="710"/>
+                <InPoint>0</InPoint>
+                <OutPoint>1016064000000</OutPoint>
+            </Clip>
+        </VideoClip>
+        <VideoMediaSource ObjectID="710" Version="2">
+            <MediaSource Version="4">
+                <Media ObjectURef="media-n"/>
+            </MediaSource>
+        </VideoMediaSource>
+        <Media ObjectUID="media-n" Version="28">
+            <FilePath>/media/inner.mp4</FilePath>
+            <Title>inner.mp4</Title>
+        </Media>
+    </PremiereData>
+    """#
+
+    func testNestedSequenceBecomesCompoundClip() throws {
+        let out = try PrprojImporter.parse(data: Data(fixtureF.utf8))
+        let clips = out.project.tracks[0].clips
+        XCTAssertEqual(clips.count, 1)
+        XCTAssertEqual(clips[0].type, .compound, "入れ子は複合クリップになる")
+        XCTAssertEqual(clips[0].start, 1, accuracy: 0.0001)
+        XCTAssertEqual(clips[0].duration, 4, accuracy: 0.0001)
+        let inner = try XCTUnwrap(clips[0].tracks)
+        XCTAssertEqual(inner.count, 1)
+        XCTAssertEqual(inner[0].clips.count, 1)
+        XCTAssertEqual(inner[0].clips[0].src, "/media/inner.mp4")
+        XCTAssertEqual(inner[0].clips[0].duration, 4, accuracy: 0.0001)
+        XCTAssertTrue(out.project.mediaPool.contains("/media/inner.mp4"),
+                      "入れ子の中の素材も素材置き場へ入る")
+    }
 }

@@ -213,6 +213,8 @@ public enum PrprojImporter {
         var notedWindowsPath = false
         /// クリップマーカーをタイムライン時刻へ直したもの(convertSequence で project.markers へ合流)。
         var clipMarkers: [Marker] = []
+        /// 入れ子変換中のシーケンス UID(循環検出用)。
+        var sequenceStack: [String] = []
 
         init(root: Node) {
             self.root = root
@@ -349,29 +351,16 @@ public enum PrprojImporter {
                 report.notes.append("シーケンスの開始タイムコードは取り込めないため、タイムラインは 0 秒から始まります")
             }
 
-            var tracks: [Track] = []
+            sequenceStack.append(seq.attributes["ObjectUID"] ?? "")
             var pool: [String] = []
-            if let videoGroup {
-                for (i, trackNode) in trackNodes(of: videoGroup).enumerated() {
-                    tracks.append(convertTrack(trackNode, isAudio: false, index: i, pool: &pool))
-                }
+            let (builtTracks, captionCount) = convertTracks(of: seq, pool: &pool, depth: 0)
+            sequenceStack.removeLast()
+            if captionCount > 0 {
+                report.unsupported.append(Unsupported(
+                    element: "CaptionDataClipTrack", label: "字幕トラック",
+                    reason: "字幕(キャプション)トラックは読み込んでいません(\(captionCount) 件)"))
             }
-            if let audioGroup {
-                for (i, trackNode) in trackNodes(of: audioGroup).enumerated() {
-                    tracks.append(convertTrack(trackNode, isAudio: true, index: i, pool: &pool))
-                }
-            }
-            if let dataGroup {
-                var captionCount = 0
-                for trackNode in trackNodes(of: dataGroup) {
-                    captionCount += listEntries(trackNode.first("ClipTrack")?.first("ClipItems")?.first("TrackItems")).count
-                }
-                if captionCount > 0 {
-                    report.unsupported.append(Unsupported(
-                        element: "CaptionDataClipTrack", label: "字幕トラック",
-                        reason: "字幕(キャプション)トラックは読み込んでいません(\(captionCount) 件)"))
-                }
-            }
+            var tracks = builtTracks
             if tracks.isEmpty {
                 report.notes.append("トラックがありませんでした")
                 tracks = Track.defaultLayers()
@@ -383,6 +372,77 @@ public enum PrprojImporter {
                 report.notes.append("シーケンス「\(name)」を読み込みました")
             }
             return project
+        }
+
+        /// シーケンスのトラック群を変換する(主シーケンスと入れ子で共用)。
+        /// 字幕トラックは変換せず、件数だけ数えて返す。
+        mutating func convertTracks(of seq: Node, pool: inout [String], depth: Int) -> (tracks: [Track], captionCount: Int) {
+            let groups = trackGroups(seq)
+            var tracks: [Track] = []
+            if let videoGroup = groups.first(where: { $0.kind == "VideoTrackGroup" })?.node {
+                for (i, trackNode) in trackNodes(of: videoGroup).enumerated() {
+                    tracks.append(convertTrack(trackNode, isAudio: false, index: i, pool: &pool, depth: depth))
+                }
+            }
+            if let audioGroup = groups.first(where: { $0.kind == "AudioTrackGroup" })?.node {
+                for (i, trackNode) in trackNodes(of: audioGroup).enumerated() {
+                    tracks.append(convertTrack(trackNode, isAudio: true, index: i, pool: &pool, depth: depth))
+                }
+            }
+            var captionCount = 0
+            if let dataGroup = groups.first(where: { $0.kind == "DataTrackGroup" })?.node {
+                for trackNode in trackNodes(of: dataGroup) {
+                    captionCount += listEntries(trackNode.first("ClipTrack")?.first("ClipItems")?.first("TrackItems")).count
+                }
+            }
+            return (tracks, captionCount)
+        }
+
+        /// 入れ子シーケンスを複合クリップの中身(トラック列)へ変換する。
+        /// 循環・深さ(8段)・空のシーケンスは理由を残して nil。
+        mutating func convertNestedTracks(seq: Node, label: String, pool: inout [String], depth: Int) -> [Track]? {
+            let uid = seq.attributes["ObjectUID"] ?? ""
+            if depth >= 8 || sequenceStack.contains(uid) {
+                report.unsupported.append(Unsupported(
+                    element: "SequenceSource", label: label,
+                    reason: "入れ子が循環しているか深すぎるため読み込んでいません"))
+                return nil
+            }
+            sequenceStack.append(uid)
+            let (tracks, captionCount) = convertTracks(of: seq, pool: &pool, depth: depth + 1)
+            sequenceStack.removeLast()
+            if captionCount > 0 {
+                report.unsupported.append(Unsupported(
+                    element: "CaptionDataClipTrack", label: "字幕トラック",
+                    reason: "字幕(キャプション)トラックは読み込んでいません(\(captionCount) 件)"))
+            }
+            if tracks.allSatisfy({ $0.clips.isEmpty }) {
+                report.unsupported.append(Unsupported(
+                    element: "SequenceSource", label: label,
+                    reason: "入れ子先のシーケンスにクリップが無いため読み込んでいません"))
+                return nil
+            }
+            return tracks
+        }
+
+        /// 入れ子クリップの InPoint 分だけ中身を前へずらす(はみ出した頭を切る近似)。
+        func shiftNestedClips(_ tracks: inout [Track], by delta: Double) {
+            guard delta != 0 else { return }
+            for ti in tracks.indices {
+                var kept: [Clip] = []
+                for var c in tracks[ti].clips {
+                    c.start += delta
+                    if c.start + c.duration <= 0 { continue }
+                    if c.start < 0 {
+                        let cut = -c.start
+                        c.start = 0
+                        c.duration -= cut
+                        if c.src != nil { c.offset += cut * (c.speed ?? 1) }
+                    }
+                    kept.append(c)
+                }
+                tracks[ti].clips = kept
+            }
         }
 
         // MARK: マーカー
@@ -446,7 +506,7 @@ public enum PrprojImporter {
 
         // MARK: トラック
 
-        mutating func convertTrack(_ trackNode: Node, isAudio: Bool, index: Int, pool: inout [String]) -> Track {
+        mutating func convertTrack(_ trackNode: Node, isAudio: Bool, index: Int, pool: inout [String], depth: Int) -> Track {
             var track = Track(name: isAudio ? "A\(index + 1)" : "V\(index + 1)")
             let clipTrack = trackNode.first("ClipTrack")
             let meta = clipTrack?.first("Track")
@@ -464,7 +524,7 @@ public enum PrprojImporter {
             }
             var clips: [Clip] = []
             for item in listEntries(clipTrack?.first("ClipItems")?.first("TrackItems")) {
-                if let clip = convertClipItem(item, isAudio: isAudio, pool: &pool) {
+                if let clip = convertClipItem(item, isAudio: isAudio, pool: &pool, depth: depth) {
                     clips.append(clip)
                 }
             }
@@ -474,7 +534,7 @@ public enum PrprojImporter {
 
         // MARK: クリップ
 
-        mutating func convertClipItem(_ item: Node, isAudio: Bool, pool: inout [String]) -> Clip? {
+        mutating func convertClipItem(_ item: Node, isAudio: Bool, pool: inout [String], depth: Int) -> Clip? {
             let cti = item.first("ClipTrackItem") ?? item
             let sub = ref(cti, "SubClip")
             let label = sub?.str("Name") ?? "クリップ"
@@ -521,10 +581,37 @@ public enum PrprojImporter {
                 return clip
             }
             if source.name.hasSuffix("SequenceSource") {
-                report.unsupported.append(Unsupported(
-                    element: "SequenceSource", label: label,
-                    reason: "入れ子(ネスト)になったシーケンスは読み込んでいません"))
-                return nil
+                // 入れ子シーケンスは複合クリップとして取り込む。
+                guard let nestedSeq = ref(source.first("SequenceSource"), "Sequence"),
+                      var nested = convertNestedTracks(seq: nestedSeq, label: label, pool: &pool, depth: depth) else {
+                    if !report.unsupported.contains(where: { $0.element == "SequenceSource" && $0.label == label }) {
+                        report.unsupported.append(Unsupported(
+                            element: "SequenceSource", label: label,
+                            reason: "入れ子先のシーケンスが見つからなかったため読み込んでいません"))
+                    }
+                    return nil
+                }
+                clip.type = .compound
+                let inTicks = ticks(clipBody, "InPoint") ?? 0
+                if inTicks > 0 {
+                    shiftNestedClips(&nested, by: -seconds(inTicks))
+                    report.notes.append("入れ子「\(label)」は開始位置(InPoint)分だけ中身を前へずらして読み込みました(頭の切り落としは近似です)")
+                }
+                clip.tracks = nested
+                let speed = (clipBody?.first("PlaybackSpeed")).flatMap { Double($0.text) } ?? 1
+                if speed != 1, speed != 0 {
+                    var s = speed
+                    if s > 8 || s < -8 {
+                        s = s > 0 ? 8 : -8
+                        report.notes.append("クリップ「\(label)」の速度 \(speed) 倍は MovieCut の上限 8 倍に丸めました")
+                    }
+                    if s < 0 { clip.reverse = true }
+                    clip.speed = abs(s)
+                }
+                convertClipMarkers(owner: nestedSeq.first("MarkerOwner"), clip: clip, inTicks: inTicks, speed: speed)
+                applyComponents(cti, to: &clip, label: label)
+                report.convertedCounts[clip.type.rawValue, default: 0] += 1
+                return clip
             }
             guard source.name.hasSuffix("MediaSource") else {
                 report.unsupported.append(Unsupported(
