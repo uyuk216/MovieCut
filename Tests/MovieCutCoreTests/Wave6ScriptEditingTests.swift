@@ -31,11 +31,46 @@ final class Wave6ScriptEditingTests: XCTestCase {
         XCTAssertEqual(deleted.tracks[0].clips.count, 1)
     }
 
+    private func tempMedia(_ name: String) throws -> String {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("wave6-script-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent(name)
+        try Data("x".utf8).write(to: url)
+        return url.path
+    }
+
     func testAddMedia() throws {
         let (p, _) = project()
+        let b = try tempMedia("b.mp3")
         let out = try ScriptEditing.apply(
-            ScriptEditing.Command(op: "addMedia", at: 20, path: "/media/b.mp3", duration: 5), to: p)
-        XCTAssertTrue(out.allClips.contains { $0.src == "/media/b.mp3" && $0.type == .audio })
+            ScriptEditing.Command(op: "addMedia", at: 20, path: b, duration: 5), to: p)
+        XCTAssertTrue(out.allClips.contains { $0.src == b && $0.type == .audio })
+    }
+
+    /// 精査で追加: 無いファイルは拒否する。
+    func testAddMediaRejectsMissingFile() {
+        let (p, _) = project()
+        XCTAssertThrowsError(try ScriptEditing.apply(
+            ScriptEditing.Command(op: "addMedia", at: 20, path: "/無い/b.mp3", duration: 5), to: p)) {
+            XCTAssertTrue(($0 as? ScriptEditing.Failure)?.description.contains("ありません") == true)
+        }
+    }
+
+    /// 精査で追加: 第5波の挿入編集を命令から使える(後ろのクリップが押し出される)。
+    func testInsertViaJSON() throws {
+        let (p, id) = project()
+        let v = try tempMedia("v.mp4")
+        let json = """
+        [{"op":"insert","path":"\(v)","duration":30,"track":0,"at":4,"sourceIn":2,"length":3}]
+        """
+        let out = try ScriptEditing.applyAll(try ScriptEditing.decodeCommands(from: Data(json.utf8)), to: p)
+        let inserted = try XCTUnwrap(out.allClips.first { $0.src == v })
+        XCTAssertEqual(inserted.start, 4, accuracy: 0.001)
+        XCTAssertEqual(inserted.duration, 3, accuracy: 0.001)
+        XCTAssertEqual(inserted.offset, 2, accuracy: 0.001)
+        XCTAssertEqual(out.allClips.filter { $0.src == "/media/a.mp4" }.map(\.duration).reduce(0, +), 10, accuracy: 0.001, "元のクリップは分かれて押し出されるだけ")
+        XCTAssertFalse(out.allClips.contains { $0.id == id && $0.start > 0 }, "左の断片は元の位置")
     }
 
     func testFailuresHaveReasons() {

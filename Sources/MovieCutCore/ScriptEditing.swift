@@ -14,9 +14,15 @@ import Foundation
 ///   {"op":"trimLeft","clipId":"…","delta":0.5}        // 頭を delta 秒 後ろへ(短くなる)
 ///   {"op":"trimRight","clipId":"…","delta":-0.5}      // 尻を delta 秒 後ろへ
 ///   {"op":"addMedia","path":"/…/a.mp4","duration":5,"at":10}  // duration は必須(素材の長さ)
+///   {"op":"insert","path":"/…/a.mp4","duration":30,"track":1,"at":10,"sourceIn":2,"length":5}
+///   {"op":"overwrite", …insert と同じ…}                      // 第5波の InsertEditing。length 省略は素材の終わりまで
 ///
-/// 途中の命令が失敗したら、そこで止めて理由を返す(適用済みの分は呼び出し側が
-/// 保存しない限り残らない。全命令を検証してから適用する作りではない)。
+/// 素材の長さ(duration)は呼び出し側の申告をそのまま使う(ファイルを開いて測らない。
+/// CLI はメディアを読まずに編集できることを優先)。ファイルが無いパスは拒否する。
+///
+/// 途中の命令が失敗したら、そこで止めて理由を投げる。`applyAll` は新しい値を返す純粋関数なので、
+/// 失敗したときは途中まで適用した結果も返らない(全部か無しか)。CLI も成功したときだけ保存する。
+/// ただし `apply` を1件ずつ呼ぶ側(AppleScript など)は、成功した分だけ進む。
 public enum ScriptEditing {
     public struct Command: Codable, Equatable, Sendable {
         public var op: String
@@ -26,11 +32,16 @@ public enum ScriptEditing {
         public var track: Int?
         public var path: String?
         public var duration: Double?
+        /// insert / overwrite: 素材のどこから使うか(秒)と、使う長さ(秒。nil は素材の終わりまで)。
+        public var sourceIn: Double?
+        public var length: Double?
 
         public init(op: String, clipId: String? = nil, at: Double? = nil, delta: Double? = nil,
-                    track: Int? = nil, path: String? = nil, duration: Double? = nil) {
+                    track: Int? = nil, path: String? = nil, duration: Double? = nil,
+                    sourceIn: Double? = nil, length: Double? = nil) {
             self.op = op; self.clipId = clipId; self.at = at; self.delta = delta
             self.track = track; self.path = path; self.duration = duration
+            self.sourceIn = sourceIn; self.length = length
         }
     }
 
@@ -39,6 +50,7 @@ public enum ScriptEditing {
         case missingField(op: String, field: String)
         case clipNotFound(String)
         case rejected(op: String)
+        case fileNotFound(String)
 
         public var description: String {
             switch self {
@@ -46,6 +58,7 @@ public enum ScriptEditing {
             case .missingField(let op, let field): return "\(op) には \(field) が必要です"
             case .clipNotFound(let id): return "クリップが見つかりません: \(id)"
             case .rejected(let op): return "\(op) を適用できませんでした(範囲外・ロック中など)"
+            case .fileNotFound(let path): return "素材のファイルがありません: \(path)"
             }
         }
     }
@@ -95,11 +108,26 @@ public enum ScriptEditing {
             guard let path = command.path else { throw Failure.missingField(op: "addMedia", field: "path") }
             guard let duration = command.duration, duration > 0 else { throw Failure.missingField(op: "addMedia", field: "duration") }
             guard ClipEditing.isSupportedMedia(path: path) else { throw Failure.rejected(op: "addMedia") }
+            guard FileManager.default.fileExists(atPath: path) else { throw Failure.fileNotFound(path) }
             var p = project
             let kind = ClipEditing.kindOf(path: path)
             let ids = ClipEditing.place(media: [(path: path, kind: kind, duration: duration)],
                                         at: command.at ?? 0, preferredTrack: command.track, in: &p)
             guard !ids.isEmpty else { throw Failure.rejected(op: "addMedia") }
+            return p
+        case "insert", "overwrite":
+            let op = command.op
+            guard let path = command.path else { throw Failure.missingField(op: op, field: "path") }
+            guard let duration = command.duration, duration > 0 else { throw Failure.missingField(op: op, field: "duration") }
+            guard let track = command.track else { throw Failure.missingField(op: op, field: "track") }
+            guard let at = command.at else { throw Failure.missingField(op: op, field: "at") }
+            guard ClipEditing.isSupportedMedia(path: path) else { throw Failure.rejected(op: op) }
+            guard FileManager.default.fileExists(atPath: path) else { throw Failure.fileNotFound(path) }
+            guard let clip = InsertEditing.makeSourceClip(path: path, kind: ClipEditing.kindOf(path: path), sourceDuration: duration,
+                                                          sourceIn: command.sourceIn ?? 0, duration: command.length) else { throw Failure.rejected(op: op) }
+            let r = op == "insert" ? InsertEditing.insert(in: project, clip: clip, trackIndex: track, at: at)
+                                   : InsertEditing.overwrite(in: project, clip: clip, trackIndex: track, at: at)
+            guard let p = r else { throw Failure.rejected(op: op) }
             return p
         default:
             throw Failure.unknownOp(command.op)
