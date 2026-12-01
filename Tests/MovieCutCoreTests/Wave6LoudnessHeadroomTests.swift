@@ -104,23 +104,37 @@ final class Wave6LoudnessHeadroomTests: XCTestCase {
         XCTAssertLessThan(crestClipped, crestHot - 1.0, "潰れた入力はクレストが下がる(回帰の対照): hot \(crestHot) / clipped \(crestClipped)")
     }
 
-    func testNormalizeNoOpHotPeakGetsClampedCopyOnlyWithHeadroomFlag() throws {
-        // 1 フレームだけの大きな音: 統合もトゥルーピークも測れず計画が無変更になる場合の受け口。
+    /// ピーク上限は 0 dBTP 以下(`ceilingRange`)なので、0 dBFS を超える入力では計画が必ず下げる方向になり、
+    /// 「計画は無変更だがピークが超えている」受け口(`inputHasHeadroom`)は保険としてだけ働く(精査で確認)。
+    /// ここでは、1 フレームだけの大きな音でも、フラグありの出力が ±1 に収まることを確かめる。
+    func testHotBurstOutputStaysWithinUnity() throws {
         let url = tmp.appendingPathComponent("burst.caf")
         try writeCAF(left: [2.0], right: [2.0], to: url)
         let report = try LoudnessAnalysis.measureFile(url)
         let settings = LoudnessNormalizationSettings.youtube
-        let plan = LoudnessNormalization.plan(report: report, settings: settings)
-        guard plan.isNoOp, report.samplePeakDb > 0 else {
-            throw XCTSkip("この入力では計画が無変更にならなかった(peak \(report.samplePeakDb), gain \(plan.appliedGainDb))")
-        }
-        let offURL = tmp.appendingPathComponent("burst-off.caf")
-        let off = try LoudnessNormalization.normalize(input: url, output: offURL, settings: settings)
-        XCTAssertNil(off.outputURL, "フラグなしでは従来どおり写しを作らない")
+        XCTAssertGreaterThan(report.samplePeakDb, 0)
+        XCTAssertFalse(LoudnessNormalization.plan(report: report, settings: settings).isNoOp, "0 dBFS 超は必ず下げる計画になる")
         let onURL = tmp.appendingPathComponent("burst-on.caf")
         let on = try LoudnessNormalization.normalize(input: url, output: onURL, settings: settings, inputHasHeadroom: true)
-        let applied = try XCTUnwrap(on.outputURL, "フラグありでは丸めた写しを返す")
-        let (peak, _) = try peakAndCrest(applied)
+        let (peak, _) = try peakAndCrest(try XCTUnwrap(on.outputURL))
         XCTAssertLessThanOrEqual(peak, 1.0, "納品ファイルは ±1 に収まる")
+    }
+
+    // MARK: 連番 PNG + WAV の経路(精査で追加: 動画・音声書き出しと同じく潰れていない波形を測る)
+
+    func testPngWavExportNormalizesUnclippedMix() async throws {
+        let wav = tmp.appendingPathComponent("loud.wav")
+        try AudioFixture.writeSine(wav, sampleRate: 48000, channels: 1, frequency: 1000, segments: [(1, 0.8)])
+        var p = Project.new()
+        p.width = 32; p.height = 18; p.fps = 10
+        func clip() -> Clip { var c = Clip(); c.type = .audio; c.src = wav.path; c.start = 0; c.duration = 1; return c }
+        p.tracks[3].clips.append(clip())
+        var extraTrack = Track(name: "B"); extraTrack.clips = [clip()]
+        p.tracks.append(extraTrack)
+        let dir = tmp.appendingPathComponent("pngwav")
+        let r = try await PngWavExporter.export(project: p, options: PngWavOptions(base: "f", loudness: .enabled(targetLUFS: -14)), to: dir)
+        let (peak, crest) = try peakAndCrest(r.wavURL)
+        XCTAssertLessThanOrEqual(peak, 1.0)
+        XCTAssertEqual(crest, 3.01, accuracy: 0.6, "0.8+0.8=1.6 の正弦波が潰れずに下げられる(潰れていればクレストが下がる): \(crest)")
     }
 }
