@@ -43,7 +43,7 @@ extension ProjectModel {
             return
         }
         let startRect = trackingStartRect(for: c)
-        runTracking(source: source, start: c.start, duration: c.duration, startRect: startRect) { [weak self] track in
+        runTracking(source: source, watching: [source, c], start: c.start, duration: c.duration, startRect: startRect) { [weak self] track in
             guard let self else { return }
             _ = self.edit(Self.objectTrackingUndoName) { p in
                 guard let loc = ClipEditing.locate(id, in: p) else { return }
@@ -62,7 +62,7 @@ extension ProjectModel {
         guard !isLocked, objectTrackingProgress == nil,
               let id = clipId ?? selectedClipId, let source = clip(id),
               source.type == .video || source.type == .image, source.src != nil else { return }
-        runTracking(source: source, start: source.start, duration: source.duration, startRect: MotionTrack.startRect) { [weak self] track in
+        runTracking(source: source, watching: [source], start: source.start, duration: source.duration, startRect: MotionTrack.startRect) { [weak self] track in
             guard let self else { return }
             var blur = ObjectTracking.makeBlurFollower(track: track, start: source.start, duration: source.duration)
             // 強さ・形は通常のぼかし範囲の既定に合わせる
@@ -80,7 +80,7 @@ extension ProjectModel {
     }
 
     /// 追跡の共通実行: 裏でコマを集め(進捗・キャンセル対応)、成功したら `onDone` を主スレッドで呼ぶ。
-    private func runTracking(source: Clip, start: Double, duration: Double, startRect: CGRect,
+    private func runTracking(source: Clip, watching: [Clip], start: Double, duration: Double, startRect: CGRect,
                              onDone: @escaping (ObjectTrack) -> Void) {
         let project = self.project
         let assets = self.assets
@@ -109,6 +109,12 @@ extension ProjectModel {
             guard let run, let track = ObjectTracking.makeTrack(sourceClipId: source.id, startRect: startRect, rects: run.rects, lostAt: run.lostAt) else {
                 self.errorTitle = "対象を追えませんでした"
                 self.errorMessage = "映像の中央に、追いかけられる対象が見つかりませんでした。"
+                return
+            }
+            // 追跡中にトリム・分割・移動などで関係するクリップが変わっていたら、結果はずれるので捨てる
+            guard watching.allSatisfy({ self.clip($0.id) == $0 }) else {
+                self.errorTitle = "対象を追えませんでした"
+                self.errorMessage = "追跡している間にクリップが変わったため、結果を適用しませんでした。もう一度実行してください。"
                 return
             }
             onDone(track)

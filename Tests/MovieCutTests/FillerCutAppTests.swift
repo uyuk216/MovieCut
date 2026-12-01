@@ -37,4 +37,18 @@ final class FillerCutAppTests: XCTestCase {
         XCTAssertFalse(m.cutFillers(clipId: id, ranges: [FillerRange(text: "えー", start: 0, end: 4)], ripple: true))
         XCTAssertEqual(m.project.tracks[0].clips.count, 1)
     }
+
+    func testCutIsRefusedWhenClipChangedSinceScan() {
+        let (m, id) = makeModel()
+        m.fillerScannedClip = m.clip(id)
+        m.project.tracks[0].clips[0].duration = 3   // 解析中にトリムされた想定
+        XCTAssertFalse(m.cutFillers(clipId: id, ranges: [FillerRange(text: "えー", start: 1, end: 1.5)], ripple: true))
+        XCTAssertEqual(m.project.tracks[0].clips.count, 1)
+    }
+
+    func testCutProceedsWhenClipUnchangedSinceScan() {
+        let (m, id) = makeModel()
+        m.fillerScannedClip = m.clip(id)
+        XCTAssertTrue(m.cutFillers(clipId: id, ranges: [FillerRange(text: "えー", start: 1, end: 1.5)], ripple: true))
+    }
 }

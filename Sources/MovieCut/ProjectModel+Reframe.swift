@@ -27,7 +27,13 @@ extension ProjectModel {
             let samples = await Task.detached(priority: .userInitiated) { () -> (w: Double, h: Double, list: [SubjectSample])? in
                 Renderer(project: project, assets: assets).reframeSamples(of: c, detector: VisionSubjectDetector())
             }.value
-            guard let self, !self.isLocked, self.clip(id) != nil else { return }
+            guard let self, !self.isLocked, let now = self.clip(id) else { return }
+            // 検出中にトリム・分割・移動などでクリップが変わったら、結果はずれた位置になるので捨てる
+            guard now == c else {
+                self.errorTitle = "リフレームできません"
+                self.errorMessage = "解析している間にクリップが変わったため、結果を適用しませんでした。もう一度実行してください。"
+                return
+            }
             guard let s = samples, let plan = AutoReframe.plan(samples: s.list, sourceWidth: s.w, sourceHeight: s.h, options: options) else {
                 self.errorTitle = "リフレームできません"
                 self.errorMessage = "選んだ出力の比率より横長の映像・画像(16:9 を 9:16 にするなど)か、ズームをオンにしたときに使えます。"

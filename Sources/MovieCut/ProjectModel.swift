@@ -328,6 +328,8 @@ final class ProjectModel: ObservableObject {
     @Published var showFillerSheet = false
     @Published var thumbnailMaker: ThumbnailMakerSession?
     var fillerClipId: String?
+    /// フィラー語を探し始めたときのクリップ。カット時に変わっていたら(解析中にトリム・分割・移動)ずれるので捨てる。
+    var fillerScannedClip: Clip?
     /// 「Remixツール…」のシートと、その対象のクリップ。
     @Published var showRemixSheet = false
     var remixClipId: String?
