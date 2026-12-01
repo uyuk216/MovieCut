@@ -197,6 +197,21 @@ public enum CompoundEditing {
         return out
     }
 
+    /// `audibleClipsWithTrackMix` に、最上位レイヤーの番号と「最上位レイヤーの設定を除いた(入れ子の中だけの)ゲイン」を添えたもの。
+    /// ミックス段のバス・センド・トラックFX・オートメーション(第7波)が、最上位レイヤーごとにまとめ直すために使う。
+    /// `mix` は `audibleClipsWithTrackMix` と同じ値(最上位の設定込み)。
+    public static func audibleClipsWithRouting(in p: Project) -> [(clip: Clip, mix: TrackMixGains, inner: TrackMixGains, trackIndex: Int)] {
+        var out: [(clip: Clip, mix: TrackMixGains, inner: TrackMixGains, trackIndex: Int)] = []
+        for (i, tr) in p.tracks.enumerated() where p.isAudible(tr) {
+            var full: [(clip: Clip, mix: TrackMixGains)] = []
+            flatten(tr.clips, base: nil, stack: [], scenes: p.scenes, mix: TrackMixGains.identity.multiplied(by: TrackMix.of(tr)), into: &full)
+            var inner: [(clip: Clip, mix: TrackMixGains)] = []
+            flatten(tr.clips, base: nil, stack: [], scenes: p.scenes, mix: .identity, into: &inner)
+            for (f, n) in zip(full, inner) { out.append((clip: f.clip, mix: f.mix, inner: n.mix, trackIndex: i)) }
+        }
+        return out
+    }
+
     private static func flatten(_ clips: [Clip], base: Double?, stack: Set<String>, scenes: [SceneDefinition] = [], into out: inout [Clip]) {
         var tmp: [(clip: Clip, mix: TrackMixGains)] = []
         flatten(clips, base: base, stack: stack, scenes: scenes, mix: .identity, into: &tmp)

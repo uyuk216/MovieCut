@@ -522,6 +522,108 @@ final class FileMultiPCMSource: MultiPCMSource {
 
 // MARK: - ミックス
 
+/// ミックス段のレイヤー単位の後処理(第7波): バス・センド・トラックFX・オートメーション。
+/// まとめ直す(`MixerRouting.needsRouting`)レイヤーだけが受け皿を持つ。クリップの音は受け皿に混ぜ、
+/// 塊の終わりに「トラックFX → (プリフェーダーのセンド) → 音量・パン(オートメーションは置き換え) → ポストのセンド → 出力先」
+/// の順で処理してマスターへ足す。バスは自分の音量・パンをかけてマスターへ(バス→バス接続は無いので循環しない)。
+/// トラックFXで未対応: ノーマライズ・音程変更・VST3 の遅れ補償。サラウンド(5.1)書き出しへは未配線。
+final class MixRouting {
+    private struct Lane {
+        let track: Track
+        let l: UnsafeMutablePointer<Float>, r: UnsafeMutablePointer<Float>
+        var chain: AudioFxChain?
+        let outBus: MixerBus?
+        let sends: [(bus: MixerBus, level: Float, preFader: Bool)]
+    }
+    private var lanes: [(index: Int, lane: Lane)] = []
+    private var busBuffers: [String: (bus: MixerBus, l: UnsafeMutablePointer<Float>, r: UnsafeMutablePointer<Float>)] = [:]
+    private let chunk: Int
+    private let sr: Double
+
+    init(project: Project, tracks: Set<Int>, chunk: Int, sr: Double, vst3Provider: (any AudioEffectProviding)?) {
+        self.chunk = chunk
+        self.sr = sr
+        func newBuf() -> UnsafeMutablePointer<Float> {
+            let p = UnsafeMutablePointer<Float>.allocate(capacity: chunk)
+            p.update(repeating: 0, count: chunk)
+            return p
+        }
+        func busBuf(_ b: MixerBus) {
+            if busBuffers[b.id] == nil { busBuffers[b.id] = (b, newBuf(), newBuf()) }
+        }
+        for i in tracks.sorted() {
+            let t = project.tracks[i]
+            let outBus = MixerRouting.outputBus(for: t, in: project)
+            let sends = MixerRouting.resolvedSends(for: t, in: project).map { (bus: $0.bus, level: Float($0.level), preFader: $0.preFader) }
+            if let b = outBus { busBuf(b) }
+            for s in sends { busBuf(s.bus) }
+            var chain: AudioFxChain? = nil
+            if let fx = t.trackFx, TrackAutomation.hasActiveFx(fx) || (vst3Provider != nil && !fx.enabledVST3Slots.isEmpty) {
+                let procs = vst3Provider.map { AudioMixer.vst3Processors(for: fx, provider: $0, sampleRate: sr) } ?? []
+                if fx.hasChain || !procs.isEmpty { chain = AudioFxChain(fx, sr: sr, vst3Processors: procs) }
+            }
+            lanes.append((i, Lane(track: t, l: newBuf(), r: newBuf(), chain: chain, outBus: outBus, sends: sends)))
+        }
+    }
+
+    func deallocate() {
+        for (_, ln) in lanes { ln.l.deallocate(); ln.r.deallocate() }
+        for (_, b) in busBuffers { b.l.deallocate(); b.r.deallocate() }
+    }
+
+    func buffers(for track: Int) -> (UnsafeMutablePointer<Float>, UnsafeMutablePointer<Float>)? {
+        lanes.first { $0.index == track }.map { ($0.lane.l, $0.lane.r) }
+    }
+
+    func clear(count n: Int) {
+        for (_, ln) in lanes { ln.l.update(repeating: 0, count: n); ln.r.update(repeating: 0, count: n) }
+        for (_, b) in busBuffers { b.l.update(repeating: 0, count: n); b.r.update(repeating: 0, count: n) }
+    }
+
+    /// 塊の終わりに、受け皿の音を処理してマスター(`mL`/`mR`)へ足す。`chunkStart`+`shift` がプロジェクトのフレーム(オートメーションの時刻)。
+    func finish(into mL: UnsafeMutablePointer<Float>, _ mR: UnsafeMutablePointer<Float>, count n: Int, chunkStart: Int, shift: Int) {
+        guard !lanes.isEmpty else { return }
+        for k in lanes.indices {
+            let ln = lanes[k].lane
+            ln.chain?.process(ln.l, ln.r, n)
+            // プリフェーダーのセンド: レイヤーの音量・パンを通る前(FX の後)の音を、センド量だけバスへ
+            for s in ln.sends where s.preFader { addSend(s, from: ln, count: n) }
+            // 音量・パン: オートメーションがあれば、値でレイヤーの音量・パンを置き換える(乗算しない)
+            let keys = ln.track.trackAutomation
+            if TrackAutomation.hasAutomation(keys) {
+                let baseV = ln.track.trackVolumeOrDefault, baseP = ln.track.trackPanOrDefault
+                for i in 0..<n {
+                    let t = Double(chunkStart + i + shift) / sr
+                    let v = Float(TrackAutomation.volume(at: t, keys: keys, base: baseV))
+                    let g = AudioPan.gains(TrackAutomation.pan(at: t, keys: keys, base: baseP))
+                    ln.l[i] *= v * g.l
+                    ln.r[i] *= v * g.r
+                }
+            } else {
+                let g = TrackMix.of(ln.track).stereoGains
+                if g.l != 1 || g.r != 1 { for i in 0..<n { ln.l[i] *= g.l; ln.r[i] *= g.r } }
+            }
+            for s in ln.sends where !s.preFader { addSend(s, from: ln, count: n) }
+            // 出力先: バスがあればバスへ、無ければ(未設定・未知・空 id)マスターへ直行
+            if let b = ln.outBus, let buf = busBuffers[b.id] {
+                for i in 0..<n { buf.l[i] += ln.l[i]; buf.r[i] += ln.r[i] }
+            } else {
+                for i in 0..<n { mL[i] += ln.l[i]; mR[i] += ln.r[i] }
+            }
+        }
+        // バス: 自分の音量・パンをかけてマスターへ
+        for (_, b) in busBuffers {
+            let g = b.bus.mix.stereoGains
+            for i in 0..<n { mL[i] += b.l[i] * g.l; mR[i] += b.r[i] * g.r }
+        }
+    }
+
+    private func addSend(_ s: (bus: MixerBus, level: Float, preFader: Bool), from ln: Lane, count n: Int) {
+        guard let buf = busBuffers[s.bus.id] else { return }
+        for i in 0..<n { buf.l[i] += ln.l[i] * s.level; buf.r[i] += ln.r[i] * s.level }
+    }
+}
+
 public enum AudioMixer {
     public static let sampleRate = mixSampleRate
 
@@ -584,6 +686,8 @@ public enum AudioMixer {
         /// トラックミキサーの左右ゲイン(レイヤーの音量・パン。入れ子は乗算済み。標準は 1 = 何もしない)。最終段で左右別にかける
         var trackL: Float = 1
         var trackR: Float = 1
+        /// ミックス段でまとめ直す最上位レイヤーの番号(バス・センド・トラックFX・オートメーションがあるときだけ。nil ならマスターへ直接)
+        var routeTrack: Int? = nil
         /// 速い道(エフェクト・音量キー・パン・ダッキングが無い)で足りるか
         var plain: Bool { volumeEnv == nil && fx == nil && pan == nil && panEnv == nil && duck == nil }
     }
@@ -604,7 +708,12 @@ public enum AudioMixer {
         // ダッキング: 声(ボイスクリップ)の区間。BGM が複数あっても 1 回だけ数える
         let voiceSpans = voiceSpansOverride ?? (project.allClips.contains(where: { $0.hasDuck }) ? Ducking.voiceSpans(in: project) : [])
         // 複合クリップの中の音は、親と同じ列に平らにして混ぜる(レイヤーの消音・ソロは各階層で決まる)
-        for (c, tmix) in CompoundEditing.audibleClipsWithTrackMix(in: project) where c.type == .audio || c.type == .voice || c.type == .video {
+        // バス・センド・トラックFX・オートメーション(第7波)。試聴(trackMixOverride)では使わず、何も無ければ従来の道そのまま。
+        let routedTrackSet: Set<Int> = trackMixOverride != nil ? [] : Set(project.tracks.indices.filter { MixerRouting.needsRouting(project.tracks[$0], in: project) })
+        for (c, tmix0, inner, trackIndex) in CompoundEditing.audibleClipsWithRouting(in: project) where c.type == .audio || c.type == .voice || c.type == .video {
+                let routed = routedTrackSet.contains(trackIndex)
+                // まとめ直すレイヤーは、最上位の音量・パンを後段(レイヤーごとの処理)でかけるので、ここでは入れ子の分だけ
+                let tmix = routed ? inner : tmix0
                 guard let s = c.src, !s.isEmpty, c.duration > 0, !c.isFreeze else { continue }   // フリーズフレームは無音
                 var sf = Int((c.start * sr).rounded()) - shift
                 let fullStart = sf, fullLength = Int((c.duration * sr).rounded())
@@ -622,6 +731,7 @@ public enum AudioMixer {
                 item.fullStart = fullStart
                 let applied = trackMixOverride ?? tmix   // 試聴は元のミックスでのゲインを外から渡す
                 item.trackL = applied.l; item.trackR = applied.r
+                if routed { item.routeTrack = trackIndex }
                 if c.hasAudioFade {
                     item.fadeStart = fullStart; item.length = fullLength
                     item.fadeInFrames = min(fullLength, Int((c.fadeInOrDefault * sr).rounded()))
@@ -656,6 +766,9 @@ public enum AudioMixer {
         let mL = UnsafeMutablePointer<Float>.allocate(capacity: chunk), mR = UnsafeMutablePointer<Float>.allocate(capacity: chunk)
         let tL = UnsafeMutablePointer<Float>.allocate(capacity: chunk), tR = UnsafeMutablePointer<Float>.allocate(capacity: chunk)
         defer { mL.deallocate(); mR.deallocate(); tL.deallocate(); tR.deallocate() }
+        // まとめ直すレイヤーごとの受け皿・エフェクト、バスの受け皿(第7波。無ければ空で、従来の道に影響しない)
+        let routing = MixRouting(project: project, tracks: Set(items.compactMap { $0.routeTrack }), chunk: chunk, sr: sr, vst3Provider: vst3Provider)
+        defer { routing.deallocate() }
 
         var sources: [Int: PCMSource] = [:]
         var chains: [Int: AudioFxChain] = [:]      // エフェクトの状態(クリップごと、塊をまたいで続く)
@@ -670,7 +783,10 @@ public enum AudioMixer {
             let ce = min(total, cs + chunk)
             let n = ce - cs
             mL.update(repeating: 0, count: n); mR.update(repeating: 0, count: n)
+            routing.clear(count: n)
             for (idx, it) in items.enumerated() where it.startFrame < ce && it.endFrame > cs && !failed.contains(idx) {
+                // 出力先: まとめ直すレイヤーはその受け皿、それ以外はマスター(従来どおり)
+                let (oL, oR) = it.routeTrack.flatMap { routing.buffers(for: $0) } ?? (mL, mR)
                 var src: PCMSource
                 if let s = sources[idx] { src = s } else {
                     guard let s = try openItem(it, remapDir: remapDir) else { failed.insert(idx); continue }
@@ -705,27 +821,28 @@ public enum AudioMixer {
                         // パンにキーがあれば、サンプルごとの左右ゲイン(無ければ静的なパン = 従来どおり)
                         let (gl, gr) = it.panEnv.map { $0.gains(at: pos) } ?? (pl, pr)
                         // 最終段: トラックゲイン(標準は 1.0 ちょうどなので、掛けても従来とビット同一)
-                        mL[base + k] += tL[k] * fg * gl * it.trackL
-                        mR[base + k] += tR[k] * fg * gr * it.trackR
+                        oL[base + k] += tL[k] * fg * gl * it.trackL
+                        oR[base + k] += tR[k] * fg * gr * it.trackR
                     }
                 } else if it.hasFade {
                     // フェード: サンプルごとに倍率をかける(クリップ本来の頭からの位置で決まるので、10 秒の塊の境目でも途切れない)
                     for k in 0..<got {
                         let fg = g * AudioFade.gain(pos: a + k - it.fadeStart, length: it.length, fadeIn: it.fadeInFrames, fadeOut: it.fadeOutFrames, equalPower: it.equalPower)
                         // 最終段: トラックゲイン(標準は 1.0 ちょうどなので、掛けても従来とビット同一)
-                        mL[base + k] += tL[k] * fg * it.trackL
-                        mR[base + k] += tR[k] * fg * it.trackR
+                        oL[base + k] += tL[k] * fg * it.trackL
+                        oR[base + k] += tR[k] * fg * it.trackR
                     }
                 } else {
                     // 最終段: トラックゲインを g に畳む(標準は g * 1.0 = g で従来とビット同一)
                     let gl = g * it.trackL, gr = g * it.trackR
                     for k in 0..<got {
-                        mL[base + k] += tL[k] * gl
-                        mR[base + k] += tR[k] * gr
+                        oL[base + k] += tL[k] * gl
+                        oR[base + k] += tR[k] * gr
                     }
                 }
                 if it.endFrame <= ce { sources[idx] = nil }
             }
+            routing.finish(into: mL, mR, count: n, chunkStart: cs, shift: shift)
             guard let buf = AVAudioPCMBuffer(pcmFormat: out.processingFormat, frameCapacity: AVAudioFrameCount(n)),
                   let ch = buf.floatChannelData else { throw AudioMixerError.cannotWrite(url: url, underlying: nil) }
             buf.frameLength = AVAudioFrameCount(n)

@@ -83,6 +83,9 @@ struct AudioCacheKey: Hashable {
         // ソロがあるときだけ鍵に足す(音のないソロのレイヤーでも、ほかのレイヤーが消えるので)
         let solos = project.tracks.indices.filter { project.tracks[$0].isSolo }
         if !solos.isEmpty { lines.append("SOLO|" + solos.map(String.init).joined(separator: ",")) }
+        // バス・センド・トラックFX・オートメーション(第7波): 何も無ければ足さない(既存の鍵は変わらない)
+        let routingToken = MixerRouting.cacheToken(in: project)
+        if !routingToken.isEmpty { lines.append("ROUTING\n" + routingToken) }
         let digest = SHA256.hash(data: Data(lines.joined(separator: "\n").utf8))
         return AudioCacheKey(value: digest.map { String(format: "%02x", $0) }.joined())
     }

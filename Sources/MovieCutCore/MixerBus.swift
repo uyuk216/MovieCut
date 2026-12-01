@@ -169,4 +169,28 @@ public enum MixerRouting {
         }
         return out
     }
+
+    /// このレイヤーをミックス段でまとめ直す必要があるか(出力先バス・センド・トラックFX・オートメーションのどれかがある)。
+    /// どれも無ければ従来どおり、クリップ単位でマスターへ直接混ぜる(出力はビット同一)。
+    public static func needsRouting(_ track: Track, in project: Project) -> Bool {
+        outputBus(for: track, in: project) != nil
+            || !resolvedSends(for: track, in: project).isEmpty
+            || TrackAutomation.hasActiveFx(track.trackFx)
+            || TrackAutomation.hasAutomation(track.trackAutomation)
+    }
+
+    /// 再生キャッシュの鍵に足す材料。ルーティングが何も無ければ空(既存の鍵を変えない)。
+    public static func cacheToken(in project: Project) -> String {
+        var parts: [String] = []
+        for (i, t) in project.tracks.enumerated() where needsRouting(t, in: project) {
+            var s = "R\(i)"
+            if let b = outputBus(for: t, in: project) { s += "|out=\(b.id),\(b.busGainOrDefault),\(b.busPanOrDefault)" }
+            for x in resolvedSends(for: t, in: project) { s += "|send=\(x.bus.id),\(x.bus.busGainOrDefault),\(x.bus.busPanOrDefault),\(x.level),\(x.preFader ? 1 : 0)" }
+            if let fx = t.trackFx, fx.isActive { s += "|fx=\(fx.cacheToken)" }
+            let ks = t.trackAutomation.filter { !$0.value.isEmpty }.sorted { $0.key < $1.key }
+            for (k, v) in ks { s += "|auto.\(k)=" + v.map { "\($0.t):\($0.v):\($0.ease.token)" }.joined(separator: ",") }
+            parts.append(s)
+        }
+        return parts.joined(separator: "\n")
+    }
 }
