@@ -726,4 +726,154 @@ final class PrprojImportTests: XCTestCase {
         // CRC32("123456789") = 0xCBF43926(標準の検査値)
         XCTAssertEqual(PrprojImporter.crc32(Data("123456789".utf8)), 0xCBF4_3926)
     }
+
+    // MARK: フィクスチャ C(クリップマーカー: MasterClip の MarkerOwner)
+
+    /// 素材の開始タイムコードは 3600 秒。MasterClip に3つのマーカー:
+    /// 範囲外(使用開始より前)、クリップ1の範囲内、クリップ2(2倍速)の範囲内。
+    private let fixtureC = #"""
+    <?xml version="1.0" encoding="UTF-8" ?>
+    <PremiereData Version="3">
+        <Project ObjectRef="1"/>
+        <Project ObjectID="1" ClassID="62ad66dd-0dcd-42da-a660-6d8fbde94876" Version="42">
+            <RootProjectItem ObjectURef="root-1"/>
+        </Project>
+        <Sequence ObjectUID="seq-c" Version="11">
+            <TrackGroups Version="1">
+                <TrackGroup Version="1" Index="0">
+                    <First>228cda18-3625-4d2d-951e-348879e4ed93</First>
+                    <Second ObjectRef="10"/>
+                </TrackGroup>
+            </TrackGroups>
+            <Name>マーカー確認</Name>
+            <MarkerOwner>
+                <Markers>
+                    <Marker Index="0"><Second ObjectRef="900"/></Marker>
+                </Markers>
+            </MarkerOwner>
+        </Sequence>
+        <Marker ObjectID="900" Version="3">
+            <DVAMarker>{"DVAMarker":{"mMarkerID":"s0","mStartTime":{"ticks":254016000000},"mDuration":{"ticks":0},"mName":"序章","mType":"Comment"}}</DVAMarker>
+        </Marker>
+        <Marker ObjectID="910" Version="3">
+            <DVAMarker>{"DVAMarker":{"mMarkerID":"m1","mStartTime":{"ticks":915219648000000},"mDuration":{"ticks":0},"mName":"カット頭","mType":"Comment"}}</DVAMarker>
+        </Marker>
+        <Marker ObjectID="911" Version="3">
+            <DVAMarker>{"DVAMarker":{"mMarkerID":"m2","mStartTime":{"ticks":917505792000000},"mDuration":{"ticks":0},"mName":"見せ場","mType":"Comment"}}</DVAMarker>
+        </Marker>
+        <Marker ObjectID="912" Version="3">
+            <DVAMarker>{"DVAMarker":{"mMarkerID":"m3","mStartTime":{"ticks":914711616000000},"mDuration":{"ticks":0},"mName":"範囲外","mType":"Comment"}}</DVAMarker>
+        </Marker>
+        <VideoTrackGroup ObjectID="10" Version="13">
+            <TrackGroup Version="1">
+                <Tracks Version="1">
+                    <Track Index="0" ObjectURef="track-c1"/>
+                </Tracks>
+                <FrameRate>10160640000</FrameRate>
+            </TrackGroup>
+            <FrameRect>0,0,1920,1080</FrameRect>
+        </VideoTrackGroup>
+        <VideoClipTrack ObjectUID="track-c1" Version="1">
+            <ClipTrack Version="2">
+                <Track Version="3">
+                    <IsLocked>false</IsLocked>
+                    <IsMuted>false</IsMuted>
+                </Track>
+                <ClipItems Version="3">
+                    <TrackItems Version="1">
+                        <TrackItem Index="0" ObjectRef="100"/>
+                        <TrackItem Index="1" ObjectRef="101"/>
+                    </TrackItems>
+                </ClipItems>
+            </ClipTrack>
+        </VideoClipTrack>
+        <VideoClipTrackItem ObjectID="100" Version="6">
+            <ClipTrackItem Version="8">
+                <TrackItem Version="3">
+                    <Start>508032000000</Start>
+                    <End>1778112000000</End>
+                </TrackItem>
+                <SubClip ObjectRef="400"/>
+            </ClipTrackItem>
+        </VideoClipTrackItem>
+        <VideoClipTrackItem ObjectID="101" Version="6">
+            <ClipTrackItem Version="8">
+                <TrackItem Version="3">
+                    <Start>2540160000000</Start>
+                    <End>3048192000000</End>
+                </TrackItem>
+                <SubClip ObjectRef="401"/>
+            </ClipTrackItem>
+        </VideoClipTrackItem>
+        <SubClip ObjectID="400" Version="5">
+            <Clip ObjectRef="600"/>
+            <MasterClip ObjectURef="mc-c"/>
+            <Name>clipC.mp4</Name>
+        </SubClip>
+        <SubClip ObjectID="401" Version="5">
+            <Clip ObjectRef="601"/>
+            <MasterClip ObjectURef="mc-c"/>
+            <Name>clipC.mp4</Name>
+        </SubClip>
+        <MasterClip ObjectUID="mc-c" Version="11">
+            <Clips Version="1">
+                <Clip Index="0" ObjectRef="600"/>
+            </Clips>
+            <Name>clipC.mp4</Name>
+            <MarkerOwner>
+                <Markers>
+                    <Marker Index="0"><Second ObjectRef="910"/></Marker>
+                    <Marker Index="1"><Second ObjectRef="911"/></Marker>
+                    <Marker Index="2"><Second ObjectRef="912"/></Marker>
+                </Markers>
+            </MarkerOwner>
+        </MasterClip>
+        <VideoClip ObjectID="600" Version="11">
+            <Clip Version="18">
+                <Source ObjectRef="700"/>
+                <InPoint>914965632000000</InPoint>
+                <OutPoint>916235712000000</OutPoint>
+            </Clip>
+        </VideoClip>
+        <VideoClip ObjectID="601" Version="11">
+            <Clip Version="18">
+                <Source ObjectRef="700"/>
+                <PlaybackSpeed>2</PlaybackSpeed>
+                <InPoint>916997760000000</InPoint>
+                <OutPoint>918013824000000</OutPoint>
+            </Clip>
+        </VideoClip>
+        <VideoMediaSource ObjectID="700" Version="2">
+            <MediaSource Version="4">
+                <Media ObjectURef="media-c"/>
+            </MediaSource>
+            <OriginalDuration>15240960000000</OriginalDuration>
+        </VideoMediaSource>
+        <Media ObjectUID="media-c" Version="28">
+            <VideoStream ObjectRef="800"/>
+            <FilePath>/media/clipC.mp4</FilePath>
+            <Title>clipC.mp4</Title>
+            <Start>914457600000000</Start>
+        </Media>
+        <VideoStream ObjectID="800" Version="19">
+            <FrameRate>10160640000</FrameRate>
+            <Duration>15240960000000</Duration>
+            <FrameRect>0,0,1920,1080</FrameRect>
+        </VideoStream>
+    </PremiereData>
+    """#
+
+    func testClipMarkersAreConvertedToTimelineTimes() throws {
+        let out = try PrprojImporter.parse(data: Data(fixtureC.utf8))
+        let p = out.project
+        // シーケンスのマーカー(1秒)+ クリップのマーカー2つ。
+        // 「カット頭」: クリップ1(2秒配置・使用開始から1秒) → 3秒
+        // 「見せ場」: クリップ2(10秒配置・2倍速・使用開始から素材2秒) → 11秒
+        // 「範囲外」: どちらの使用範囲にも入らないため落ちる
+        XCTAssertEqual(p.markers.count, 3)
+        XCTAssertEqual(p.markers.map { $0.name }, ["序章", "カット頭", "見せ場"])
+        XCTAssertEqual(p.markers[0].time, 1, accuracy: 0.0001)
+        XCTAssertEqual(p.markers[1].time, 3, accuracy: 0.0001)
+        XCTAssertEqual(p.markers[2].time, 11, accuracy: 0.0001)
+    }
 }

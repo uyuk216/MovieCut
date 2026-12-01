@@ -211,7 +211,8 @@ public enum PrprojImporter {
         var byID: [String: Node] = [:]
         var byUID: [String: Node] = [:]
         var notedWindowsPath = false
-        var notedClipMarkers = false
+        /// クリップマーカーをタイムライン時刻へ直したもの(convertSequence で project.markers へ合流)。
+        var clipMarkers: [Marker] = []
 
         init(root: Node) {
             self.root = root
@@ -377,7 +378,7 @@ public enum PrprojImporter {
             }
             project.tracks = tracks
             project.mediaPool = pool
-            project.markers = convertMarkers(seq)
+            project.markers = (convertMarkers(seq) + clipMarkers).sorted { $0.time < $1.time }
             if let name = seq.str("Name") {
                 report.notes.append("シーケンス「\(name)」を読み込みました")
             }
@@ -386,10 +387,10 @@ public enum PrprojImporter {
 
         // MARK: マーカー
 
-        /// シーケンスのマーカー(MarkerOwner/Markers の各 Marker の DVAMarker JSON)。
-        mutating func convertMarkers(_ seq: Node) -> [Marker] {
-            guard let markersNode = seq.first("MarkerOwner")?.first("Markers") else { return [] }
-            var out: [Marker] = []
+        /// MarkerOwner/Markers の各 Marker の DVAMarker JSON を (開始 tick, 名前) に読む共通処理。
+        mutating func parseMarkerEntries(_ owner: Node?) -> [(ticks: Int64, name: String)] {
+            guard let markersNode = owner?.first("Markers") else { return [] }
+            var out: [(ticks: Int64, name: String)] = []
             for entry in markersNode.children {
                 let markerNode = deref(entry.first("Second")) ?? deref(entry)
                 guard let jsonText = markerNode?.str("DVAMarker"),
@@ -417,9 +418,30 @@ public enum PrprojImporter {
                 if let type = d["mType"] as? String, type != "Comment" {
                     report.notes.append("マーカーの種類「\(type)」は MovieCut では通常のマーカーとして読み込みました")
                 }
-                out.append(Marker(time: seconds(startTicks), name: name))
+                out.append((ticks: startTicks, name: name))
             }
-            return out.sorted { $0.time < $1.time }
+            return out
+        }
+
+        /// シーケンスのマーカー(MarkerOwner/Markers の各 Marker の DVAMarker JSON)。
+        mutating func convertMarkers(_ seq: Node) -> [Marker] {
+            parseMarkerEntries(seq.first("MarkerOwner"))
+                .map { Marker(time: seconds($0.ticks), name: $0.name) }
+                .sorted { $0.time < $1.time }
+        }
+
+        /// クリップのマーカー。DVAMarker の時刻は素材の時間軸(InPoint と同じ tick 系)なので、
+        /// 使用範囲の内側にあるものだけを、速度と向きを反映してタイムライン時刻へ直す。
+        mutating func convertClipMarkers(owner: Node?, clip: Clip, inTicks: Int64, speed: Double) {
+            let eff = speed == 0 ? 1 : speed
+            let scale = abs(eff)
+            for entry in parseMarkerEntries(owner) {
+                let relSec = seconds(entry.ticks - inTicks)
+                guard relSec >= 0, relSec <= clip.duration * scale else { continue }
+                let offset = relSec / scale
+                let time = eff < 0 ? clip.start + (clip.duration - offset) : clip.start + offset
+                clipMarkers.append(Marker(time: time, name: entry.name))
+            }
         }
 
         // MARK: トラック
@@ -581,9 +603,10 @@ public enum PrprojImporter {
                 clip.speed = s == 1 ? nil : s
                 if speed < 0 { clip.reverse = true }
             }
-            if clipBody?.first("MarkerOwner") != nil, !notedClipMarkers {
-                notedClipMarkers = true
-                report.notes.append("クリップに付けられたマーカーは読み込んでいません(シーケンスのマーカーだけを読み込みます)")
+            // クリップのマーカー(MasterClip / Clip 本体 / その内側の MarkerOwner)。
+            // 静止画は素材の時間軸を持たないため対象外。
+            if !isStill, let owner = master?.first("MarkerOwner") ?? vc?.first("MarkerOwner") ?? clipBody?.first("MarkerOwner") {
+                convertClipMarkers(owner: owner, clip: clip, inTicks: inTicks, speed: speed)
             }
 
             // 種別。
