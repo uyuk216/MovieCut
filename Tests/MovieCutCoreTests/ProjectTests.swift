@@ -133,4 +133,20 @@ final class ProjectTests: XCTestCase {
         XCTAssertEqual(ok.rangeIn, 1.5); XCTAssertEqual(ok.mediaPool, ["/a.mov"]); XCTAssertEqual(ok.subtitleY, 0.8)
         XCTAssertNil(ok.extra["rangeIn"]); XCTAssertNil(ok.extra["mediaPool"])
     }
+
+    /// 項目3: 読み込みで拒否される大きさ(64MiB 超)は書かない。上限ちょうどまでは書ける。既存ファイルは壊さない
+    func testSaveRejectsOverReadLimitAndKeepsExistingFile() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("limit-\(UUID().uuidString).ymproj")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let small = Project.new()
+        try small.save(to: url)
+        var big = Project.new()
+        big.scriptText = String(repeating: "a", count: InputLimits.maxProjectBytes + 1)
+        XCTAssertThrowsError(try big.save(to: url)) { e in
+            XCTAssertEqual(e as? InputLimits.Failure, .tooLarge(what: "プロジェクトファイル", limit: InputLimits.maxProjectBytes))
+        }
+        XCTAssertEqual(try Project.load(from: url), small, "拒否したとき既存のファイルはそのまま")
+        XCTAssertNoThrow(try InputLimits.checkProjectSizeForSave(Data(count: InputLimits.maxProjectBytes)))
+        XCTAssertThrowsError(try InputLimits.checkProjectSizeForSave(Data(count: InputLimits.maxProjectBytes + 1)))
+    }
 }

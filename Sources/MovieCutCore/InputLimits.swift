@@ -18,6 +18,12 @@ public enum InputLimits {
     public static let maxTracks = 2_000
     public static let maxClips = 100_000
 
+    /// 保存するプロジェクトの JSON が、読み込み側の上限(`maxProjectBytes`)を超えていないか調べる。
+    /// 超えたら投げる(保存しても開けないファイルを作らない)。読む側(`Project.decode`)と同じ上限を使う。
+    public static func checkProjectSizeForSave(_ data: Data) throws {
+        guard data.count <= maxProjectBytes else { throw Failure.tooLarge(what: "プロジェクトファイル", limit: maxProjectBytes) }
+    }
+
     public enum Failure: Error, Equatable, LocalizedError {
         case tooLarge(what: String, limit: Int)
         case tooDeep

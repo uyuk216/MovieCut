@@ -22,7 +22,9 @@ extension Project {
     }
 
     public func save(to url: URL) throws {
-        try encoded().write(to: url, options: .atomic)
+        let data = try encoded()
+        try InputLimits.checkProjectSizeForSave(data)   // 読み込みで拒否される大きさは書かない
+        try data.write(to: url, options: .atomic)
     }
 
     /// 解像度を変えたとき、文字やぼかしの大きさが見た目で変わらないように
