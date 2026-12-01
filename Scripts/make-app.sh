@@ -129,6 +129,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>LSApplicationCategoryType</key><string>public.app-category.video</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSSpeechRecognitionUsageDescription</key><string>動画や音声の話し声を、このMacの中で文字にして字幕を作るために使います。音声は外部に送りません。</string>
+  <key>NSMicrophoneUsageDescription</key><string>ボイスオーバーの録音と、カメラ収録の音声に使います。録音はこのMacの中だけで行い、外部に送りません。</string>
+  <key>NSCameraUsageDescription</key><string>Webカメラでの収録に使います。映像はこのMacの中だけで記録し、外部に送りません。</string>
   <key>NSPrincipalClass</key><string>NSApplication</string>
   <key>NSAppleScriptEnabled</key><true/>
   <key>OSAScriptingDefinition</key><string>MovieCut.sdef</string>
