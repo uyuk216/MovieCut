@@ -21,7 +21,7 @@ public struct GradeNode: Codable, Equatable, Identifiable, Sendable {
 
     /// ノードの中で使えるエフェクトの種類(色補正のうち、絵の外へはみ出さず画素ごとに決まるもの)。
     public static let allowedKinds: Set<EffectKind> = [
-        .brightness, .contrast, .saturation, .hue, .exposure, .mono, .sepia, .lut, .colorTransfer,
+        .brightness, .contrast, .saturation, .vibrance, .hue, .exposure, .mono, .sepia, .lut, .colorTransfer,
         .whiteBalance, .colorWheels, .colorCurves, .hslSecondary, .highlightRolloff, .invert, .posterize,
     ]
 

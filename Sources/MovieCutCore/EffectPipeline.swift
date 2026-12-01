@@ -41,6 +41,7 @@ public enum EffectPipeline {
         case .brightness: return abs(v("amount")) < eps
         case .contrast: return abs(v("amount") - 1) < eps
         case .saturation: return abs(v("amount") - 1) < eps
+        case .vibrance: return abs(v("amount")) < eps
         case .hue: return abs(v("degrees")) < eps
         case .exposure: return abs(v("ev")) < eps
         case .sharpen: return v("amount") < eps
@@ -238,6 +239,8 @@ public enum EffectPipeline {
             return img.applyingFilter("CIColorControls", parameters: ["inputBrightness": 0, "inputContrast": e.v("amount"), "inputSaturation": 1])
         case .saturation:
             return img.applyingFilter("CIColorControls", parameters: ["inputBrightness": 0, "inputContrast": 1, "inputSaturation": e.v("amount")])
+        case .vibrance:
+            return img.applyingFilter("CIVibrance", parameters: ["inputAmount": e.v("amount")])
         case .hue:
             return img.applyingFilter("CIHueAdjust", parameters: ["inputAngle": e.v("degrees") * Double.pi / 180])
         case .exposure:

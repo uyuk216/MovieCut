@@ -50,6 +50,8 @@ public enum EffectKind: String, CaseIterable, Sendable {
     case bevelAlpha, bevelEmboss
     /// 放射ブラー(棚卸し残り候補): 中心点からの放射(ズーム)方向のブラー。方式で回転も選べる。基盤は 。
     case radialBlur
+    /// バイブランス(自然な彩度): 彩度の低い色だけを持ち上げ、すでに鮮やかな色と肌色を守る。基盤は CIVibrance。
+    case vibrance
     /// ミラー(音MAD向け): 境界の片側を、反対側へ鏡像で複写する。方向 4 種(左→右・右→左・上→下・下→上)と分割位置。基盤は `MirrorEffect`。
     case mirror
     /// RGBずらし(音MAD向け): 赤と青を反対方向へ画素単位でずらす(緑は固定)。基盤は `RGBShift`。
@@ -107,6 +109,7 @@ public enum EffectKind: String, CaseIterable, Sendable {
         case .bevelAlpha: return "ベベル（アルファ）"
         case .bevelEmboss: return "ベベル＆エンボス"
         case .radialBlur: return "放射ブラー"
+        case .vibrance: return "自然な彩度"
         case .mirror: return "ミラー"
         case .rgbShift: return "RGBずらし"
         case .glitch: return "グリッチ"
@@ -136,6 +139,7 @@ public enum EffectKind: String, CaseIterable, Sendable {
         case .brightness: return [Self.p("amount", "明るさ", -1, 1, 0.2, 0.01)]
         case .contrast: return [Self.p("amount", "コントラスト", 0, 3, 1.3, 0.01)]
         case .saturation: return [Self.p("amount", "彩度", 0, 3, 1.5, 0.01)]
+        case .vibrance: return [Self.p("amount", "自然な彩度", -1, 1, 0.4, 0.01)]
         case .hue: return [Self.p("degrees", "色相（°）", -180, 180, 30, 1, .degrees)]
         case .exposure: return [Self.p("ev", "露出（EV）", -3, 3, 0.5, 0.05)]
         case .sharpen: return [Self.p("amount", "強さ", 0, 3, 1, 0.05)]
