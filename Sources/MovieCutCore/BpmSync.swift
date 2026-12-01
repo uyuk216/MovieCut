@@ -12,6 +12,13 @@ public enum BpmSync {
         return v
     }
 
+    /// 聞こえるテンポ = 素材 BPM × 速度の絶対値(逆再生はテンポに影響しない)。
+    /// ディレイ/エコーは速度変更後の音にかかるので、自動入力にはこちらを使う。範囲の判定は呼び出し側(入力欄)に任せる。
+    public static func playbackBpm(sourceBpm: Double, speed: Double) -> Double? {
+        guard sourceBpm.isFinite, speed.isFinite, sourceBpm > 0, speed != 0 else { return nil }
+        return sourceBpm * abs(speed)
+    }
+
     // MARK: 音符 → 秒
 
     /// 音符の種類(1 拍 = 4 分音符)。

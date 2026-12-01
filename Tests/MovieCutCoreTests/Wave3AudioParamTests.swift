@@ -247,6 +247,18 @@ final class Wave3AudioParamTests: XCTestCase {
 
     // MARK: 項目4: BPM 指定でテンポを合わせる(速度倍率の計算)
 
+    /// 第3波修正 項目2: ディレイ/エコーの自動入力は「検出 BPM × 速度の絶対値」。×2 のクリップで秒が半分になる。
+    func testPlaybackBpmReflectsClipSpeed() throws {
+        let r = BpmSync.Note(.quarter), range = AudioFx.Delay.timeRange
+        let x1 = try XCTUnwrap(BpmSync.playbackBpm(sourceBpm: 120, speed: 1))
+        let x2 = try XCTUnwrap(BpmSync.playbackBpm(sourceBpm: 120, speed: 2))
+        XCTAssertEqual(try XCTUnwrap(BpmSync.delaySeconds(bpm: x1, note: r, range: range)).seconds, 0.5, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(BpmSync.delaySeconds(bpm: x2, note: r, range: range)).seconds, 0.25, accuracy: 1e-9)
+        XCTAssertEqual(BpmSync.playbackBpm(sourceBpm: 120, speed: -0.5), 60)   // 逆再生はテンポに影響しない(絶対値)
+        XCTAssertNil(BpmSync.playbackBpm(sourceBpm: 120, speed: 0))
+        XCTAssertNil(BpmSync.playbackBpm(sourceBpm: .nan, speed: 1))
+    }
+
     func testSpeedRatioFromBpm() {
         // 倍率 = 目標 ÷ 素材
         let m = BpmSync.speedRatio(sourceBpm: 120, targetBpm: 150)!

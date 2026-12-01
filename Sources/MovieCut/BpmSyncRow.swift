@@ -3,6 +3,7 @@ import MovieCutCore
 
 /// ディレイ/エコーの時間を「BPM + 音符」から換算して入れる行。保存するのは従来どおり秒だけ(換算は画面側)。
 /// BPM は手入力。開いたとき、対象クリップのビート検出結果があれば初期値に入れる(手で直せる)。
+/// ディレイ/エコーは速度変更後の音にかかるので、入れる値は「検出 BPM × クリップの速度」。
 struct BpmSyncRow: View {
     let clip: Clip
     /// ディレイ/エコーの time の範囲(換算結果をここに収める)。
@@ -61,9 +62,11 @@ struct BpmSyncRow: View {
         detecting = true; defer { detecting = false }
         let c = clip
         let grid: BeatGrid? = await Task.detached(priority: .userInitiated) { BeatDetector.analyze(clip: c) }.value
-        if let g = grid, let b = BpmSync.validBpm(g.bpm) {
+        if let g = grid, let src = BpmSync.validBpm(g.bpm), let b = BpmSync.playbackBpm(sourceBpm: src, speed: c.effectiveSpeed) {
             bpmText = String(format: "%.1f", b)
-            detectNote = String(format: L10n.t("ビート検出: 約 %.1f BPM"), b)
+            detectNote = abs(c.effectiveSpeed - 1) < 1e-9
+                ? String(format: L10n.t("ビート検出: 約 %.1f BPM"), b)
+                : String(format: L10n.t("ビート検出: 素材 約 %.1f BPM × 速度 ×%@ = 約 %.1f BPM（速度を反映した値）"), src, ClipTiming.formatSpeed(abs(c.effectiveSpeed)), b)
         } else {
             detectNote = L10n.t("ビートを検出できませんでした。BPM を手で入れてください")
         }
