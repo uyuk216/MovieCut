@@ -794,7 +794,9 @@ public enum PrprojImporter {
         /// 各チャンネルは16bit ワードの上位バイト)を読んで #rrggbb にする。無ければ nil。
         static func matteColorHex(media: Node, stream: Node?) -> String? {
             for text in [media.str("Color"), stream?.str("Color")] {
-                guard let text, let v = UInt64(text.trimmingCharacters(in: .whitespaces)) else { continue }
+                // 不透明(アルファ 0xFF)だと符号付き 64bit では負の数になるので、両方の書き方を受ける。
+                guard let t = text?.trimmingCharacters(in: .whitespaces),
+                      let v = UInt64(t) ?? Int64(t).map({ UInt64(bitPattern: $0) }) else { continue }
                 let r = (v >> 40) & 0xff, g = (v >> 24) & 0xff, b = (v >> 8) & 0xff
                 return String(format: "#%02x%02x%02x", r, g, b)
             }

@@ -1417,4 +1417,16 @@ final class PrprojImportTests: XCTestCase {
         XCTAssertEqual(out.project.markers[0].time, 2, accuracy: 0.0001)
         XCTAssertEqual(out.project.markers[1].time, 2.5, accuracy: 0.0001)
     }
+
+    /// マットの色: 不透明だと符号付き 64bit では負の数になる。その書き方でも同じ色、読めない値は黒へ倒す。
+    func testMatteColorAcceptsSignedValueAndFallsBackOnGarbage() throws {
+        let signed = String(Int64(bitPattern: 18374966855136706560))
+        XCTAssertTrue(signed.hasPrefix("-"))
+        for (value, fill) in [(signed, "#ff0000"), ("#ff0000", "#000000")] {
+            let xml = fixtureE.replacingOccurrences(of: "<Color>18374966855136706560</Color>", with: "<Color>\(value)</Color>")
+            XCTAssertNotEqual(xml, fixtureE)
+            let out = try PrprojImporter.parse(data: Data(xml.utf8))
+            XCTAssertEqual(out.project.tracks[0].clips[0].figure?.fill, fill, "Color=\(value)")
+        }
+    }
 }
