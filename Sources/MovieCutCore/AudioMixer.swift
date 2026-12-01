@@ -589,7 +589,10 @@ public enum AudioMixer {
     }
 
     /// `range` があれば、その区間だけを切り出して書く(出力の 0 秒 = range.start)。nil なら全体。
-    static func mixdownDetailed(project: Project, to url: URL, range: ExportRange? = nil, vst3Provider: (any AudioEffectProviding)? = nil, trackMixOverride: TrackMixGains? = nil) throws -> MixResult {
+    /// `keepHeadroom`: 書き込み時に ±1 へ丸めず、Float のまま書く(書き出し時の
+    /// ラウドネス正規化が、潰れていない波形を測るため。正規化が有効なときだけ使う)。
+    /// 既定は従来どおり丸める(プレビュー・試聴はビット同一)。
+    static func mixdownDetailed(project: Project, to url: URL, range: ExportRange? = nil, vst3Provider: (any AudioEffectProviding)? = nil, trackMixOverride: TrackMixGains? = nil, keepHeadroom: Bool = false) throws -> MixResult {
         let sr = mixSampleRate
         // 範囲の頭(サンプル)。クリップの位置をこの分だけ前へずらすと、負の開始と同じ扱いで頭が切られる
         let shift = range.map { Int(($0.start * sr).rounded()) } ?? 0
@@ -720,8 +723,13 @@ public enum AudioMixer {
                   let ch = buf.floatChannelData else { throw AudioMixerError.cannotWrite(url: url, underlying: nil) }
             buf.frameLength = AVAudioFrameCount(n)
             for k in 0..<n {
-                ch[0][k] = min(1, max(-1, mL[k]))
-                ch[1][k] = min(1, max(-1, mR[k]))
+                if keepHeadroom {
+                    ch[0][k] = mL[k]
+                    ch[1][k] = mR[k]
+                } else {
+                    ch[0][k] = min(1, max(-1, mL[k]))
+                    ch[1][k] = min(1, max(-1, mR[k]))
+                }
             }
             do { try out.write(from: buf) } catch { throw AudioMixerError.cannotWrite(url: url, underlying: error) }
             cs = ce

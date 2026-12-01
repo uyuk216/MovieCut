@@ -184,7 +184,7 @@ public final class Exporter {
             // 複合クリップの展開(CompoundEditing.flatten)も入れ子の深さぶん再帰するので、大きいスタックのスレッドで回す
             mix = try await ExportRenderThread.run { () throws -> AudioMixer.MixResult in
                 if surround { return try AudioMixer.mixdownSurround51(project: proj, to: mixURL, range: self.range, vst3Provider: vst3) }
-                return try AudioMixer.mixdownDetailed(project: proj, to: mixURL, range: self.range, vst3Provider: vst3)
+                return try AudioMixer.mixdownDetailed(project: proj, to: mixURL, range: self.range, vst3Provider: vst3, keepHeadroom: self.loudness.enabled)
             }
         } catch {
             if error is CancellationError { throw error }
@@ -202,7 +202,7 @@ public final class Exporter {
             FileHandle.standardError.write(Data("5.1 書き出しではラウドネス正規化は適用しません(ステレオのみ対応)\n".utf8))
         } else if hasAudio, loudness.enabled {
             let settings = loudness
-            let res = try await Task.detached { try LoudnessNormalization.normalize(input: mixURL, output: normURL, settings: settings) }.value
+            let res = try await Task.detached { try LoudnessNormalization.normalize(input: mixURL, output: normURL, settings: settings, inputHasHeadroom: true) }.value
             FileHandle.standardError.write(Data((LoudnessNormalization.logLine(res.plan, settings: settings) + "\n").utf8))
             if let applied = res.outputURL { audioURL = applied }
             if control.cancelled || Task.isCancelled { throw CancellationError() }

@@ -209,7 +209,7 @@ public enum AudioExporter {
             nonisolated(unsafe) let vst3 = vst3Provider   // 専用キューの中だけで使う(プロバイダはスレッドをまたがない)
             mix = try await Task.detached { () throws -> AudioMixer.MixResult in
                 if useSurround { return try AudioMixer.mixdownSurround51(project: proj, to: mixURL, range: range, vst3Provider: vst3) }
-                return try AudioMixer.mixdownDetailed(project: proj, to: mixURL, range: range, vst3Provider: vst3)
+                return try AudioMixer.mixdownDetailed(project: proj, to: mixURL, range: range, vst3Provider: vst3, keepHeadroom: loudness.enabled)
             }.value
         } catch {
             if error is CancellationError { throw error }
@@ -224,7 +224,7 @@ public enum AudioExporter {
             // LoudnessNormalization は 2ch 前提なので、5.1 では適用しない(黙って無視せず記録する)
             FileHandle.standardError.write(Data("5.1 書き出しではラウドネス正規化は適用しません(ステレオのみ対応)\n".utf8))
         } else if loudness.enabled {
-            let res = try await Task.detached { try LoudnessNormalization.normalize(input: mixURL, output: normURL, settings: loudness) }.value
+            let res = try await Task.detached { try LoudnessNormalization.normalize(input: mixURL, output: normURL, settings: loudness, inputHasHeadroom: true) }.value
             FileHandle.standardError.write(Data((LoudnessNormalization.logLine(res.plan, settings: loudness) + "\n").utf8))
             if let applied = res.outputURL { audioURL = applied }
             if control.cancelled || Task.isCancelled { throw CancellationError() }

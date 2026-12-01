@@ -170,7 +170,10 @@ public enum LoudnessNormalization {
 
     /// ミックスファイルを測る → 計画 → 適用ゲインが 0 でなければ `output` へ適用済みファイルを作る。
     /// 設定が無効なら計測もしない(計画は無音扱いの 0 ゲイン)。
-    public static func normalize(input: URL, output: URL, settings: LoudnessNormalizationSettings) throws -> Result {
+    /// `inputHasHeadroom`: 入力が ±1 に丸めていない(>1 のサンプルがあり得る)とき true。
+    /// その場合、計画が無変更(ゲイン 0)でもピークが 0 dBFS を超えていたら、
+    /// 丸めた写しを `output` へ作って返す(納品するファイルが >1 のままにならないように)。
+    public static func normalize(input: URL, output: URL, settings: LoudnessNormalizationSettings, inputHasHeadroom: Bool = false) throws -> Result {
         guard settings.enabled else {
             let empty = LoudnessReport(integrated: -.infinity, shortTermMax: -.infinity, truePeakDb: -.infinity, samplePeakDb: -.infinity, duration: 0)
             return Result(plan: plan(report: empty, settings: settings), outputURL: nil)
@@ -180,7 +183,13 @@ public enum LoudnessNormalization {
         catch let e as CocoaError where e.code == .fileReadUnsupportedScheme { throw LoudnessNormalizationError.unsupportedFormat(path: input.path) }
         catch { throw LoudnessNormalizationError.cannotRead(path: input.path, underlying: error) }
         let p = plan(report: report, settings: settings)
-        guard !p.isNoOp else { return Result(plan: p, outputURL: nil) }
+        guard !p.isNoOp else {
+            if inputHasHeadroom, report.samplePeakDb > 0 {
+                try apply(linearGain: 1, input: input, output: output)
+                return Result(plan: p, outputURL: output)
+            }
+            return Result(plan: p, outputURL: nil)
+        }
         try apply(linearGain: p.linearGain, input: input, output: output)
         return Result(plan: p, outputURL: output)
     }
