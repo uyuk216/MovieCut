@@ -34,4 +34,21 @@ public extension Multicam {
         }
         return out
     }
+
+    /// マルチカムクリップ(`clip.multicam`)版: 時刻 `t`(タイムライン)の各アングルの素材と時刻。
+    /// 基準の素材時刻 = `offset − angles[active].syncOffset + (t − start) × 速度`(MulticamClip の約束と同じ)。
+    /// クリップの外・素材の範囲外のアングルは含めない。
+    static func angleFrames(of clip: Clip, at t: Double) -> [AngleFrame] {
+        guard let info = clip.multicam, info.angles.indices.contains(info.activeAngle),
+              t >= clip.start, t < clip.start + clip.duration else { return [] }
+        let refSource = clip.offset - info.angles[info.activeAngle].syncOffset + (t - clip.start) * clip.effectiveSpeed
+        var out: [AngleFrame] = []
+        for (i, angle) in info.angles.enumerated() {
+            let s = refSource + angle.syncOffset
+            guard s >= 0, let src = angle.clip.src, !src.isEmpty else { continue }
+            if let sd = angle.clip.srcDuration, s >= sd { continue }
+            out.append(AngleFrame(index: i, name: angle.name, src: src, sourceTime: s))
+        }
+        return out
+    }
 }

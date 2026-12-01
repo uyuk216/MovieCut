@@ -140,6 +140,7 @@ struct MulticamSwitchSheet: View {
                         .modifier(AngleKeyModifier(index: i))
                     }
                 }
+                MulticamAngleStills(frames: Multicam.angleFrames(in: model.project, at: model.currentTime))
                 if let r = g.range, model.currentTime < r.lowerBound || model.currentTime >= r.upperBound {
                     Text(L10n.t("再生位置が基準のカメラの範囲の外です")).font(.caption).foregroundStyle(.orange)
                 }
@@ -186,6 +187,7 @@ struct MulticamClipSection: View {
                 Text(L10n.t("再生位置から切り替えるには 1〜9 キー(再生中も効きます)。切り替えは再生位置で分割され、1 回ずつ元に戻せます。"))
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 if info.angles.count > 0 { AngleGrid(info: info, clipId: clip.id, model: model) }
+                MulticamAngleStills(frames: Multicam.angleFrames(of: clip, at: model.currentTime))
             }
         }
     }
@@ -207,6 +209,45 @@ private struct AngleGrid: View {
                         .frame(width: 52, height: 38)
                         .background(i == info.activeAngle ? Color.accentColor.opacity(0.25) : Color.clear)
                 }
+            }
+        }
+    }
+}
+
+/// 全アングルの同時プレビュー(静止画版・第6波 A-6): 再生位置で各アングルが見せるコマを並べる。
+/// コマはタイムラインのサムネイルと同じ取り方(`TimelineMediaCache.generate`)。動画の同時再生はしない。
+/// 再生中に作り直しが追いつかないよう、時刻は 0.25 秒刻みに丸めて取り直す。
+struct MulticamAngleStills: View {
+    let frames: [Multicam.AngleFrame]
+    @State private var images: [Int: CGImage] = [:]
+
+    /// 取り直しのきっかけ(アングルと丸めた素材時刻)。
+    static func key(_ frames: [Multicam.AngleFrame]) -> String {
+        frames.map { "\($0.index)|\($0.src)|\(Int(($0.sourceTime * 4).rounded()))" }.joined(separator: ",")
+    }
+
+    var body: some View {
+        if !frames.isEmpty {
+            LazyVGrid(columns: Array(repeating: GridItem(.fixed(96), spacing: 6), count: 4), alignment: .leading, spacing: 6) {
+                ForEach(frames, id: \.index) { f in
+                    VStack(spacing: 2) {
+                        ZStack {
+                            Rectangle().fill(Color.black.opacity(0.6))
+                            if let img = images[f.index] { Image(decorative: img, scale: 1).resizable().scaledToFit() }
+                        }
+                        .frame(width: 96, height: 54)
+                        Text("\(f.index + 1). \(f.name)").font(.caption2).lineLimit(1)
+                    }
+                }
+            }
+            .task(id: Self.key(frames)) {
+                var next: [Int: CGImage] = [:]
+                for f in frames {
+                    if Task.isCancelled { return }
+                    let t = (f.sourceTime * 4).rounded() / 4
+                    if let img = await TimelineMediaCache.generate(path: f.src, time: t) { next[f.index] = img }
+                }
+                if !Task.isCancelled { images = next }
             }
         }
     }

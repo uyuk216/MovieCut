@@ -41,4 +41,22 @@ final class Wave6MulticamPreviewTests: XCTestCase {
         XCTAssertTrue(Multicam.angleFrames(in: p, at: 31).isEmpty)
         XCTAssertTrue(Multicam.angleFrames(in: p, at: 9).isEmpty)
     }
+
+    /// 精査で追加: マルチカムクリップ版(有効アングルが基準以外でも、基準の素材時刻から各アングルを出す)。
+    func testAngleFramesOfMulticamClip() {
+        let cam1 = angleClip(src: "/media/cam1.mp4", start: 0, offset: 0, duration: 60)
+        var cam2 = angleClip(src: "/media/cam2.mp4", start: 0, offset: 0, duration: 60); cam2.srcDuration = 50
+        var c = angleClip(src: "/media/cam2.mp4", start: 10, offset: 22.5, duration: 20)   // 有効 = カメラ2(基準 20 + 2.5)
+        c.multicam = MulticamClipInfo(angles: [
+            MulticamAngle(name: "カメラ1", clip: cam1, syncOffset: 0),
+            MulticamAngle(name: "カメラ2", clip: cam2, syncOffset: 2.5),
+        ], activeAngle: 1)
+        let f = Multicam.angleFrames(of: c, at: 14)
+        XCTAssertEqual(f.map(\.index), [0, 1])
+        XCTAssertEqual(f[0].sourceTime, 24, accuracy: 0.001, "基準 = 22.5 − 2.5 + 4")
+        XCTAssertEqual(f[1].sourceTime, 26.5, accuracy: 0.001)
+        XCTAssertTrue(Multicam.angleFrames(of: c, at: 30).isEmpty, "クリップの外")
+        // 素材の長さ(50)を超えるアングルは出さない: t=29.9 → 基準 39.9、カメラ2 は 42.4(まだ内側)
+        XCTAssertEqual(Multicam.angleFrames(of: c, at: 29.9).count, 2)
+    }
 }
