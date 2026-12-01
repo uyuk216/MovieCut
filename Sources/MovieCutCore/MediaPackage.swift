@@ -100,19 +100,46 @@ public enum MediaPackage {
         return Plan(project: p, copies: copies, skipped: skipped)
     }
 
-    /// 計画どおりに `folder` へ書く。`folder` は作成する。プロジェクトは `folder/<name>.mcpjc` に書く。
-    /// 戻り値は書いたプロジェクトのファイル。素材のコピーに失敗したら例外(途中の成果物は残す)。
+    /// 計画どおりに `folder` へ書く。プロジェクトは `folder/<name>.mcpjc` に書く。
+    /// 戻り値は書いたプロジェクトのファイル。
+    ///
+    /// 書き方はアトミック(第6波 N-9): まず隣の一時フォルダへ全部書き、
+    /// 完成してから入れ替える。素材のコピー等で失敗しても、例外になるだけで
+    /// `folder` は手付かずのまま(既存のパッケージも壊れない)。一時フォルダは
+    /// 成功・失敗どちらでも残さない。
     @discardableResult
     public static func write(_ plan: Plan, to folder: URL, projectName: String, fileManager: FileManager = .default) throws -> URL {
-        try fileManager.createDirectory(at: folder, withIntermediateDirectories: true)
-        for c in plan.copies {
-            let dest = folder.appendingPathComponent(c.to)
-            try fileManager.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
-            if fileManager.fileExists(atPath: dest.path) { try fileManager.removeItem(at: dest) }
-            try fileManager.copyItem(atPath: c.from, toPath: dest.path)
+        let parent = folder.deletingLastPathComponent()
+        try fileManager.createDirectory(at: parent, withIntermediateDirectories: true)
+        let tmp = parent.appendingPathComponent(".\(folder.lastPathComponent).tmp-\(UUID().uuidString)")
+        do {
+            try fileManager.createDirectory(at: tmp, withIntermediateDirectories: true)
+            for c in plan.copies {
+                let dest = tmp.appendingPathComponent(c.to)
+                try fileManager.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try fileManager.copyItem(atPath: c.from, toPath: dest.path)
+            }
+            let file = tmp.appendingPathComponent("\(projectName).\(ProjectFileExtension.current)")
+            try plan.project.save(to: file)
+        } catch {
+            try? fileManager.removeItem(at: tmp)
+            throw error
         }
-        let file = folder.appendingPathComponent("\(projectName).\(ProjectFileExtension.current)")
-        try plan.project.save(to: file)
-        return file
+        // 入れ替え: 既存があれば退避してから置き、退避分を消す。
+        // 退避→配置の間で失敗したら、退避分を戻してから例外にする。
+        let backup = parent.appendingPathComponent(".\(folder.lastPathComponent).old-\(UUID().uuidString)")
+        let hadExisting = fileManager.fileExists(atPath: folder.path)
+        do {
+            if hadExisting { try fileManager.moveItem(at: folder, to: backup) }
+            try fileManager.moveItem(at: tmp, to: folder)
+        } catch {
+            if hadExisting, !fileManager.fileExists(atPath: folder.path) {
+                try? fileManager.moveItem(at: backup, to: folder)
+            }
+            try? fileManager.removeItem(at: tmp)
+            throw error
+        }
+        if hadExisting { try? fileManager.removeItem(at: backup) }
+        return folder.appendingPathComponent("\(projectName).\(ProjectFileExtension.current)")
     }
 }
