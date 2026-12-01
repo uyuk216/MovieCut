@@ -506,7 +506,10 @@ public enum OtioImporter {
                 }
             }
             if let n = tlName, !n.isEmpty { report.notes.append("タイムライン「\(n)」を読み込みました") }
-            return Output(project: project, report: report)
+            var p = project
+            try p.sanitizeLoaded()
+            p.fps = FrameRate.clamp(p.fps)
+            return Output(project: p, report: report)
         }
 
         mutating func convertTrack(_ node: [String: Any], index: Int) {

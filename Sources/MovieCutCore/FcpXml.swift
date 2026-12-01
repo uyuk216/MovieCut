@@ -35,7 +35,7 @@ import Foundation
 public enum XmemlRate {
     /// MovieCut の fps から XMEML の rate を作る。NTSC 系(分母 1001)は公称 timebase + ntsc TRUE。
     /// timebase が整数で表せないレート(12.5fps 等)は最も近い整数に寄せ、`isApproximate` を立てる
-    /// (フレーム数そのものは実レートで数えるので、MovieCut 往復では時刻は保たれる)。
+    /// (注意: フレーム数は実レートで数えるが、取り込み側は timebase のレートとして秒に戻すため、整数でないレートでは往復で時刻がずれる。12.5fps は 13fps として戻り全体が約3.8% 短くなる)。
     public static func from(fps: Double) -> (timebase: Int, ntsc: Bool, isApproximate: Bool) {
         let fr = FrameRate.from(fps)
         if fr.den == 1001 {
@@ -290,7 +290,7 @@ public enum FcpXmlExporter {
             }
 
             if rate.isApproximate {
-                report.notes.append("フレームレート \(FrameRate.label(project.fps))fps は XMEML の整数 timebase で正確に表せないため、timebase \(rate.timebase) として書きました(フレーム数は実レートで数えています)")
+                report.notes.append("フレームレート \(FrameRate.label(project.fps))fps は XMEML の整数 timebase で正確に表せないため、timebase \(rate.timebase) として書きました(フレーム数は実レートで数えるため、MovieCut で読み戻すと時刻が約\(Int((abs(1 - project.fps / Double(rate.timebase)) * 100).rounded()))%ずれます。他のソフトでは正しく読めます)")
             }
             if !notedVideoAudio {
                 // 動画クリップの音は映像側に付随するものとして扱う旨は、動画があるときだけ注記する。
@@ -835,7 +835,10 @@ public enum FcpXmlImporter {
             if let name = sequence.str("name") {
                 report.notes.append("シーケンス「\(name)」を読み込みました")
             }
-            return Output(project: project, report: report)
+            var p = project
+            try p.sanitizeLoaded()
+            p.fps = FrameRate.clamp(p.fps)
+            return Output(project: p, report: report)
         }
 
         func findSequence() -> XmlNode? {
@@ -896,7 +899,8 @@ public enum FcpXmlImporter {
                         if idx > 0, raws[idx - 1].kind == "transitionitem", let ts = raws[idx - 1].start, ts != -1 {
                             resolvedStart = ts
                         } else if let prev = clips.last {
-                            resolvedStart = Int(((prev.start + prev.duration) / max(seconds(1), 0.000001)).rounded())
+                            let fs = ((prev.start + prev.duration) / max(seconds(1), 0.000001)).rounded()
+                            resolvedStart = Int(exactly: fs) ?? (fs > 0 ? Int.max : Int.min)   // 範囲外の Double → Int で落ちないように
                         } else {
                             resolvedStart = 0
                         }
@@ -906,7 +910,8 @@ public enum FcpXmlImporter {
                         if idx + 1 < raws.count, raws[idx + 1].kind == "transitionitem", let te = raws[idx + 1].end, te != -1 {
                             resolvedEnd = te
                         } else if let s = resolvedStart, let d = raw.duration {
-                            resolvedEnd = s + d
+                            let sum = s.addingReportingOverflow(d)
+                            resolvedEnd = sum.overflow ? Int.max : sum.partialValue   // 足し算があふれる細工入力でも落ちないように
                         } else {
                             resolvedEnd = resolvedStart
                         }

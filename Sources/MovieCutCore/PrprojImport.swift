@@ -103,6 +103,12 @@ public enum PrprojImporter {
 
     // MARK: 入口
 
+    /// tick の差(あふれる細工入力でも落ちない。はみ出しは端に寄せ、範囲は出口の sanitizeLoaded が収める)
+    static func tickDiff(_ a: Int64, _ b: Int64) -> Int64 {
+        let r = a.subtractingReportingOverflow(b)
+        return r.overflow ? (a >= 0 ? Int64.max : Int64.min) : r.partialValue
+    }
+
     /// .prproj のデータ(gzip 圧縮または素の XML)をプロジェクトへ変換する。
     public static func parse(data: Data) throws -> Output {
         guard !data.isEmpty else { throw ImportError.emptyFile }
@@ -290,7 +296,10 @@ public enum PrprojImporter {
                     element: "Sequence", label: seq.str("Name") ?? "シーケンス \(i + 1)",
                     reason: "MovieCut のプロジェクトは 1 本のタイムラインのため、主シーケンス以外は読み込んでいません"))
             }
-            return Output(project: project, report: report)
+            var p = project
+            try p.sanitizeLoaded()
+            p.fps = FrameRate.clamp(p.fps)
+            return Output(project: p, report: report)
         }
 
         /// シーケンスのクリップ総数(主シーケンス選び用。大まかに数える)。
@@ -340,8 +349,11 @@ public enum PrprojImporter {
             if let rectText = text(videoGroup, "FrameRect") {
                 let parts = rectText.split(separator: ",").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }
                 if parts.count == 4, parts[2] > parts[0], parts[3] > parts[1] {
-                    project.width = parts[2] - parts[0]
-                    project.height = parts[3] - parts[1]
+                    // 差が Int の範囲を超える細工入力でも落ちないように(上限は出口の sanitizeLoaded が収める)
+                    let w = parts[2].subtractingReportingOverflow(parts[0])
+                    let h = parts[3].subtractingReportingOverflow(parts[1])
+                    project.width = w.overflow ? Int.max : w.partialValue
+                    project.height = h.overflow ? Int.max : h.partialValue
                 } else {
                     report.notes.append("シーケンスの画面サイズが読めないため 1920×1080 として読み込みました")
                     project.width = 1920; project.height = 1080
@@ -557,7 +569,7 @@ public enum PrprojImporter {
 
             var clip = Clip()
             clip.start = seconds(startTicks)
-            clip.duration = seconds(endTicks - startTicks)
+            clip.duration = seconds(tickDiff(endTicks, startTicks))
             if text(cti, "IsMuted") == "true" { clip.disabled = true }
 
             // 調整レイヤー(素材を持たない特殊な MasterClip)。
@@ -680,7 +692,7 @@ public enum PrprojImporter {
                 if inTicks < mediaStart {
                     report.notes.append("クリップ「\(label)」の開始点が素材の開始タイムコードより前のため、使用開始を 0 秒として読み込みました")
                 }
-                clip.offset = seconds(max(0, inTicks - mediaStart))
+                clip.offset = seconds(max(0, tickDiff(inTicks, mediaStart)))
             }
             let speed = clipBody?.first("PlaybackSpeed").flatMap { Double($0.text.trimmingCharacters(in: .whitespacesAndNewlines)) } ?? 1
             if clipBody?.first("TimeRemapping") != nil {
