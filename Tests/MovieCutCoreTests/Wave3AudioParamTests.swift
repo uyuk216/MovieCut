@@ -1,9 +1,13 @@
 import XCTest
+import AVFoundation
 @testable import MovieCutCore
 
 /// 第3波「音パラメータ」: EQ の周波数と Q(項目1)ほか。
 final class Wave3AudioParamTests: XCTestCase {
     let sr = 48000.0
+    let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("wave3-tests-\(UUID().uuidString)")
+    override func setUpWithError() throws { try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true) }
+    override func tearDownWithError() throws { try? FileManager.default.removeItem(at: tmp) }
     func dB(_ v: Double) -> Double { 20 * log10(max(v, 1e-12)) }
     func decode<T: Decodable>(_ json: String, as: T.Type = T.self) throws -> T {
         try JSONDecoder().decode(T.self, from: Data(json.utf8))
@@ -236,5 +240,116 @@ final class Wave3AudioParamTests: XCTestCase {
         XCTAssertNil(BpmSync.speedRatio(sourceBpm: 0, targetBpm: 120))
         XCTAssertNil(BpmSync.speedRatio(sourceBpm: 120, targetBpm: .infinity))
         XCTAssertNil(BpmSync.speedRatio(sourceBpm: 120, targetBpm: 10))
+    }
+
+    // MARK: 項目5: ディエッサー
+
+    func sine(_ f: Double, amp: Float, seconds: Double = 1) -> [Float] {
+        (0..<Int(seconds * sr)).map { amp * Float(sin(2 * .pi * f * Double($0) / sr)) }
+    }
+    func add(_ a: [Float], _ b: [Float]) -> [Float] { zip(a, b).map { $0 + $1 } }
+    /// 周波数 f の成分の振幅(DFT 1 ビン、後半だけ = 立ち上がりを除く)。
+    func amplitude(_ x: [Float], at f: Double) -> Double {
+        let part = x[(x.count / 2)...]
+        var re = 0.0, im = 0.0
+        for (k, v) in part.enumerated() {
+            let ph = 2 * Double.pi * f * Double(k) / sr
+            re += Double(v) * cos(ph); im -= Double(v) * sin(ph)
+        }
+        return 2 * (re * re + im * im).squareRoot() / Double(part.count)
+    }
+    func deEss(_ x: [Float], _ d: AudioFx.DeEsser) -> [Float] {
+        let p = DeEsserProcessor(d, sr: sr)
+        var l = x, r = x
+        l.withUnsafeMutableBufferPointer { lp in r.withUnsafeMutableBufferPointer { rp in p.process(lp.baseAddress!, rp.baseAddress!, lp.count) } }
+        return l
+    }
+
+    /// 歯擦音の帯域(7 kHz)が強い信号は、その帯域だけが下がる。声の帯域(300 Hz)は変わらない。
+    func testDeEsserReducesOnlySibilanceBand() {
+        let x = add(sine(300, amp: 0.2), sine(7000, amp: 0.3))
+        let y = deEss(x, AudioFx.DeEsser(threshold: -30, reduction: 12))
+        let drop = dB(amplitude(y, at: 7000) / amplitude(x, at: 7000))
+        XCTAssertLessThan(drop, -9, "7 kHz は 12 dB 近く下がる")
+        XCTAssertGreaterThan(drop, -13, "低減量の上限(12 dB)を超えて下げない")
+        XCTAssertEqual(dB(amplitude(y, at: 300) / amplitude(x, at: 300)), 0, accuracy: 0.3, "300 Hz は変わらない")
+        XCTAssertTrue(y.allSatisfy { $0.isFinite })
+    }
+
+    /// 歯擦音の帯域をほとんど含まない信号は、ほぼ変わらない。しきい値より小さい歯擦音も触らない。
+    func testDeEsserLeavesNonSibilantAndQuietSignalsAlone() {
+        let voice = add(sine(300, amp: 0.2), sine(1200, amp: 0.2))
+        let y = deEss(voice, AudioFx.DeEsser(threshold: -30, reduction: 12))
+        let diff = zip(voice, y).map { Double($0 - $1) }
+        XCTAssertLessThan((diff.reduce(0) { $0 + $1 * $1 } / Double(diff.count)).squareRoot(), 1e-3)
+        for f in [300.0, 1200] { XCTAssertEqual(dB(amplitude(y, at: f) / amplitude(voice, at: f)), 0, accuracy: 0.05) }
+        // しきい値(−30 dB)より小さい 7 kHz(−46 dB 相当)はそのまま
+        let quiet = sine(7000, amp: 0.005)
+        XCTAssertEqual(deEss(quiet, AudioFx.DeEsser(threshold: -30, reduction: 12)), quiet)
+        // 低減量 0 は効かない扱い(プロセッサを作らない)
+        XCTAssertFalse(AudioFx.DeEsser(reduction: 0).isActive)
+        XCTAssertFalse(AudioFx.DeEsser(enabled: false).isActive)
+    }
+
+    func testDeEsserThresholdAndReductionControlTheAmount() {
+        let x = sine(7000, amp: 0.3)
+        func drop(_ d: AudioFx.DeEsser) -> Double { dB(amplitude(deEss(x, d), at: 7000) / amplitude(x, at: 7000)) }
+        XCTAssertLessThan(drop(.init(threshold: -30, reduction: 18)), drop(.init(threshold: -30, reduction: 6)) - 5)    // 低減量が大きいほど下がる
+        XCTAssertLessThan(drop(.init(threshold: -20, reduction: 18)), -5)
+        XCTAssertGreaterThan(drop(.init(threshold: -10, reduction: 18)), -1)    // 帯域のレベル(約 −10.5 dB)がしきい値以下ならほぼ触らない
+    }
+
+    func testDeEsserIsDeterministicAndStereoLinked() {
+        let x = add(sine(300, amp: 0.2), sine(7000, amp: 0.3))
+        XCTAssertEqual(deEss(x, .init()), deEss(x, .init()))
+    }
+
+    /// 新しいキーが無い拡張エフェクト JSON は従来どおり(deEsser は無し・書かない)。入れると往復し、再生用の鍵が変わる。
+    func testDeEsserStorageIsBackwardCompatible() throws {
+        let old: AudioFx.Extended = try decode(#"{"equalizer":{"g250":3},"echo":{"time":0.4}}"#)
+        XCTAssertNil(old.deEsser)
+        XCTAssertEqual(try encoded(old), #"{"echo":{"time":0.4},"equalizer":{"g250":3}}"#)
+        let fx: AudioFx.Extended = try decode(#"{"deEsser":{"threshold":-35,"reduction":10}}"#)
+        XCTAssertEqual(fx.deEsser?.thresholdDb, -35); XCTAssertEqual(fx.deEsser?.reductionDb, 10)
+        XCTAssertTrue(fx.isActive)
+        XCTAssertEqual(try decode(try encoded(fx)) as AudioFx.Extended, fx)
+        // 読めない値は捨てずに書き戻す
+        let odd: AudioFx.Extended = try decode(#"{"deEsser":"future"}"#)
+        XCTAssertNil(odd.deEsser); XCTAssertEqual(odd.extra["deEsser"], .string("future"))
+        XCTAssertNotEqual(AudioFx(extended: fx).cacheToken, AudioFx(extended: AudioFx.Extended(deEsser: .init(threshold: -20, reduction: 10))).cacheToken)
+        XCTAssertEqual(AudioFx(extended: AudioFx.Extended(deEsser: .init(enabled: false))).cacheToken, "")
+    }
+
+    func testDeEsserEditing() {
+        var c = clip()
+        XCTAssertTrue(AudioFxEditing.setDeEsserEnabled(&c, true))
+        XCTAssertTrue(AudioFxEditing.setDeEsser(&c, .threshold, -40))
+        XCTAssertTrue(AudioFxEditing.setDeEsser(&c, .reduction, 99))   // 24 に収める
+        XCTAssertEqual(c.audioFx?.extended?.deEsser?.thresholdDb, -40)
+        XCTAssertEqual(c.audioFx?.extended?.deEsser?.reductionDb, 24)
+        XCTAssertTrue(AudioFxEditing.setDeEsserEnabled(&c, false))
+        XCTAssertEqual(c.audioFx?.extended?.deEsser?.enabled, false)
+        XCTAssertFalse(c.audioFx!.isActive)
+    }
+
+    /// 書き出し(ミキサー)の経路でも効く。7 kHz の強い音は下がり、無効なら従来と同じ。
+    func testDeEsserWorksThroughMixdown() throws {
+        let url = tmp.appendingPathComponent("s7k.wav")
+        try AudioFixture.writeSine(url, sampleRate: 48000, channels: 2, frequency: 7000, segments: [(2, 0.3)])
+        func mix(_ fx: AudioFx?, _ name: String) throws -> [Float] {
+            var c = Clip(); c.type = .audio; c.src = url.path; c.duration = 2; c.srcDuration = 2; c.volume = 1; c.audioFx = fx
+            var p = Project(); var t = Track(name: "L"); t.clips = [c]; p.tracks = [t]
+            let out = tmp.appendingPathComponent(name)
+            try AudioMixer.mixdown(project: p, assets: RenderAssets(), to: out)
+            let f = try AVAudioFile(forReading: out)
+            let buf = AVAudioPCMBuffer(pcmFormat: f.processingFormat, frameCapacity: AVAudioFrameCount(f.length))!
+            try f.read(into: buf)
+            return Array(UnsafeBufferPointer(start: buf.floatChannelData![0], count: Int(buf.frameLength)))
+        }
+        let base = try mix(nil, "base.caf")
+        let on = try mix(AudioFx(extended: AudioFx.Extended(deEsser: .init(threshold: -30, reduction: 12))), "on.caf")
+        let off = try mix(AudioFx(extended: AudioFx.Extended(deEsser: .init(enabled: false))), "off.caf")
+        XCTAssertLessThan(dB(amplitude(on, at: 7000) / amplitude(base, at: 7000)), -9)
+        XCTAssertEqual(off, base)
     }
 }

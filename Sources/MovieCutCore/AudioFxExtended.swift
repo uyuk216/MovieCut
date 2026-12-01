@@ -533,6 +533,49 @@ public extension AudioFx {
         }
     }
 
+    // MARK: ディエッサー
+
+    /// ディエッサー。歯擦音(サ行・シビランス、5〜10 kHz)の帯域のレベルを見て、しきい値を超えた分だけ**その帯域だけ**を下げる。
+    /// threshold は帯域のレベルのしきい値(dBFS)、reduction は帯域を下げる量の上限(dB)。
+    struct DeEsser: Codable, Equatable, Sendable {
+        public static let thresholdRange: ClosedRange<Double> = -60...0
+        public static let reductionRange: ClosedRange<Double> = 0...24
+        public static let defaultThreshold = -30.0, defaultReduction = 8.0
+        /// 歯擦音の帯域(Hz)。中心は幾何平均(約 7.07 kHz)。
+        public static let bandLow = 5000.0, bandHigh = 10000.0
+        public var enabled: Bool = true
+        public var threshold: Double?
+        public var reduction: Double?
+        public var extra: [String: JSONValue] = [:]
+        static let knownKeys: Set<String> = ["enabled", "threshold", "reduction"]
+
+        public init(threshold: Double? = nil, reduction: Double? = nil, enabled: Bool = true) {
+            self.threshold = threshold; self.reduction = reduction; self.enabled = enabled
+        }
+        private static func clamp(_ v: Double?, _ r: ClosedRange<Double>, _ d: Double) -> Double {
+            guard let v, v.isFinite else { return d }
+            return min(max(v, r.lowerBound), r.upperBound)
+        }
+        public var thresholdDb: Double { Self.clamp(threshold, Self.thresholdRange, Self.defaultThreshold) }
+        public var reductionDb: Double { Self.clamp(reduction, Self.reductionRange, Self.defaultReduction) }
+        /// 低減量が 0 のときは何も下げないので効かない。
+        public var isActive: Bool { enabled && reductionDb > 0 }
+
+        public init(from decoder: Decoder) throws {
+            let l = Lenient(c: try decoder.container(keyedBy: AnyKey.self), known: Self.knownKeys)
+            enabled = l.bool("enabled") ?? true
+            threshold = l.double("threshold"); reduction = l.double("reduction")
+            extra = l.extra()
+        }
+        public func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: AnyKey.self)
+            for (k, v) in extra { try c.encode(v, forKey: AnyKey(k)) }
+            if !enabled { try c.encode(false, forKey: AnyKey("enabled")) }
+            try c.encodeIfPresent(threshold, forKey: AnyKey("threshold"))
+            try c.encodeIfPresent(reduction, forKey: AnyKey("reduction"))
+        }
+    }
+
     // MARK: 低音質化 / ロボット化
 
     /// 低音質化。ビット深度を落とし(量子化)、サンプルレートを落とす(ホールド)。
@@ -620,6 +663,7 @@ public extension AudioFx {
         public var bandPass: Filter?
         public var notch: Filter?
         public var equalizer: ParametricEQ?
+        public var deEsser: DeEsser?
         public var distortion: Distortion?
         public var tube: Tube?
         public var chorus: Chorus?
@@ -633,13 +677,14 @@ public extension AudioFx {
         public var robot: Robot?
         public var extra: [String: JSONValue] = [:]
 
-        static let knownKeys: Set<String> = ["lowPass", "highPass", "bandPass", "notch", "equalizer", "distortion", "tube", "chorus", "flanger", "phaser", "tremolo", "vibrato", "wah", "echo", "lowQuality", "robot"]
+        static let knownKeys: Set<String> = ["lowPass", "highPass", "bandPass", "notch", "equalizer", "deEsser", "distortion", "tube", "chorus", "flanger", "phaser", "tremolo", "vibrato", "wah", "echo", "lowQuality", "robot"]
 
         public init(lowPass: Filter? = nil, highPass: Filter? = nil, bandPass: Filter? = nil, notch: Filter? = nil,
                     equalizer: ParametricEQ? = nil, distortion: Distortion? = nil, tube: Tube? = nil,
                     chorus: Chorus? = nil, flanger: Flanger? = nil, phaser: Phaser? = nil,
                     tremolo: Tremolo? = nil, vibrato: Vibrato? = nil, wah: Wah? = nil,
-                    echo: Echo? = nil, lowQuality: LowQuality? = nil, robot: Robot? = nil) {
+                    echo: Echo? = nil, lowQuality: LowQuality? = nil, robot: Robot? = nil, deEsser: DeEsser? = nil) {
+            self.deEsser = deEsser
             self.lowPass = lowPass; self.highPass = highPass; self.bandPass = bandPass; self.notch = notch
             self.equalizer = equalizer; self.distortion = distortion; self.tube = tube
             self.chorus = chorus; self.flanger = flanger; self.phaser = phaser
@@ -667,7 +712,7 @@ public extension AudioFx {
 
         /// 何も入っていない(ファイルに書かない)。
         public var isEmpty: Bool {
-            lowPass == nil && highPass == nil && bandPass == nil && notch == nil && equalizer == nil
+            lowPass == nil && highPass == nil && bandPass == nil && notch == nil && equalizer == nil && deEsser == nil
                 && distortion == nil && tube == nil && chorus == nil && flanger == nil && phaser == nil
                 && tremolo == nil && vibrato == nil && wah == nil && echo == nil && lowQuality == nil
                 && robot == nil && extra.isEmpty
@@ -676,7 +721,7 @@ public extension AudioFx {
         /// 実際に音を変えるものが 1 つでもある。
         public var isActive: Bool {
             (lowPass?.isActive ?? false) || (highPass?.isActive ?? false) || (bandPass?.isActive ?? false) || (notch?.isActive ?? false)
-                || (equalizer?.isActive ?? false) || (distortion?.isActive ?? false) || (tube?.isActive ?? false)
+                || (equalizer?.isActive ?? false) || (deEsser?.isActive ?? false) || (distortion?.isActive ?? false) || (tube?.isActive ?? false)
                 || (chorus?.isActive ?? false) || (flanger?.isActive ?? false) || (phaser?.isActive ?? false)
                 || (tremolo?.isActive ?? false) || (vibrato?.isActive ?? false) || (wah?.isActive ?? false)
                 || (echo?.isActive ?? false) || (lowQuality?.isActive ?? false) || (robot?.isActive ?? false)
@@ -692,6 +737,7 @@ public extension AudioFx {
                 p.append("peq=\(e.gains.map { String($0) }.joined(separator: ","))")
                 if e.hasCustomShape { p.append("peqf=\((0..<5).map { "\(e.freq($0)):\(e.q($0))" }.joined(separator: ","))") }
             }
+            if let d = deEsser, d.isActive { p.append("dees=\(d.thresholdDb),\(d.reductionDb)") }
             if let d = distortion, d.isActive { p.append("dist=\(d.driveDb),\(d.mix)") }
             if let t = tube, t.isActive { p.append("tube=\(t.driveDb),\(t.mix)") }
             if let c = chorus, c.isActive { p.append("cho=\(c.rateHz),\(c.depthValue),\(c.mix)") }
@@ -709,7 +755,7 @@ public extension AudioFx {
         public init(from decoder: Decoder) throws {
             let l = Lenient(c: try decoder.container(keyedBy: AnyKey.self), known: Self.knownKeys)
             lowPass = l.value("lowPass"); highPass = l.value("highPass"); bandPass = l.value("bandPass"); notch = l.value("notch")
-            equalizer = l.value("equalizer"); distortion = l.value("distortion"); tube = l.value("tube")
+            equalizer = l.value("equalizer"); deEsser = l.value("deEsser"); distortion = l.value("distortion"); tube = l.value("tube")
             chorus = l.value("chorus"); flanger = l.value("flanger"); phaser = l.value("phaser")
             tremolo = l.value("tremolo"); vibrato = l.value("vibrato"); wah = l.value("wah")
             echo = l.value("echo"); lowQuality = l.value("lowQuality"); robot = l.value("robot")
@@ -717,7 +763,7 @@ public extension AudioFx {
             // 読めなかった項目は捨てずに、そのまま書き戻す
             let typed: [String: Bool] = [
                 "lowPass": lowPass != nil, "highPass": highPass != nil, "bandPass": bandPass != nil, "notch": notch != nil,
-                "equalizer": equalizer != nil, "distortion": distortion != nil, "tube": tube != nil,
+                "equalizer": equalizer != nil, "deEsser": deEsser != nil, "distortion": distortion != nil, "tube": tube != nil,
                 "chorus": chorus != nil, "flanger": flanger != nil, "phaser": phaser != nil,
                 "tremolo": tremolo != nil, "vibrato": vibrato != nil, "wah": wah != nil,
                 "echo": echo != nil, "lowQuality": lowQuality != nil, "robot": robot != nil,
@@ -735,6 +781,7 @@ public extension AudioFx {
             try c.encodeIfPresent(bandPass, forKey: AnyKey("bandPass"))
             try c.encodeIfPresent(notch, forKey: AnyKey("notch"))
             try c.encodeIfPresent(equalizer, forKey: AnyKey("equalizer"))
+            try c.encodeIfPresent(deEsser, forKey: AnyKey("deEsser"))
             try c.encodeIfPresent(distortion, forKey: AnyKey("distortion"))
             try c.encodeIfPresent(tube, forKey: AnyKey("tube"))
             try c.encodeIfPresent(chorus, forKey: AnyKey("chorus"))

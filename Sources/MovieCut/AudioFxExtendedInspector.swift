@@ -40,6 +40,7 @@ struct AudioFxExtendedPanel: View {
             VStack(alignment: .leading, spacing: 8) {
                 filterGroup(c)
                 parametricEQGroup(c)
+                deEsserGroup(c)
                 distortionGroup(c)
                 tubeGroup(c)
                 chorusGroup(c)
@@ -137,6 +138,33 @@ struct AudioFxExtendedPanel: View {
             .padding(.top, 4)
         } label: {
             Text(L10n.t("イコライザー（5バンド）")).font(MCDesign.Font.calloutSemibold).foregroundStyle(eq.isActive ? Color.primary : Color.secondary)
+        }
+    }
+
+    // MARK: ディエッサー
+
+    @ViewBuilder private func deEsserGroup(_ c: Clip) -> some View {
+        let d = fx?.deEsser
+        let on = d?.isActive ?? false
+        DisclosureGroup(isExpanded: expanded("deesser", active: on)) {
+            VStack(alignment: .leading, spacing: 6) {
+                Toggle(L10n.t("ディエッサーを使う"), isOn: onOff(d?.enabled ?? false, undo: "ディエッサーの切り替え") {
+                    _ = AudioFxEditing.setDeEsserEnabled(&$0, $1)
+                }).toggleStyle(.checkbox)
+                let k = d ?? AudioFx.DeEsser()
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(AudioFxEditing.DeEsserParam.allCases, id: \.self) { p in
+                        fxSlider(p.label, value: p.value(of: k), range: p.range, step: 0.5, format: Self.db, undo: p.undoName) {
+                            _ = AudioFxEditing.setDeEsser(&$0, p, $1)
+                        }
+                    }
+                    Text(L10n.t("サ行の「シャー」という歯擦音（5〜10 kHz）が、しきい値を超えたぶんだけ、その帯域を下げます。"))
+                        .font(MCDesign.Font.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }.opacity((d?.enabled ?? false) ? 1 : 0.45)
+            }
+            .padding(.top, 4)
+        } label: {
+            Text(L10n.t("ディエッサー")).font(MCDesign.Font.calloutSemibold).foregroundStyle(on ? Color.primary : Color.secondary)
         }
     }
 

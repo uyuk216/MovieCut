@@ -117,6 +117,35 @@ public extension AudioFxEditing {
     @discardableResult
     static func resetParametricEQ(_ c: inout Clip) -> Bool { editExtended(&c) { $0.equalizer = nil } }
 
+    // MARK: ディエッサー
+
+    enum DeEsserParam: CaseIterable, Sendable {
+        case threshold, reduction
+        public var label: String { self == .threshold ? "しきい値（dB）" : "低減量（dB）" }
+        public var range: ClosedRange<Double> { self == .threshold ? AudioFx.DeEsser.thresholdRange : AudioFx.DeEsser.reductionRange }
+        public func value(of d: AudioFx.DeEsser) -> Double { self == .threshold ? d.thresholdDb : d.reductionDb }
+        public var undoName: String { "ディエッサーの変更" }
+    }
+
+    /// オン / オフ。オンにすると既定値のディエッサーを足す。オフは設定を残したまま切る(`enabled` = false)。
+    @discardableResult
+    static func setDeEsserEnabled(_ c: inout Clip, _ on: Bool) -> Bool {
+        editExtended(&c) { x in
+            if on { var d = x.deEsser ?? AudioFx.DeEsser(); d.enabled = true; x.deEsser = d }
+            else if var d = x.deEsser { d.enabled = false; x.deEsser = d }
+        }
+    }
+
+    @discardableResult
+    static func setDeEsser(_ c: inout Clip, _ p: DeEsserParam, _ v: Double) -> Bool {
+        let value = round1(clamped(v, p.range))
+        return editExtended(&c) { x in
+            var d = x.deEsser ?? AudioFx.DeEsser()
+            switch p { case .threshold: d.threshold = value; case .reduction: d.reduction = value }
+            x.deEsser = d
+        }
+    }
+
     // MARK: ディストーション / チューブ(drive + mix)
 
     enum DriveParam: CaseIterable, Sendable {
