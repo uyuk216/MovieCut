@@ -64,6 +64,7 @@ struct ContentView: View {
             Divider()
             // キャラクター・プレビュー・プロパティ・タイムライン(初期配置はこれまでの画面と同じ。並べ替えは DockLayout)
             DockHost(model: model, store: dock)
+            if model.showScopePanel { ScopePanelStrip(model: model) }
             Divider()
             StatusBar(model: model)
         }

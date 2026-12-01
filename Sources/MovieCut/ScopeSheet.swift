@@ -160,7 +160,7 @@ struct ScopeSheet: View {
     }
 }
 
-private struct HistogramView: View {
+struct HistogramView: View {
     let result: VideoScope.Result
 
     var body: some View {
@@ -184,7 +184,7 @@ private struct HistogramView: View {
     }
 }
 
-private struct WaveformView: View {
+struct WaveformView: View {
     let result: VideoScope.Result
 
     var body: some View {
@@ -208,7 +208,7 @@ private struct WaveformView: View {
 }
 
 /// ベクトルスコープ: 正方形の面に色差の分布を点の濃さで描く。目安として外周円・純色の印・スキントーンラインを重ねる。
-private struct VectorScopeView: View {
+struct VectorScopeView: View {
     let result: VectorScope.Result
 
     var body: some View {
@@ -262,7 +262,7 @@ private struct VectorScopeView: View {
 }
 
 /// RGB パレード: R・G・B の波形を 3 枚横に並べる。各面はそのチャンネルの色で描く。
-private struct ParadeView: View {
+struct ParadeView: View {
     let result: RGBParade.Result
 
     var body: some View {

@@ -351,6 +351,7 @@ struct AppCommands: Commands {
                 MenuItemView(spec: AppMenuSpec.proxyAutoCreateItem(s), perform: run)
                 Divider()
                 MenuItemView(spec: AppMenuSpec.scopeItem(s), perform: run)
+                MenuItemView(spec: AppMenuSpec.scopePanelItem(s), perform: run)
                 Divider()
             }
         }

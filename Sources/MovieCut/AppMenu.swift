@@ -94,7 +94,7 @@ enum MenuCommand: Hashable {
     // 出力 ▸ 書き出しキュー(今の設定の MP4 を積む / キューを表示)と、ファイル ▸ 素材ブラウザ(ショートカットは持たない)
     case queueExport, showExportQueue, audioLibrary
     // 出力 ▸ ラウドネスを測る…、表示 ▸ スコープ…(ショートカットは持たない)
-    case measureLoudness, showScopes
+    case measureLoudness, showScopes, toggleScopePanel
     // 出力 ▸ トラックミキサー…(レイヤーごとの音量・パン・ミュート・ソロ。ショートカットは持たない)
     case trackMixer
     // ファイル ▸ プロジェクトテンプレート(テンプレートとして保存 / テンプレートから新規作成。ショートカットは持たない)
@@ -494,6 +494,8 @@ struct MenuState: Equatable {
     var previewSnapEnabled = true
     /// 表示 ▸ ガイド線を表示: ガイド全体の表示(既定は ON で、ストアの既定と合わせる)。
     var previewGuidesVisible = true
+    /// 表示 ▸ スコープパネル: 常駐パネルを出しているか(アプリ全体の設定)。
+    var scopePanelVisible = false
     /// プロキシ編集: 表示のチェック / 映像の素材があって作れる
     var previewProxyEnabled = false
     var proxyAutoCreateEnabled = false
@@ -514,6 +516,7 @@ struct MenuState: Equatable {
         previewGuides = PreviewGuideStore.current
         previewSnapEnabled = PreviewSnapStore.current
         previewGuidesVisible = PreviewGuideStore.isVisible
+        scopePanelVisible = model?.showScopePanel ?? UserDefaults.standard.bool(forKey: "scopePanelVisible")
         templateNames = ProjectTemplateLibrary.names
         let rc = RecentProjectsController.shared
         recentItems = rc.recents.entries.map { RecentMenuItem(path: $0.path, name: $0.name, missing: rc.isMissing($0)) }
@@ -982,6 +985,11 @@ enum AppMenuSpec {
     /// 出力 ▸ 書き出しキューに追加… / 書き出しキューを表示…(ショートカットは持たない)。
     static func scopeItem(_ s: MenuState) -> MenuItemSpec {
         MenuItemSpec(command: .showScopes, title: "スコープ…", shortcut: nil, enabled: true, checked: nil, hint: "波形・ヒストグラム(今のコマ)")
+    }
+
+    /// 表示 ▸ スコープパネル(画面の下に常駐。チェックで出し入れ)。
+    static func scopePanelItem(_ s: MenuState) -> MenuItemSpec {
+        MenuItemSpec(command: .toggleScopePanel, title: "スコープパネル", shortcut: nil, enabled: true, checked: s.scopePanelVisible, hint: "画面の下に常駐するスコープ(再生ヘッドを追う)")
     }
 
     /// 出力 ▸ 使用クリップ一覧…(クリップが 1 つ以上あるとき。ショートカットは持たない)。
@@ -1959,6 +1967,7 @@ enum AppMenu {
             case .measureLoudness: m.showLoudnessSheet = true
             case .trackMixer: m.showTrackMixerSheet = true
             case .showScopes: m.showScopeSheet = true
+            case .toggleScopePanel: m.showScopePanel.toggle()
             case .aiImage: m.openAIImage()
             case .generateImageAPI: m.openGenerateImageAPI()
             case .generateVideoAPI: m.openGenerateVideoAPI()
