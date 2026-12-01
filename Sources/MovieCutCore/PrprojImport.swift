@@ -638,6 +638,62 @@ public enum PrprojImporter {
             return ([], animated)
         }
 
+        /// Premiere のブレンドモードのメニュー位置(ParameterID 3)をスクリプト値(ParameterID 2)へ直す。
+        /// 2・8・14・22・27 はメニューの区切りで値が無い。値表は fileformats.org の prproj 形式ノートによる。
+        static func blendScriptingValue(menuPosition: Int) -> Int? {
+            switch menuPosition {
+            case 0: return 18; case 1: return 6; case 3: return 3; case 4: return 17
+            case 5: return 1; case 6: return 13; case 7: return 4; case 9: return 11
+            case 10: return 22; case 11: return 2; case 12: return 14; case 13: return 12
+            case 15: return 19; case 16: return 23; case 17: return 8; case 18: return 24
+            case 19: return 15; case 20: return 20; case 21: return 9; case 23: return 5
+            case 24: return 7; case 25: return 25; case 26: return 26; case 28: return 10
+            case 29: return 21; case 30: return 0; case 31: return 16
+            default: return nil
+            }
+        }
+
+        /// Premiere のブレンドモード(スクリプト値)に対応する MovieCut のモード。
+        /// Normal(18)と、対応モードが無いものは nil。
+        static func clipBlendMode(scriptingValue: Int) -> ClipBlendMode? {
+            switch scriptingValue {
+            case 0: return .color
+            case 1: return .colorBurn
+            case 2: return .colorDodge
+            case 3: return .darken
+            case 5: return .difference
+            case 7: return .exclusion
+            case 8: return .hardLight
+            case 10: return .hue
+            case 11: return .lighten
+            case 14: return .plusLighter
+            case 16: return .luminosity
+            case 17: return .multiply
+            case 19: return .overlay
+            case 21: return .saturation
+            case 22: return .screen
+            case 23: return .softLight
+            case 25: return .subtract
+            default: return nil
+            }
+        }
+
+        /// Premiere のブレンドモード(スクリプト値)の英語名(レポート用)。
+        static func blendModeName(scriptingValue: Int) -> String {
+            switch scriptingValue {
+            case 0: return "Color"; case 1: return "Color Burn"; case 2: return "Color Dodge"
+            case 3: return "Darken"; case 4: return "Darker Color"; case 5: return "Difference"
+            case 6: return "Dissolve"; case 7: return "Exclusion"; case 8: return "Hard Light"
+            case 9: return "Hard Mix"; case 10: return "Hue"; case 11: return "Lighten"
+            case 12: return "Lighter Color"; case 13: return "Linear Burn"; case 14: return "Linear Dodge (Add)"
+            case 15: return "Linear Light"; case 16: return "Luminosity"; case 17: return "Multiply"
+            case 18: return "Normal"; case 19: return "Overlay"; case 20: return "Pin Light"
+            case 21: return "Saturation"; case 22: return "Screen"; case 23: return "Soft Light"
+            case 24: return "Vivid Light"; case 25: return "Subtract"; case 26: return "Divide"
+            default: return "値 \(scriptingValue)"
+            }
+        }
+
         func paramFloat(_ param: Node) -> (value: Double, animated: Bool)? {
             let (fields, animated) = paramStaticFields(param)
             guard let first = fields.first, let v = Double(first) else { return nil }
@@ -717,12 +773,27 @@ public enum PrprojImporter {
                         if o != 1 { clip.opacity = o }
                         noteAnimated("不透明度", v.animated)
                     }
-                    for p in params where (p.str("Name") ?? "").lowercased() == "blend mode" {
-                        let (fields, _) = paramStaticFields(p)
-                        if let first = fields.first, let mode = Int(first), mode != 18 {
+                    // ブレンドモード: 同名パラメータが2つあり、ParameterID 2 がスクリプト値(0〜27)、
+                    // ParameterID 3 がメニュー位置(0〜31)。スクリプト値を優先する。
+                    // 値表は公開された形式資料(fileformats.org の prproj 形式ノート)による。
+                    let blendParams = params.filter { ($0.str("Name") ?? "").lowercased() == "blend mode" }
+                    let blendParam = blendParams.first { ticks($0, "ParameterID") == 2 }
+                        ?? blendParams.first { ticks($0, "ParameterID") == 3 }
+                        ?? blendParams.first
+                    if let p = blendParam, let first = paramStaticFields(p).fields.first, let raw = Int(first) {
+                        let scripting = ticks(p, "ParameterID") == 3 ? Self.blendScriptingValue(menuPosition: raw) : raw
+                        if let scripting {
+                            if let mode = Self.clipBlendMode(scriptingValue: scripting) {
+                                clip.blendMode = mode
+                            } else if scripting != 18 {
+                                report.unsupported.append(Unsupported(
+                                    element: "VideoComponentParam", label: label,
+                                    reason: "ブレンドモード「\(Self.blendModeName(scriptingValue: scripting))」は MovieCut に対応するモードが無いため、通常として読み込みました"))
+                            }
+                        } else {
                             report.unsupported.append(Unsupported(
                                 element: "VideoComponentParam", label: label,
-                                reason: "ブレンドモード(値 \(mode))は読み込んでいません"))
+                                reason: "ブレンドモード(値 \(raw))は読み込んでいません"))
                         }
                     }
                 case _ where matchName.hasPrefix("Internal Volume"):

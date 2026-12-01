@@ -876,4 +876,234 @@ final class PrprojImportTests: XCTestCase {
         XCTAssertEqual(p.markers[1].time, 3, accuracy: 0.0001)
         XCTAssertEqual(p.markers[2].time, 11, accuracy: 0.0001)
     }
+
+    // MARK: フィクスチャ D(ブレンドモード)
+
+    /// 3クリップ: (1) スクリプト値17+メニュー位置4(どちらも Multiply)、
+    /// (2) メニュー位置10だけ(Screen)、(3) スクリプト値4(Darker Color、対応なし)。
+    private let fixtureD = #"""
+    <?xml version="1.0" encoding="UTF-8" ?>
+    <PremiereData Version="3">
+        <Project ObjectRef="1"/>
+        <Project ObjectID="1" ClassID="62ad66dd-0dcd-42da-a660-6d8fbde94876" Version="42">
+            <RootProjectItem ObjectURef="root-1"/>
+        </Project>
+        <Sequence ObjectUID="seq-d" Version="11">
+            <TrackGroups Version="1">
+                <TrackGroup Version="1" Index="0">
+                    <First>228cda18-3625-4d2d-951e-348879e4ed93</First>
+                    <Second ObjectRef="10"/>
+                </TrackGroup>
+            </TrackGroups>
+            <Name>ブレンド確認</Name>
+        </Sequence>
+        <VideoTrackGroup ObjectID="10" Version="13">
+            <TrackGroup Version="1">
+                <Tracks Version="1">
+                    <Track Index="0" ObjectURef="track-d1"/>
+                </Tracks>
+                <FrameRate>10160640000</FrameRate>
+            </TrackGroup>
+            <FrameRect>0,0,1920,1080</FrameRect>
+        </VideoTrackGroup>
+        <VideoClipTrack ObjectUID="track-d1" Version="1">
+            <ClipTrack Version="2">
+                <Track Version="3">
+                    <IsLocked>false</IsLocked>
+                    <IsMuted>false</IsMuted>
+                </Track>
+                <ClipItems Version="3">
+                    <TrackItems Version="1">
+                        <TrackItem Index="0" ObjectRef="100"/>
+                        <TrackItem Index="1" ObjectRef="101"/>
+                        <TrackItem Index="2" ObjectRef="102"/>
+                    </TrackItems>
+                </ClipItems>
+            </ClipTrack>
+        </VideoClipTrack>
+        <VideoClipTrackItem ObjectID="100" Version="6">
+            <ClipTrackItem Version="8">
+                <ComponentOwner Version="1">
+                    <Components ObjectRef="500"/>
+                </ComponentOwner>
+                <TrackItem Version="3">
+                    <Start>0</Start>
+                    <End>508032000000</End>
+                </TrackItem>
+                <SubClip ObjectRef="400"/>
+            </ClipTrackItem>
+        </VideoClipTrackItem>
+        <VideoClipTrackItem ObjectID="101" Version="6">
+            <ClipTrackItem Version="8">
+                <ComponentOwner Version="1">
+                    <Components ObjectRef="501"/>
+                </ComponentOwner>
+                <TrackItem Version="3">
+                    <Start>508032000000</Start>
+                    <End>1016064000000</End>
+                </TrackItem>
+                <SubClip ObjectRef="401"/>
+            </ClipTrackItem>
+        </VideoClipTrackItem>
+        <VideoClipTrackItem ObjectID="102" Version="6">
+            <ClipTrackItem Version="8">
+                <ComponentOwner Version="1">
+                    <Components ObjectRef="502"/>
+                </ComponentOwner>
+                <TrackItem Version="3">
+                    <Start>1016064000000</Start>
+                    <End>1524096000000</End>
+                </TrackItem>
+                <SubClip ObjectRef="402"/>
+            </ClipTrackItem>
+        </VideoClipTrackItem>
+        <SubClip ObjectID="400" Version="5">
+            <Clip ObjectRef="600"/>
+            <MasterClip ObjectURef="mc-d"/>
+            <Name>clipD.mp4</Name>
+        </SubClip>
+        <SubClip ObjectID="401" Version="5">
+            <Clip ObjectRef="601"/>
+            <MasterClip ObjectURef="mc-d"/>
+            <Name>clipD.mp4</Name>
+        </SubClip>
+        <SubClip ObjectID="402" Version="5">
+            <Clip ObjectRef="602"/>
+            <MasterClip ObjectURef="mc-d"/>
+            <Name>clipD.mp4</Name>
+        </SubClip>
+        <MasterClip ObjectUID="mc-d" Version="11">
+            <Clips Version="1">
+                <Clip Index="0" ObjectRef="600"/>
+            </Clips>
+            <Name>clipD.mp4</Name>
+        </MasterClip>
+        <VideoClip ObjectID="600" Version="11">
+            <Clip Version="18">
+                <Source ObjectRef="700"/>
+                <InPoint>0</InPoint>
+                <OutPoint>508032000000</OutPoint>
+            </Clip>
+        </VideoClip>
+        <VideoClip ObjectID="601" Version="11">
+            <Clip Version="18">
+                <Source ObjectRef="700"/>
+                <InPoint>0</InPoint>
+                <OutPoint>508032000000</OutPoint>
+            </Clip>
+        </VideoClip>
+        <VideoClip ObjectID="602" Version="11">
+            <Clip Version="18">
+                <Source ObjectRef="700"/>
+                <InPoint>0</InPoint>
+                <OutPoint>508032000000</OutPoint>
+            </Clip>
+        </VideoClip>
+        <VideoMediaSource ObjectID="700" Version="2">
+            <MediaSource Version="4">
+                <Media ObjectURef="media-d"/>
+            </MediaSource>
+            <OriginalDuration>15240960000000</OriginalDuration>
+        </VideoMediaSource>
+        <Media ObjectUID="media-d" Version="28">
+            <VideoStream ObjectRef="800"/>
+            <FilePath>/media/clipD.mp4</FilePath>
+            <Title>clipD.mp4</Title>
+        </Media>
+        <VideoStream ObjectID="800" Version="19">
+            <FrameRate>10160640000</FrameRate>
+            <Duration>15240960000000</Duration>
+            <FrameRect>0,0,1920,1080</FrameRect>
+        </VideoStream>
+        <VideoComponentChain ObjectID="500" Version="3">
+            <ComponentChain Version="3">
+                <Components Version="1">
+                    <Component Index="0" ObjectRef="510"/>
+                </Components>
+            </ComponentChain>
+        </VideoComponentChain>
+        <VideoComponentChain ObjectID="501" Version="3">
+            <ComponentChain Version="3">
+                <Components Version="1">
+                    <Component Index="0" ObjectRef="511"/>
+                </Components>
+            </ComponentChain>
+        </VideoComponentChain>
+        <VideoComponentChain ObjectID="502" Version="3">
+            <ComponentChain Version="3">
+                <Components Version="1">
+                    <Component Index="0" ObjectRef="512"/>
+                </Components>
+            </ComponentChain>
+        </VideoComponentChain>
+        <VideoFilterComponent ObjectID="510" Version="9">
+            <Component Version="6">
+                <Params Version="1">
+                    <Param Index="0" ObjectRef="520"/>
+                    <Param Index="1" ObjectRef="521"/>
+                    <Param Index="2" ObjectRef="522"/>
+                </Params>
+                <DisplayName>Opacity</DisplayName>
+                <Intrinsic>true</Intrinsic>
+            </Component>
+            <MatchName>AE.ADBE Opacity</MatchName>
+        </VideoFilterComponent>
+        <VideoFilterComponent ObjectID="511" Version="9">
+            <Component Version="6">
+                <Params Version="1">
+                    <Param Index="0" ObjectRef="523"/>
+                </Params>
+                <DisplayName>Opacity</DisplayName>
+                <Intrinsic>true</Intrinsic>
+            </Component>
+            <MatchName>AE.ADBE Opacity</MatchName>
+        </VideoFilterComponent>
+        <VideoFilterComponent ObjectID="512" Version="9">
+            <Component Version="6">
+                <Params Version="1">
+                    <Param Index="0" ObjectRef="524"/>
+                </Params>
+                <DisplayName>Opacity</DisplayName>
+                <Intrinsic>true</Intrinsic>
+            </Component>
+            <MatchName>AE.ADBE Opacity</MatchName>
+        </VideoFilterComponent>
+        <VideoComponentParam ObjectID="520" Version="9">
+            <ParameterID>1</ParameterID>
+            <Name>Opacity</Name>
+            <StartKeyframe>-91445760000000000,100.,0,0,0,0,0,0</StartKeyframe>
+        </VideoComponentParam>
+        <VideoComponentParam ObjectID="521" Version="9">
+            <ParameterID>2</ParameterID>
+            <Name>Blend Mode</Name>
+            <StartKeyframe>-91445760000000000,17,0,0,0,0,0,0</StartKeyframe>
+        </VideoComponentParam>
+        <VideoComponentParam ObjectID="522" Version="9">
+            <ParameterID>3</ParameterID>
+            <Name>Blend Mode</Name>
+            <StartKeyframe>-91445760000000000,4,0,0,0,0,0,0</StartKeyframe>
+        </VideoComponentParam>
+        <VideoComponentParam ObjectID="523" Version="9">
+            <ParameterID>3</ParameterID>
+            <Name>Blend Mode</Name>
+            <StartKeyframe>-91445760000000000,10,0,0,0,0,0,0</StartKeyframe>
+        </VideoComponentParam>
+        <VideoComponentParam ObjectID="524" Version="9">
+            <ParameterID>2</ParameterID>
+            <Name>Blend Mode</Name>
+            <StartKeyframe>-91445760000000000,4,0,0,0,0,0,0</StartKeyframe>
+        </VideoComponentParam>
+    </PremiereData>
+    """#
+
+    func testBlendModesAreMapped() throws {
+        let out = try PrprojImporter.parse(data: Data(fixtureD.utf8))
+        let clips = out.project.tracks[0].clips
+        XCTAssertEqual(clips.count, 3)
+        XCTAssertEqual(clips[0].blendMode, .multiply, "スクリプト値17は乗算")
+        XCTAssertEqual(clips[1].blendMode, .screen, "メニュー位置10はスクリーン")
+        XCTAssertNil(clips[2].blendMode, "Darker Color は対応が無いため通常")
+        XCTAssertTrue(out.report.unsupported.contains { $0.reason.contains("Darker Color") },
+                      "対応の無いモードは名前つきでレポートに残る")
+    }
 }
