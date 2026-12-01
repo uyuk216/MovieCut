@@ -42,6 +42,8 @@ public struct Project: Codable, Equatable {
     public var tracks: [Track] = Track.defaultLayers()
     /// ミキサーのバス(サブミックス)の一覧。空は書かない。
     public var mixerBuses: [MixerBus] = []
+    /// 色管理のプロジェクト全体設定(既定の入力色空間など)。既定どおりは書かない。
+    public var colorSettings: ProjectColorSettings = .init()
     /// タイムライン上のマーカー(M7)。空のときはファイルに書かない。
     public var markers: [Marker] = []
     /// レビューコメント(タイムコード付きの指摘)。空のときはファイルに書かない(使っていないプロジェクトは従来と完全一致)。定義は ReviewComments.swift。
@@ -110,7 +112,7 @@ public struct Project: Codable, Equatable {
     /// B-1(案B): 読み込み時に退避した既知キーの記録(ファイルには書かない。等しさにも入れない)
     public var salvageTracker = ExtraSalvageTracker()
 
-    static let knownKeys: Set<String> = ["formatVersion", "scriptText", "width", "height", "fps", "bg", "codec", "container", "voicevoxUrl", "aquestalkCommand", "characters", "tracks", "mixerBuses", "markers", "reviewComments", "rangeIn", "rangeOut", "mediaHints", "mediaFingerprints", "proxyLinks", "proxyAssets", "mediaPool", "mediaMetadata", "smartCollections", "targetTrackId", "multicams", "tachies", "readingDictionary", "subtitleY", "scenes", "camera", "transcriptScripts"]
+    static let knownKeys: Set<String> = ["formatVersion", "scriptText", "width", "height", "fps", "bg", "codec", "container", "voicevoxUrl", "aquestalkCommand", "characters", "tracks", "mixerBuses", "colorSettings", "markers", "reviewComments", "rangeIn", "rangeOut", "mediaHints", "mediaFingerprints", "proxyLinks", "proxyAssets", "mediaPool", "mediaMetadata", "smartCollections", "targetTrackId", "multicams", "tachies", "readingDictionary", "subtitleY", "scenes", "camera", "transcriptScripts"]
 
     public init() {}
 
@@ -131,6 +133,8 @@ public struct Project: Codable, Equatable {
         if let v: [Character] = l.value("characters"), !v.isEmpty { characters = v }
         if let v: [Track] = l.value("tracks"), !v.isEmpty { tracks = v }
         mixerBuses = l.value("mixerBuses") ?? []
+        let decodedColorSettings: ProjectColorSettings? = l.value("colorSettings")
+        colorSettings = decodedColorSettings ?? .init()
         markers = l.value("markers") ?? []
         reviewComments = l.value("reviewComments") ?? []
         rangeIn = l.value("rangeIn"); rangeOut = l.value("rangeOut")
@@ -171,6 +175,8 @@ public struct Project: Codable, Equatable {
         if proxyAssets.isEmpty, let raw: JSONValue = l.value("proxyAssets"), raw != .object([:]) { extra["proxyAssets"] = raw }
         if mediaPool.isEmpty, let raw: JSONValue = l.value("mediaPool"), raw != .array([]) { extra["mediaPool"] = raw }
         if mixerBuses.isEmpty, let raw: JSONValue = l.value("mixerBuses"), raw != .array([]) { extra["mixerBuses"] = raw }
+        // colorSettings は読めなかったときだけ退避する(読めたものに未知のキーが入っていても、構造体側の extra が保つ)
+        if decodedColorSettings == nil, let raw: JSONValue = l.value("colorSettings"), raw != .object([:]) { extra["colorSettings"] = raw }
         if markers.isEmpty, let raw: JSONValue = l.value("markers"), raw != .array([]) { extra["markers"] = raw }
         if rangeIn == nil, let raw: JSONValue = l.value("rangeIn"), raw != .null { extra["rangeIn"] = raw }
         if rangeOut == nil, let raw: JSONValue = l.value("rangeOut"), raw != .null { extra["rangeOut"] = raw }
@@ -195,6 +201,7 @@ public struct Project: Codable, Equatable {
         try c.encode(characters, forKey: AnyKey("characters"))
         try c.encode(tracks, forKey: AnyKey("tracks"))
         if !mixerBuses.isEmpty { try c.encode(mixerBuses, forKey: AnyKey("mixerBuses")) }
+        if !colorSettings.isDefault { try c.encode(colorSettings, forKey: AnyKey("colorSettings")) }
         if !markers.isEmpty { try c.encode(markers, forKey: AnyKey("markers")) }
         if !reviewComments.isEmpty { try c.encode(reviewComments, forKey: AnyKey("reviewComments")) }
         try c.encodeIfPresent(rangeIn, forKey: AnyKey("rangeIn"))
@@ -386,12 +393,16 @@ public struct Track: Codable, Equatable, Identifiable {
     public var outputBusId: String? = nil
     /// ミキサーのバス: このレイヤーからバスへのセンド(出力先とは別に送る)。空は書かない。
     public var busSends: [BusSend] = []
+    /// トラックミキサーのエフェクト: レイヤーの音をまとめたあとにかける AudioFx。未設定は書かない。
+    public var trackFx: AudioFx? = nil
+    /// トラックミキサーのオートメーション: プロジェクト時刻基準のキーフレーム(キー "volume" / "pan")。空は書かない。
+    public var trackAutomation: [String: [Keyframe]] = []
     public var clips: [Clip] = []
     public var extra: [String: JSONValue] = [:]
     /// B-1(案B): 読み込み時に退避した既知キーの記録(ファイルには書かない。等しさにも入れない)
     public var salvageTracker = ExtraSalvageTracker()
 
-    static let knownKeys: Set<String> = ["id", "name", "hidden", "muted", "locked", "solo", "height", "volume", "pan", "clips", "syncLock", "language", "outputBus", "busSends"]
+    static let knownKeys: Set<String> = ["id", "name", "hidden", "muted", "locked", "solo", "height", "volume", "pan", "clips", "syncLock", "language", "outputBus", "busSends", "trackFx", "trackAutomation"]
 
     public init() {}
     public init(name: String) { self.name = name }
@@ -432,10 +443,12 @@ public struct Track: Codable, Equatable, Identifiable {
         language = l.string("language")
         outputBusId = l.string("outputBus")
         busSends = l.value("busSends") ?? []
+        trackFx = l.value("trackFx")
+        trackAutomation = (l.value("trackAutomation") ?? [:]).filter { !$0.value.isEmpty }
         clips = l.value("clips") ?? []
         extra = l.extra()
         // 型が違って読めなかった A6・トラックミキサーの項目は、捨てずにそのまま書き戻す
-        for (key, ok) in [("hidden", hidden != nil), ("muted", muted != nil), ("locked", locked != nil), ("solo", solo != nil), ("height", height != nil), ("volume", volume != nil), ("pan", pan != nil), ("syncLock", syncLock != nil), ("language", language != nil), ("outputBus", outputBusId != nil), ("busSends", !busSends.isEmpty)] where !ok {
+        for (key, ok) in [("hidden", hidden != nil), ("muted", muted != nil), ("locked", locked != nil), ("solo", solo != nil), ("height", height != nil), ("volume", volume != nil), ("pan", pan != nil), ("syncLock", syncLock != nil), ("language", language != nil), ("outputBus", outputBusId != nil), ("busSends", !busSends.isEmpty), ("trackFx", trackFx != nil), ("trackAutomation", !trackAutomation.isEmpty)] where !ok {
             if let raw: JSONValue = l.value(key) { extra[key] = raw }
         }
         salvageTracker.salvagedKeys = Set(extra.keys).intersection(Self.knownKeys)
@@ -457,6 +470,9 @@ public struct Track: Codable, Equatable, Identifiable {
         try c.encodeIfPresent(language, forKey: AnyKey("language"))
         try c.encodeIfPresent(outputBusId, forKey: AnyKey("outputBus"))
         if !busSends.isEmpty { try c.encode(busSends, forKey: AnyKey("busSends")) }
+        try c.encodeIfPresent(trackFx, forKey: AnyKey("trackFx"))
+        let ta = trackAutomation.filter { !$0.value.isEmpty }
+        if !ta.isEmpty { try c.encode(ta, forKey: AnyKey("trackAutomation")) }
         try c.encode(clips, forKey: AnyKey("clips"))
     }
 }
@@ -540,6 +556,8 @@ public struct Clip: Codable, Equatable, Identifiable {
     /// キーフレーム: 項目名("x" "y" "scale" "rotation" "opacity" "blur" / ぼかし範囲は "x" "y" "w" "h" "strength")→ キー列。
     /// 空のときはファイルに書かない。時刻はクリップの頭からの秒。
     public var keyframes: [String: [Keyframe]] = [:]
+    /// ショットマッチ: 前／次のショットの色に寄せる設定。未設定は書かない。
+    public var shotMatch: ShotMatchSettings? = nil
     /// 映像のトランジション(画像・動画・文字)。頭(in)と終わり(out)。無いときはファイルに書かない。
     public var transitionIn: Transition? = nil
     public var transitionOut: Transition? = nil
@@ -660,7 +678,7 @@ public struct Clip: Codable, Equatable, Identifiable {
     /// B-1(案B): 読み込み時に退避した既知キーの記録(ファイルには書かない。等しさにも入れない)
     public var salvageTracker = ExtraSalvageTracker()
 
-    static let knownKeys: Set<String> = ["id", "type", "voicevoxAccent", "subtitleText", "tachieId", "mouthDrive", "speakingOnly", "followsProjectEnd", "playsAnimation", "start", "duration", "offset", "src", "srcDuration", "x", "y", "scale", "opacity", "volume", "blur", "text", "fontSize", "color", "outline", "font", "charId", "subtitle", "w", "h", "strength", "shape", "blurMode", "bokehShape", "mosaicSize", "rotation", "flipH", "flipV", "crop", "keyframes", "transitionIn", "transitionOut", "effects", "fadeIn", "fadeOut", "fadeCurve", "speed", "reverse", "keepPitch", "rampKeepPitch", "freeze", "speedRamp", "frameBlend", "frameFlow", "audioFx", "pan", "channelMode", "textStyle", "textAnim", "bubble", "counter", "valueRef", "duck", "visualizer", "stabilize", "stabilizeRoll", "tracks", "sceneId", "mask", "meshWarp", "puppetWarp", "blendMode", "group", "ruby", "charDecor", "figure", "note", "locked", "muted", "disabled", "treatAsVoice", "audioCategory", "tracking", "objectMask", "hslMask", "inputColorSpace", "gradeNodes"]
+    static let knownKeys: Set<String> = ["id", "type", "voicevoxAccent", "subtitleText", "tachieId", "mouthDrive", "speakingOnly", "followsProjectEnd", "playsAnimation", "start", "duration", "offset", "src", "srcDuration", "x", "y", "scale", "opacity", "volume", "blur", "text", "fontSize", "color", "outline", "font", "charId", "subtitle", "w", "h", "strength", "shape", "blurMode", "bokehShape", "mosaicSize", "rotation", "flipH", "flipV", "crop", "keyframes", "transitionIn", "transitionOut", "effects", "fadeIn", "fadeOut", "fadeCurve", "speed", "reverse", "keepPitch", "rampKeepPitch", "freeze", "speedRamp", "frameBlend", "frameFlow", "audioFx", "pan", "channelMode", "textStyle", "textAnim", "bubble", "counter", "valueRef", "duck", "visualizer", "stabilize", "stabilizeRoll", "tracks", "sceneId", "mask", "meshWarp", "puppetWarp", "blendMode", "group", "ruby", "charDecor", "figure", "note", "locked", "muted", "disabled", "treatAsVoice", "audioCategory", "tracking", "objectMask", "hslMask", "inputColorSpace", "gradeNodes", "shotMatch"]
 
     public init() {}
 
@@ -968,6 +986,14 @@ public struct Clip: Codable, Equatable, Identifiable {
                 extra["keyframes"] = raw
             }
         }
+        // 読めなかったショットマッチ設定も捨てずに、そのまま書き戻す
+        if let raw: JSONValue = l.value("shotMatch") {
+            if let sm: ShotMatchSettings = l.value("shotMatch") {
+                shotMatch = sm
+            } else {
+                extra["shotMatch"] = raw
+            }
+        }
         // B-1(案B): 退避した既知キーを記録する(charDecor は要素単位の退避が別経路のため除く)
         salvageTracker.salvagedKeys = Set(extra.keys).intersection(Self.knownKeys).subtracting(["charDecor"])
     }
@@ -1008,6 +1034,7 @@ public struct Clip: Codable, Equatable, Identifiable {
         try c.encodeIfPresent(crop, forKey: AnyKey("crop"))
         let ks = keyframes.filter { !$0.value.isEmpty }
         if !ks.isEmpty { try c.encode(ks, forKey: AnyKey("keyframes")) }
+        try c.encodeIfPresent(shotMatch, forKey: AnyKey("shotMatch"))
         try c.encodeIfPresent(transitionIn, forKey: AnyKey("transitionIn"))
         try c.encodeIfPresent(transitionOut, forKey: AnyKey("transitionOut"))
         if !effects.isEmpty { try c.encode(effects, forKey: AnyKey("effects")) }
