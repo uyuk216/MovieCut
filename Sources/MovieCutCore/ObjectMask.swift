@@ -289,37 +289,9 @@ public enum ObjectMaskImage {
         return ctx.makeImage() ?? image
     }
 
-    /// マスク画像(白 = 前景)の白い画素の外接矩形(画像に対する割合・左上原点)。
+    /// マスク画像(白 = 前景)の白い画素の外接矩形(画像に対する割合・左上原点)。表示どおりの向きで測る。
     /// 閾値以上の画素が無ければ nil。グレースケールへ描き直して走査する。
-    public static func boundingRect(ofMask image: CGImage, threshold: UInt8 = 127) -> TrackRect? {
-        let w = image.width, h = image.height
-        guard w > 0, h > 0 else { return nil }
-        var px = [UInt8](repeating: 0, count: w * h)
-        guard let ctx = CGContext(data: &px, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w,
-                                  space: CGColorSpaceCreateDeviceGray(),
-                                  bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return nil }
-        // バッファの 1 行目が画像の上端になるよう上下を反転して描く
-        ctx.translateBy(x: 0, y: CGFloat(h))
-        ctx.scaleBy(x: 1, y: -1)
-        ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
-        var minX = w, minY = h, maxX = -1, maxY = -1
-        for y in 0..<h {
-            let row = y * w
-            for x in 0..<w where px[row + x] > threshold {
-                if x < minX { minX = x }
-                if x > maxX { maxX = x }
-                if y < minY { minY = y }
-                if y > maxY { maxY = y }
-            }
-        }
-        guard maxX >= 0 else { return nil }
-        return TrackRect(x: Double(minX) / Double(w), y: Double(minY) / Double(h),
-                         w: Double(maxX - minX + 1) / Double(w), h: Double(maxY - minY + 1) / Double(h))
-    }
-
-    /// `boundingRect(ofMask:)` の上下を正しくした版: 表示どおりの画像の白い画素の外接矩形(左上原点)。
-    /// 既存の `boundingRect(ofMask:)` はバッファの 1 行目を画像の下端として読むため、上下が逆の画像で
-    /// 正しく測れる(既存テストの画像がその前提で作られている)。実写の Vision マスクを測るのはこちら。
+    /// (旧 `boundingRect(ofMask:)` は上下反転して読むため上下逆の矩形を返していた。呼び出しが無くなったので削除した)
     public static func boundingRectUpright(ofMask image: CGImage, threshold: UInt8 = 127) -> TrackRect? {
         let w = image.width, h = image.height
         guard w > 0, h > 0 else { return nil }

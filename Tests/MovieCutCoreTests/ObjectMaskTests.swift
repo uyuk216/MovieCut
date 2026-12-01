@@ -22,12 +22,8 @@ final class ObjectMaskTests: XCTestCase {
         }
         let ctx = CGContext(data: &px, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w,
                             space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)!
-        // バッファの 1 行目が上端になるよう反転して描いた画像 = 表示どおりの画像にする
-        let flipped = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
-                                space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)!
-        flipped.translateBy(x: 0, y: CGFloat(h)); flipped.scaleBy(x: 1, y: -1)
-        flipped.draw(ctx.makeImage()!, in: CGRect(x: 0, y: 0, width: w, height: h))
-        return flipped.makeImage()!
+        // バッファの 1 行目 = 画像の上端(CGImage の標準の向き)。表示どおりの画像になる
+        return ctx.makeImage()!
     }
 
     /// CGImage を RGBA バッファへ読み、左上原点 (x, y) の画素 [R,G,B,A] を返す関数を作る。
@@ -36,8 +32,7 @@ final class ObjectMaskTests: XCTestCase {
         var d = [UInt8](repeating: 0, count: w * h * 4)
         let c = CGContext(data: &d, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
                           space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
-        c.translateBy(x: 0, y: CGFloat(h)); c.scaleBy(x: 1, y: -1)
-        c.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+        c.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))   // 反転しない: バッファの 1 行目 = 画像の上端
         return { x, y in let i = (y * w + x) * 4; return [Int(d[i]), Int(d[i + 1]), Int(d[i + 2]), Int(d[i + 3])] }
     }
 
@@ -176,15 +171,29 @@ final class ObjectMaskTests: XCTestCase {
 
     // MARK: マスク画像
 
-    func testBoundingRectUsesTopLeftOrigin() {
+    func testBoundingRectUprightUsesTopLeftOrigin() {
         // 左上のブロック(左上原点で x 10..<40, y 5..<25)
         let img = grayImage(w: 100, h: 100, white: CGRect(x: 10, y: 5, width: 30, height: 20))
-        let r = ObjectMaskImage.boundingRect(ofMask: img)
+        let r = ObjectMaskImage.boundingRectUpright(ofMask: img)
         XCTAssertEqual(r?.x ?? -1, 0.10, accuracy: 0.011)
         XCTAssertEqual(r?.y ?? -1, 0.05, accuracy: 0.011)
         XCTAssertEqual(r?.w ?? -1, 0.30, accuracy: 0.011)
         XCTAssertEqual(r?.h ?? -1, 0.20, accuracy: 0.011)
-        XCTAssertNil(ObjectMaskImage.boundingRect(ofMask: grayImage(w: 20, h: 20, white: nil)), "白が無ければ nil")
+        XCTAssertNil(ObjectMaskImage.boundingRectUpright(ofMask: grayImage(w: 20, h: 20, white: nil)), "白が無ければ nil")
+    }
+
+    /// A-7 回帰: 下寄り・上寄りのブロックで上下が逆にならない(前景インスタンス検出が使う向き)
+    func testBoundingRectUprightKeepsVerticalOrientation() {
+        let bottom = ObjectMaskImage.boundingRectUpright(ofMask: grayImage(w: 100, h: 100, white: CGRect(x: 60, y: 70, width: 20, height: 25)))
+        XCTAssertEqual(bottom?.y ?? -1, 0.70, accuracy: 0.011, "下寄りの対象は y が大きい")
+        XCTAssertEqual(bottom?.h ?? -1, 0.25, accuracy: 0.011)
+        XCTAssertEqual(bottom?.x ?? -1, 0.60, accuracy: 0.011)
+        let top = ObjectMaskImage.boundingRectUpright(ofMask: grayImage(w: 100, h: 100, white: CGRect(x: 60, y: 5, width: 20, height: 10)))
+        XCTAssertEqual(top?.y ?? -1, 0.05, accuracy: 0.011, "上寄りの対象は y が小さい")
+        // 同じマスクを pickInstance に通すと、画面上の位置の対象が選ばれる
+        let rects = [bottom!, top!]
+        XCTAssertEqual(ObjectMaskPropagation.pickInstance(at: CGPoint(x: 0.7, y: 0.8), instances: rects), 0)
+        XCTAssertEqual(ObjectMaskPropagation.pickInstance(at: CGPoint(x: 0.7, y: 0.1), instances: rects), 1)
     }
 
     func testPNGRoundTripAndDownscale() throws {
@@ -192,7 +201,7 @@ final class ObjectMaskTests: XCTestCase {
         let b64 = try XCTUnwrap(ObjectMaskImage.pngBase64(of: img))
         let back = try XCTUnwrap(ObjectMaskImage.image(fromBase64: b64))
         XCTAssertEqual(back.width, 100); XCTAssertEqual(back.height, 80)
-        let r = ObjectMaskImage.boundingRect(ofMask: back)
+        let r = ObjectMaskImage.boundingRectUpright(ofMask: back)
         XCTAssertEqual(r?.w ?? -1, 0.5, accuracy: 0.02, "PNG 往復で輪郭の外接矩形が保たれる")
 
         let big = grayImage(w: 800, h: 400, white: CGRect(x: 0, y: 0, width: 800, height: 400))

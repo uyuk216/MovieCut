@@ -105,7 +105,7 @@ public struct VisionForegroundInstanceDetector: ForegroundInstanceDetecting {
             let buffer = try result.generateScaledMaskForImage(forInstances: [index], from: handler)
             let ci = CIImage(cvPixelBuffer: buffer)
             guard let cg = ctx.createCGImage(ci, from: ci.extent),
-                  let rect = ObjectMaskImage.boundingRect(ofMask: cg) else { continue }
+                  let rect = ObjectMaskImage.boundingRectUpright(ofMask: cg) else { continue }
             out.append(ForegroundInstance(rect: rect, mask: cg))
         }
         return out
