@@ -341,6 +341,23 @@ final class Wave3AudioParamTests: XCTestCase {
         XCTAssertEqual(deEss(x, .init()), deEss(x, .init()))
     }
 
+    /// 第3波修正 項目3: 片側だけ歯擦音があっても、反対側も同じ低減を受ける(包絡は左右の大きい方で共有)。
+    func testDeEsserLinksChannelsWhenOnlyOneSideIsSibilant() {
+        let d = AudioFx.DeEsser()
+        let loud = sine(7000, amp: 0.5), quiet = sine(7000, amp: 0.005)
+        // 反対側(R)だけで処理したときの低減(しきい値未満なので変わらないはず)
+        let alone = deEss(quiet, d)
+        XCTAssertEqual(amplitude(alone, at: 7000), amplitude(quiet, at: 7000), accuracy: amplitude(quiet, at: 7000) * 0.02)
+        let p = DeEsserProcessor(d, sr: sr)
+        var l = loud, r = quiet
+        l.withUnsafeMutableBufferPointer { lp in r.withUnsafeMutableBufferPointer { rp in p.process(lp.baseAddress!, rp.baseAddress!, lp.count) } }
+        let ratioL = amplitude(l, at: 7000) / amplitude(loud, at: 7000)
+        let ratioR = amplitude(r, at: 7000) / amplitude(quiet, at: 7000)
+        XCTAssertLessThan(ratioL, 0.8)
+        XCTAssertLessThan(ratioR, 0.8, "L の歯擦音で R も同じだけ下がる")
+        XCTAssertEqual(ratioR, ratioL, accuracy: 0.05)
+    }
+
     /// 新しいキーが無い拡張エフェクト JSON は従来どおり(deEsser は無し・書かない)。入れると往復し、再生用の鍵が変わる。
     func testDeEsserStorageIsBackwardCompatible() throws {
         let old: AudioFx.Extended = try decode(#"{"equalizer":{"g250":3},"echo":{"time":0.4}}"#)
