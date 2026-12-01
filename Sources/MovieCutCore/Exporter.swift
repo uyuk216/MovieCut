@@ -239,6 +239,17 @@ public final class Exporter {
             AVVideoMaxKeyFrameIntervalKey: max(1, Int((2 * fpsValue).rounded())),
         ]
         if !isHEVC { props[AVVideoProfileLevelKey] = AVVideoProfileLevelH264HighAutoLevel }
+        // HDR 書き出し(第7波 配線。HEVC のみ・部分実装: SDR の作業結果を BT.2020 の PQ/HLG 10bit の器に入れる)
+        let hdrSettings = project.hdrOutput
+        let hdrProblems = hdrSettings.isHdr ? hdrSettings.problems() : []
+        let hdrConverter: HdrFrameConverter? = (hdrSettings.isHdr && isHEVC && !isProRes && hdrProblems.isEmpty)
+            ? HdrFrameConverter(transfer: hdrSettings.transfer, peakNits: hdrSettings.peakNitsOrDefault) : nil
+        if hdrSettings.isHdr, hdrConverter == nil {
+            // 黙って SDR に落とさず、理由を記録する
+            let why = !hdrProblems.isEmpty ? hdrProblems.joined(separator: " / ") : "HDR 書き出しは HEVC(H.265)のみ対応のため"
+            FileHandle.standardError.write(Data("HDR 設定を適用せず SDR で書き出します: \(why)\n".utf8))
+        }
+        if hdrConverter != nil { props[AVVideoProfileLevelKey] = kVTProfileLevel_HEVC_Main10_AutoLevel as String }
         // ProRes はビットレート・キーフレームの指定が無い(フレームごとに独立した圧縮)。4444 は背景が透明なら透明も残る
         let codecType: AVVideoCodecType = isProRes ? Self.proResCodecType(for: plan.codec) : (isHEVC ? .hevc : .h264)
         var vSettings: [String: Any] = [
@@ -247,7 +258,11 @@ public final class Exporter {
             AVVideoHeightKey: eh,
             AVVideoCompressionPropertiesKey: props,
             // sRGB の絵を BT.709 として記録する
-            AVVideoColorPropertiesKey: [
+            AVVideoColorPropertiesKey: hdrConverter.map { c -> [String: Any] in [
+                AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_2020,
+                AVVideoTransferFunctionKey: c.transfer == .pq ? AVVideoTransferFunction_SMPTE_ST_2084_PQ : AVVideoTransferFunction_ITU_R_2100_HLG,
+                AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_2020,
+            ] } ?? [
                 AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2,
                 AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2,
                 AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2,
@@ -259,7 +274,7 @@ public final class Exporter {
         // トラックの時間の目盛りをコマの長さの整数倍にする(既定の 1/600 だと 29.97 などの時刻が丸められて、コマの間隔がそろわない)
         vInput.mediaTimeScale = CMTimeScale(rate.num * max(1, (600 + rate.num - 1) / rate.num))
         nonisolated(unsafe) let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: vInput, sourcePixelBufferAttributes: [
-            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+            kCVPixelBufferPixelFormatTypeKey as String: hdrConverter != nil ? kCVPixelFormatType_ARGB2101010LEPacked : kCVPixelFormatType_32BGRA,
             kCVPixelBufferWidthKey as String: ew,
             kCVPixelBufferHeightKey as String: eh,
             kCVPixelBufferCGBitmapContextCompatibilityKey as String: true,
@@ -338,6 +353,7 @@ public final class Exporter {
         var vDone = false          // vQueue からだけ触る
         var nextFrame = 0          // 同上
         var lastReported = -1.0    // 同上
+        nonisolated(unsafe) var hdrScratch: [UInt8] = []   // HDR 書き出しの 8bit 描画用(描画スレッドだけが触る)
         nonisolated(unsafe) var pixelPool: CVPixelBufferPool?  // 同上(毎コマ adaptor から取ると VideoToolbox のロックを待つので 1 回だけ)
         group.enter()
         vInput.requestMediaDataWhenReady(on: vQueue) {
@@ -357,7 +373,25 @@ public final class Exporter {
                     let rc = CVPixelBufferPoolCreatePixelBuffer(nil, pool, &pbOut)
                     guard rc == kCVReturnSuccess, let pb = pbOut else { control.fail(ExportError.pixelBufferFailed(rc)); ok = false; return }
                     CVPixelBufferLockBaseAddress(pb, [])
-                    if let ctx = CGContext(data: CVPixelBufferGetBaseAddress(pb), width: ew, height: eh, bitsPerComponent: 8,
+                    if let hdr = hdrConverter {
+                        // HDR: 8bit の BGRA に描いてから、10bit(BT.2020・PQ/HLG)へ変換して書く
+                        if hdrScratch.isEmpty { hdrScratch = [UInt8](repeating: 0, count: ew * eh * 4) }
+                        hdrScratch.withUnsafeMutableBytes { raw in
+                            if let ctx = CGContext(data: raw.baseAddress, width: ew, height: eh, bitsPerComponent: 8,
+                                                   bytesPerRow: ew * 4, space: exportSRGB, bitmapInfo: exportBitmapInfo) {
+                                renderer.render(t: t0 + rate.time(ofFrame: i), into: ctx)
+                                if let dst = CVPixelBufferGetBaseAddress(pb) {
+                                    hdr.convertFrame(src: raw.bindMemory(to: UInt8.self).baseAddress!, srcBytesPerRow: ew * 4, width: ew, height: eh,
+                                                     dst: dst.assumingMemoryBound(to: UInt8.self), dstBytesPerRow: CVPixelBufferGetBytesPerRow(pb))
+                                }
+                            }
+                        }
+                        // マスタリング表示・コンテンツライトレベルのメタデータ(設定があるときだけ)
+                        CVBufferSetAttachment(pb, kCVImageBufferMasteringDisplayColorVolumeKey, HdrFrameConverter.masteringDisplayData(hdrSettings.masteringDisplayOrDefault) as CFData, .shouldPropagate)
+                        if let cll = HdrFrameConverter.contentLightLevelData(maxCLL: hdrSettings.maxCLL, maxFALL: hdrSettings.maxFALL) {
+                            CVBufferSetAttachment(pb, kCVImageBufferContentLightLevelInfoKey, cll as CFData, .shouldPropagate)
+                        }
+                    } else if let ctx = CGContext(data: CVPixelBufferGetBaseAddress(pb), width: ew, height: eh, bitsPerComponent: 8,
                                            bytesPerRow: CVPixelBufferGetBytesPerRow(pb), space: exportSRGB, bitmapInfo: exportBitmapInfo) {
                         renderer.render(t: t0 + rate.time(ofFrame: i), into: ctx)
                     }
