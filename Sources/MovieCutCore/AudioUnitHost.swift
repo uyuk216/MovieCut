@@ -35,16 +35,12 @@ public enum AUFourCharCode {
 
     /// UInt32 を 4 文字の文字列に戻す。印字できないバイトは "?" にする(表示が壊れないように)。
     public static func string(_ code: UInt32) -> String {
-        var chars: [Character] = []
+        var bytes: [UInt8] = []
         for shift in [24, 16, 8, 0] {
             let byte = UInt8((code >> UInt32(shift)) & 0xFF)
-            if byte >= 0x20 && byte <= 0x7E {
-                chars.append(Character(UnicodeScalar(byte)))
-            } else {
-                chars.append("?")
-            }
+            bytes.append((byte >= 0x20 && byte <= 0x7E) ? byte : 0x3F) // 0x3F = "?"
         }
-        return String(chars)
+        return String(bytes: bytes, encoding: .ascii) ?? "????"
     }
 
     /// 4 文字コードとして有効な文字列か。
@@ -97,9 +93,9 @@ public struct AUComponentIdentity: Codable, Equatable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let l = Lenient(c: try decoder.container(keyedBy: AnyKey.self), known: Self.knownKeys)
-        type = l.string("type") ?? type
-        subtype = l.string("subtype") ?? subtype
-        manufacturer = l.string("manufacturer") ?? manufacturer
+        type = l.string("type") ?? "aufx"
+        subtype = l.string("subtype") ?? ""
+        manufacturer = l.string("manufacturer") ?? ""
         extra = l.extra()
     }
 
@@ -156,10 +152,14 @@ public struct AUParameterDescriptor: Equatable, Sendable {
     }
 
     /// `AudioUnitParameterInfo` から作る。名前が空のときは "Param <id>" にする。
+    /// `name` は 52 バイトの C 文字列、`unitName` は借り物の CFString として来る。
     public static func from(_ info: AudioUnitParameterInfo, id: UInt32) -> AUParameterDescriptor {
-        let name = info.name as String
+        var infoCopy = info
+        let name = withUnsafePointer(to: &infoCopy.name) { ptr in
+            ptr.withMemoryRebound(to: CChar.self, capacity: 52) { String(cString: $0) }
+        }
         let title = name.trimmingCharacters(in: .whitespaces).isEmpty ? "Param \(id)" : name
-        let unit = info.unitName as String
+        let unit: String = infoCopy.unitName?.takeUnretainedValue() as String? ?? ""
         return AUParameterDescriptor(
             id: id, title: title,
             shortTitle: nil,
@@ -320,7 +320,7 @@ public final class AUUnitInstance {
             throw AUHostError.componentNotFound(identity)
         }
         var instance: AudioComponentInstance?
-        let status = AudioComponentInstantiate(component, [], &instance)
+        let status = AudioComponentInstanceNew(component, &instance)
         guard status == noErr, let unit = instance else { throw AUHostError.instantiateFailed(status) }
         let initStatus = AudioUnitInitialize(unit)
         guard initStatus == noErr else {
@@ -331,20 +331,28 @@ public final class AUUnitInstance {
     }
 
     /// パラメータ記述の一覧。取得に失敗したら投げる。
+    /// 一覧の大きさは事前に分からないため、1024 件ぶんのバッファで一度に読む
+    /// (実在の AU のパラメータ数はこれを大きく下回る)。足りなければ育てて読み直す。
     public var parameterList: [AUParameterDescriptor] {
         get throws {
-            var size: UInt32 = 0
-            var status = AudioUnitGetProperty(unit, kAudioUnitProperty_ParameterList,
-                                              kAudioUnitScope_Global, 0, nil, &size)
-            guard status == noErr else { throw AUHostError.parameterListFailed(status) }
-            let count = Int(size) / MemoryLayout<AudioUnitParameterID>.size
-            guard count > 0 else { return [] }
-            var ids = [AudioUnitParameterID](repeating: 0, count: count)
-            status = ids.withUnsafeMutableBufferPointer { ptr in
-                AudioUnitGetProperty(unit, kAudioUnitProperty_ParameterList, kAudioUnitScope_Global, 0,
-                                     UnsafeMutableRawPointer(ptr.baseAddress), &size)
+            var ids: [AudioUnitParameterID] = []
+            var capacity = 1024
+            while true {
+                var buffer = [AudioUnitParameterID](repeating: 0, count: capacity)
+                var size = UInt32(capacity * MemoryLayout<AudioUnitParameterID>.size)
+                let status = buffer.withUnsafeMutableBufferPointer { ptr -> OSStatus in
+                    guard let base = ptr.baseAddress else { return kAudioUnitErr_InvalidProperty }
+                    return AudioUnitGetProperty(unit, kAudioUnitProperty_ParameterList, kAudioUnitScope_Global, 0,
+                                                UnsafeMutableRawPointer(base), &size)
+                }
+                guard status == noErr else { throw AUHostError.parameterListFailed(status) }
+                let count = Int(size) / MemoryLayout<AudioUnitParameterID>.size
+                if count <= capacity {
+                    ids = Array(buffer.prefix(count))
+                    break
+                }
+                capacity = count * 2
             }
-            guard status == noErr else { throw AUHostError.parameterListFailed(status) }
             return try ids.map { id in
                 var info = AudioUnitParameterInfo()
                 var infoSize = UInt32(MemoryLayout<AudioUnitParameterInfo>.size)

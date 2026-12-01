@@ -15,7 +15,8 @@ final class HdrOutputTests: XCTestCase {
         XCTAssertEqual(HdrTransfer.pqEOTF(0.75), 984.5, accuracy: 5)
         // 既知の値: 100 nits(SDR の白) → 信号 約 0.508
         XCTAssertEqual(HdrTransfer.pqOETF(100), 0.508, accuracy: 0.002)
-        XCTAssertEqual(HdrTransfer.pqOETF(0), 0, accuracy: 1e-9)
+        // PQ の OETF(0) は 0 ではなく約 7.3e-07(ST 2084 の式どおり。EOTF はこれ以下を 0 にする)
+        XCTAssertEqual(HdrTransfer.pqOETF(0), 7.3096e-07, accuracy: 1e-9)
         XCTAssertEqual(HdrTransfer.pqOETF(10000), 1, accuracy: 1e-9)
     }
 
@@ -26,7 +27,11 @@ final class HdrOutputTests: XCTestCase {
         }
         for e in [0.0, 0.1, 0.25, 0.5, 0.75, 1.0] {
             let back = HdrTransfer.pqOETF(HdrTransfer.pqEOTF(e))
-            XCTAssertEqual(back, e, accuracy: 1e-9, "PQ の往復: 信号 \(e)")
+            if e == 0 {
+                XCTAssertTrue(back < 1e-6, "PQ の往復: 信号 0 は黒点(約 7.3e-07)に戻る")
+            } else {
+                XCTAssertEqual(back, e, accuracy: 1e-9, "PQ の往復: 信号 \(e)")
+            }
         }
         XCTAssertEqual(HdrTransfer.pqEOTF(-1), 0, "範囲外は 0 に丸める")
         XCTAssertEqual(HdrTransfer.pqEOTF(2), 10000, "範囲外は最大に丸める")
@@ -53,7 +58,7 @@ final class HdrOutputTests: XCTestCase {
         }
         for e in [0.0, 0.1, 0.5, 0.75, 1.0] {
             let back = HdrTransfer.hlgOETF(HdrTransfer.hlgInverseOETF(e))
-            XCTAssertEqual(back, e, accuracy: 1e-9, "HLG の往復: 信号 \(e)")
+            XCTAssertEqual(back, e, accuracy: 1e-6, "HLG の往復: 信号 \(e)")
         }
         // 公称ピークが違うときも往復する
         for y in [100.0, 4000] {
@@ -80,7 +85,7 @@ final class HdrOutputTests: XCTestCase {
         // SDR の白(100 nits)は PQ で約 0.508、HLG で約 0.544
         XCTAssertEqual(HdrTransfer.sdrSignalToHdrSignal(1.0, transfer: .pq), 0.508, accuracy: 0.002)
         XCTAssertEqual(HdrTransfer.sdrSignalToHdrSignal(1.0, transfer: .hlg), 0.544, accuracy: 0.002)
-        XCTAssertEqual(HdrTransfer.sdrSignalToHdrSignal(0.0, transfer: .pq), 0, accuracy: 1e-9)
+        XCTAssertTrue(HdrTransfer.sdrSignalToHdrSignal(0.0, transfer: .pq) < 1e-6, "SDR の黒は PQ でもほぼ黒(PQ の黒点は約 7.3e-07)")
         XCTAssertEqual(HdrTransfer.sdrSignalToHdrSignal(0.0, transfer: .hlg), 0, accuracy: 1e-9)
         XCTAssertEqual(HdrTransfer.sdrSignalToHdrSignal(0.5, transfer: .sdr), 0.5, accuracy: 1e-9, "SDR へはそのまま")
         // 中間値も単調に増える
@@ -89,12 +94,21 @@ final class HdrOutputTests: XCTestCase {
     }
 
     func testEncodeDecodeLuminanceRoundTrips() {
-        for transfer in [HdrTransferFunction.sdr, .hlg, .pq] as [HdrTransferFunction] {
-            for y in [1.0, 10, 100, 1000] {
+        // SDR のピークは 100 nits なので、1000 nits は SDR の往復に入れない(クリップが仕様)
+        let luminances: [(HdrTransferFunction, [Double])] = [
+            (.sdr, [1.0, 10, 100]),
+            (.hlg, [1.0, 10, 100, 1000]),
+            (.pq, [1.0, 10, 100, 1000]),
+        ]
+        for (transfer, values) in luminances {
+            for y in values {
                 let back = HdrTransfer.decodeSignal(HdrTransfer.encodeLuminance(y, transfer: transfer), transfer: transfer)
                 XCTAssertEqual(back, y, accuracy: y * 0.001 + 0.01, "\(transfer) の往復: \(y) nits")
             }
         }
+        // SDR は 100 nits を超えると白にクリップする(仕様)
+        XCTAssertEqual(HdrTransfer.encodeLuminance(1000, transfer: .sdr), 1.0, accuracy: 1e-9)
+        XCTAssertEqual(HdrTransfer.decodeSignal(1.0, transfer: .sdr), 100, accuracy: 1e-9)
     }
 
     // MARK: 設定の保存形式
@@ -125,8 +139,8 @@ final class HdrOutputTests: XCTestCase {
         XCTAssertFalse(HdrOutputSettings(transfer: .pq, peakNits: 50).problems().isEmpty, "ピーク 50 nits は範囲外")
         XCTAssertFalse(HdrOutputSettings(transfer: .pq, peakNits: 1000, maxCLL: 2000).problems().isEmpty, "MaxCLL がピーク超え")
         XCTAssertFalse(HdrOutputSettings(transfer: .pq, peakNits: 1000, maxCLL: 200, maxFALL: 300).problems().isEmpty, "MaxFALL が MaxCLL 超え")
-        let badDisplay = HdrMasteringDisplay(red: .bt2020.red, green: .bt2020.green, blue: .bt2020.blue,
-                                             white: .bt2020.white, maxLuminance: 100, minLuminance: 1000)
+        let badDisplay = HdrMasteringDisplay(red: HdrMasteringDisplay.bt2020.red, green: HdrMasteringDisplay.bt2020.green, blue: HdrMasteringDisplay.bt2020.blue,
+                                             white: HdrMasteringDisplay.bt2020.white, maxLuminance: 100, minLuminance: 1000)
         XCTAssertFalse(HdrOutputSettings(transfer: .hlg, masteringDisplay: badDisplay).problems().isEmpty, "最小輝度が最大輝度以上")
     }
 

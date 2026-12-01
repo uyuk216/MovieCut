@@ -60,6 +60,7 @@ public enum HdrTransfer {
     }
 
     /// PQ の OETF(逆): 輝度(cd/m²) → 信号(0...1)。
+    /// 輝度 0 の信号は約 7.3e-07 で 0 にはならない(ST 2084 の式どおり。EOTF はこれ以下を 0 にする)。
     public static func pqOETF(_ luminance: Double) -> Double {
         let y = luminance.isFinite ? min(1, max(0, luminance / pqPeakNits)) : 0
         let p = pow(y, pqM1)
