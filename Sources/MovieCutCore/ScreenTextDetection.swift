@@ -130,3 +130,32 @@ public enum ScreenTextDetection {
         return lines.filter { $0.text.lowercased().contains(q) }.sorted { $0.t < $1.t }
     }
 }
+
+// MARK: - Vision での実走(第7波 配線)
+
+import CoreGraphics
+import Vision
+
+extension ScreenTextDetection {
+    /// 1 枚の絵から文字を検出する(`VNRecognizeTextRequest`・.accurate)。
+    /// 返す矩形は正規化座標(0〜1・左上原点。Vision は左下原点なので y を反転する)。確信度の閾値で絞る(既定 0.5)。
+    /// 読む順の並べ替えは呼び出し側(`sortedForReading`)。`t` はクリップの頭からの秒。
+    public static func detect(in image: CGImage, t: Double, languages: [String] = ["ja-JP", "en-US"],
+                              minConfidence: Double = defaultMinConfidence) -> [ScreenTextLine] {
+        guard image.width > 0, image.height > 0 else { return [] }
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.usesLanguageCorrection = true
+        // 日本語は revision 3 以降で認識できる。指定できない言語は Vision 側が無視する
+        request.recognitionLanguages = languages
+        guard (try? VNImageRequestHandler(cgImage: image, options: [:]).perform([request])) != nil else { return [] }
+        var out: [ScreenTextLine] = []
+        for obs in request.results ?? [] {
+            guard let cand = obs.topCandidates(1).first, !cand.string.isEmpty else { continue }
+            let b = obs.boundingBox
+            let rect = TrackRect(x: Double(b.minX), y: 1 - Double(b.maxY), w: Double(b.width), h: Double(b.height))
+            out.append(ScreenTextLine(text: cand.string, confidence: Double(cand.confidence), rect: rect, t: t))
+        }
+        return filter(out, minConfidence: minConfidence)
+    }
+}
