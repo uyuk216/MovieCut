@@ -116,13 +116,6 @@ public enum PngWavExporter {
                 if wavCreated { try? FileManager.default.removeItem(at: wavURL) }
             }
             do {
-                // 同じ出力先に前回の書き出しのコマが残っていると、短く書き直したときに混ざるので、
-                // 同じ名前付け(base_連番.png)の既存ファイルは先に消す(どうせこの回に上書きされる組である)
-                if let existing = try? FileManager.default.contentsOfDirectory(atPath: directory.path) {
-                    for name in existing where isFrameFileName(name, base: options.base) {
-                        try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))
-                    }
-                }
                 // 映像: 1 コマずつ描いて書く(長尺でも 1 コマ分しかメモリに置かない)
                 if let vst3Provider { assets.setVST3Provider(vst3Provider) }
                 let renderer = Renderer(project: project, assets: assets, pluginEffectProviders: pluginEffectProviders)
@@ -173,6 +166,14 @@ public enum PngWavExporter {
                 progress?(1.0)
                 // WAV を作った直後にキャンセルされていたら、その回のファイル一式を残さない(cleanup 側で消える)。
                 if isCancelled() { throw CancellationError() }
+                // 成功が決まったので、前回の余分なコマ(この回に書かなかった同じ名前付けのファイル)だけを消す。
+                // 書き出しの最初に消すと、キャンセル・失敗で前回の結果まで無くなるため、ここで消す
+                if let existing = try? FileManager.default.contentsOfDirectory(atPath: directory.path) {
+                    let keep = Set(written)
+                    for name in existing where isFrameFileName(name, base: options.base) && !keep.contains(name) {
+                        try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))
+                    }
+                }
                 let info = try WavFileWriter.info(of: wavURL)
                 return Result(directory: directory, frameCount: written.count, files: written,
                               wavURL: wavURL, wavDuration: info.duration, hasAudio: mix.sourceCount > 0)
@@ -218,6 +219,12 @@ public enum WavFileWriter {
     }
 
     /// Float32 ステレオ(48 kHz)の `input` を 16 ビット PCM WAV にする。サンプルは [-1, 1] にクランプ。
+    /// WAV(RIFF)に書けるフレーム数の上限(データのバイト数 + 36 が UInt32 に収まること)。48kHz・ステレオ・16ビットで約6.2時間。
+    public static func checkWavFrameCount(_ frames: Int) throws {
+        guard frames >= 0, frames <= (Int(UInt32.max) - 36) / 4 else { throw ExportError.audioReadFailed(nil) }
+    }
+
+    /// Float32 ステレオ(48 kHz)の `input` を 16 ビット PCM WAV にする。サンプルは [-1, 1] にクランプ。
     public static func convertToWav16(input: URL, output: URL) throws {
         let inFile: AVAudioFile
         do { inFile = try AVAudioFile(forReading: input) }
@@ -225,6 +232,7 @@ public enum WavFileWriter {
         let fmt = inFile.processingFormat
         guard fmt.channelCount == 2, fmt.commonFormat == .pcmFormatFloat32 else { throw ExportError.audioReadFailed(nil) }
         let frames = Int(inFile.length)
+        try checkWavFrameCount(frames)   // RIFF ヘッダ(大きさは UInt32)に収まらない長さは、落ちずにエラーで断る
         let sampleRate = Int(fmt.sampleRate)
 
         try? FileManager.default.removeItem(at: output)
