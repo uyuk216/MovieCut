@@ -87,7 +87,8 @@ enum SpectralDenoise {
         let block = 8192
         let l = UnsafeMutablePointer<Float>.allocate(capacity: block), r = UnsafeMutablePointer<Float>.allocate(capacity: block)
         defer { l.deallocate(); r.deallocate() }
-        // 1 回目: ホップごとのエネルギー(モノ)
+        // 1 回目: ホップごとのエネルギー(左右のパワーの平均。モノに混ぜると
+        // 逆相の成分が打ち消し合って「静か」と誤判定するため、混ぜない)
         guard let s1 = open() else { return nil }
         var energies: [Double] = []
         var acc = 0.0, inBlock = 0
@@ -96,8 +97,8 @@ enum SpectralDenoise {
             let got = s1.read(left: l, right: r, frames: block)
             if got <= 0 { break }
             for i in 0..<got {
-                let m = Double(l[i] + r[i]) * 0.5
-                acc += m * m; inBlock += 1
+                let li = Double(l[i]), ri = Double(r[i])
+                acc += (li * li + ri * ri) * 0.5; inBlock += 1
                 if inBlock == h { energies.append(acc); acc = 0; inBlock = 0 }
             }
             total += got
@@ -124,28 +125,34 @@ enum SpectralDenoise {
             skip -= got
         }
         let region = w * h
-        var mono = [Float](repeating: 0, count: region)
+        var leftBuf = [Float](repeating: 0, count: region)
+        var rightBuf = [Float](repeating: 0, count: region)
         var filled = 0
         while filled < region {
             let got = s2.read(left: l, right: r, frames: min(block, region - filled))
             if got <= 0 { break }
-            for i in 0..<got { mono[filled + i] = (l[i] + r[i]) * 0.5 }
+            for i in 0..<got { leftBuf[filled + i] = l[i]; rightBuf[filled + i] = r[i] }
             filled += got
         }
         guard filled >= n else { return nil }
+        // 型は左右それぞれのパワーの平均(モノに混ぜると逆相のノイズが消えて
+        // 型がほぼ 0 になり、ゲートが働かなくなるため)。同相の素材では従来と一致する。
         let tr = Transform()
         var p = [Float](repeating: 0, count: n / 2)
         var sumP = [Double](repeating: 0, count: n / 2)
         var frames = 0
         var pos = 0
         while pos + n <= filled {
-            mono.withUnsafeBufferPointer { tr.forward($0.baseAddress! + pos) }
+            leftBuf.withUnsafeBufferPointer { tr.forward($0.baseAddress! + pos) }
+            tr.power(into: &p)
+            for k in 0..<(n / 2) { sumP[k] += Double(p[k]) }
+            rightBuf.withUnsafeBufferPointer { tr.forward($0.baseAddress! + pos) }
             tr.power(into: &p)
             for k in 0..<(n / 2) { sumP[k] += Double(p[k]) }
             frames += 1; pos += h
         }
         guard frames > 0 else { return nil }
-        return Profile(power: sumP.map { Float($0 / Double(frames)) })
+        return Profile(power: sumP.map { Float($0 / Double(frames * 2)) })
     }
 
     // MARK: ゲイン
