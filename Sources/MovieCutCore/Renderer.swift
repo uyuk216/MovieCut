@@ -131,13 +131,28 @@ public struct Renderer {
     /// クリップのエフェクトを解決する。プロバイダが空なら従来の resolve を builtin で包んだものと完全一致する。
     func resolvedEffects(_ c: Clip, atClipTime r: Double) -> [ResolvedClipEffect] {
         // 入力色空間が Rec.709 以外なら、他のエフェクトより先に作業空間(Rec.709)へ変換する。Rec.709(nil)は従来と完全に同じ道
-        let cs = c.inputColorSpace.flatMap { $0 == .rec709 ? nil : $0 }
-        var head: [ResolvedClipEffect] = cs.map { [.colorSpace($0)] } ?? []
+        // 実効の入力色空間: クリップ指定 → プロジェクト既定 → Rec.709(第7波 配線。作業空間は Rec.709 固定)
+        let cs = ProjectColorSettings.effectiveInputColorSpace(for: c, settings: project.colorSettings)
+        var head: [ResolvedClipEffect] = cs == .rec709 ? [] : [.colorSpace(cs)]
         // グレーディングノード: 入力色空間の変換の後、カード式エフェクトの前に順番に評価する。ノードが無ければ空で、従来と完全に同じ
         head += c.resolvedGradeNodes()
+        // ショットマッチ: 隣のショットの統計(キャッシュ)へ寄せる。設定が無い・参照先が無い・測れないときは何もしない
+        if let sm = c.shotMatch, sm.strengthOrDefault > 0, let ref = shotMatchStats(for: c, settings: sm) {
+            head.append(.shotMatch(ref, sm.strengthOrDefault))
+        }
         guard c.hasActiveEffects || c.hasActivePluginEffect(effectIDs: pluginEffectIDs) else { return head }
         if pluginEffectProviders.isEmpty { return head + EffectPipeline.resolve(c, atClipTime: r).map { .builtin($0) } }
         return head + EffectPipeline.resolveAll(c, atClipTime: r, pluginProviders: pluginEffectProviders)
+    }
+
+    /// ショットマッチの参照の統計: 隣のクリップ(前なら末尾のコマ、次なら先頭のコマ)を測る。映像・画像以外の隣は参照にしない。
+    func shotMatchStats(for c: Clip, settings: ShotMatchSettings) -> ColorTransfer.Stats? {
+        guard let ref = ShotMatch.referenceClip(for: c, in: project), ref.type == .video || ref.type == .image else { return nil }
+        let key = "sm|\(ref.id)|\(ref.src ?? "")|\(ref.start)|\(ref.duration)|\(ref.offset)|\(String(describing: ref.speed))|\(settings.resolvedSource.rawValue)"
+        return ShotMatchStatsCache.shared.stats(key: key) {
+            guard let frame = self.morphNeighborFrame(ref, edge: settings.resolvedSource == .previous ? .in : .out) else { return nil }
+            return ColorTransfer.stats(of: frame)
+        }
     }
 
     public func renderImage(t: Double) -> CGImage? {
@@ -310,7 +325,7 @@ public struct Renderer {
     func drawClipStack(_ c: Clip, pose: ClipPose, mask: TransitionMask?, t: Double, ctx: CGContext, W: Double, H: Double, layerSourceOver: Bool) {
         // 複合クリップで、キャンバスいっぱいに・効果なし・不透明度 100% なら、中身を親の画面に直接描く(中間の画像を作らない)。
         // 直接描くので、まとめる前のクリップを描いたときと画素が完全に一致する
-        if (c.type == .compound || c.type == .scene), mask == nil, c.mask == nil, c.objectMask == nil, c.hslMask == nil, c.blendMode == nil, pose.isFullCanvasCompound, (c.crop?.isEmpty ?? true), !c.flipHOrDefault, !c.flipVOrDefault, pose.skew == 0, !c.hasActiveEffects, !c.hasActiveGradeNodes, (c.inputColorSpace ?? .rec709) == .rec709, !c.hasActiveWarp(at: t - c.start), !c.hasActivePluginEffect(effectIDs: pluginEffectIDs), pose.pixelate < 2, pose.feather <= 0.01, let child = nestedRenderer(c) {
+        if (c.type == .compound || c.type == .scene), mask == nil, c.mask == nil, c.objectMask == nil, c.hslMask == nil, c.blendMode == nil, pose.isFullCanvasCompound, (c.crop?.isEmpty ?? true), !c.flipHOrDefault, !c.flipVOrDefault, pose.skew == 0, !c.hasActiveEffects, !c.hasActiveGradeNodes, ProjectColorSettings.effectiveInputColorSpace(for: c, settings: project.colorSettings) == .rec709, c.shotMatch == nil, !c.hasActiveWarp(at: t - c.start), !c.hasActivePluginEffect(effectIDs: pluginEffectIDs), pose.pixelate < 2, pose.feather <= 0.01, let child = nestedRenderer(c) {
             ctx.saveGState()
             child.drawFrame(t: t - c.start + c.offset, into: ctx)
             ctx.restoreGState()
@@ -675,6 +690,10 @@ public struct Renderer {
             if c.type == .video, c.stabilizeStrength > 0, let src = c.src, let raw = img {
                 img = stabilized(c, src: src, frame: raw, t: t)
             }
+            // ローリングシャッター・レンズ歪みの補正(映像・画像のみ。設定が無いクリップは何もしない = 従来と同じ)
+            if c.type == .video || c.type == .image, c.rollingShutter != nil || c.lensCorrection != nil, let raw = img {
+                img = geometryCorrected(c, raw: raw, at: t)
+            }
             // モーフカット(映像・画像のみ): 境界の相手のコマと変形してつなぐ。モーフでなければ従来のまま
             if c.type == .video || c.type == .image, let raw = img { img = morphAdjustedFrame(c, raw: raw, at: t) }
             guard var im = img, im.width > 0, im.height > 0 else {
@@ -1035,6 +1054,27 @@ public struct Renderer {
         child.drawsBackground = false
         child.drawsPortraits = false
         return child
+    }
+
+    /// ローリングシャッター補正(映像のみ。前のコマからの動きを Vision で測る)→ レンズ歪み補正の順にかける。
+    /// どちらも効かない設定・測れない動き(最初のコマなど)は元のコマのまま。
+    func geometryCorrected(_ c: Clip, raw: CGImage, at t: Double) -> CGImage {
+        var im = raw
+        if c.type == .video, let rs = c.rollingShutter, rs.isActive, let src = c.src {
+            let dt = 1 / max(project.fps, 1)
+            let rel = t - c.start
+            if rel - dt >= 0 {
+                let key = "rs|\(c.id)|\(src)|\(Int((t * project.fps).rounded()))|\(c.offset)|\(String(describing: c.speed))|\(c.effectiveReverse)|\(raw.width)x\(raw.height)"
+                let motion = FrameMotionCache.shared.motion(key: key) {
+                    guard let prev = videoFrame(c, src: src, at: t - dt),
+                          let d = VisionMotionEstimator().displacement(from: prev, to: raw) else { return nil }
+                    return (Double(d.dx), Double(d.dy))
+                }
+                if let m = motion, let out = FrameGeometry.correctRollingShutter(im, correction: rs, motion: m) { im = out }
+            }
+        }
+        if let lens = c.lensCorrection, lens.isActive, let out = FrameGeometry.correctLens(im, lens: lens) { im = out }
+        return im
     }
 
     /// 手ぶれ補正: 解析結果(キャッシュ)の時刻の補正量で、コマを動かして拡大する。解析できなければ元のコマ。

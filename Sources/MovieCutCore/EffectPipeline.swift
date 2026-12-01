@@ -23,6 +23,8 @@ public enum ResolvedClipEffect: Equatable, Sendable {
     case colorSpace(InputColorSpace)
     /// グレーディングノード 1 つ(中身を直列にかけ、不透明度で入力と混ぜる)。`GradeNode`。
     case gradeNode(ResolvedGradeNode)
+    /// ショットマッチ(第7波): 隣のショットの色の統計へ寄せる(`ColorTransfer`)。強さ 0〜1。
+    case shotMatch(ColorTransfer.Stats, Double)
 }
 
 /// エフェクトを CIFilter の連なりにして画像にかける(UI にも Undo にも依存しない純粋な処理)。
@@ -216,6 +218,8 @@ public enum EffectPipeline {
                 img = ColorManagement.apply(img, from: cs)
             case .gradeNode(let n):
                 img = applyNode(n, img, bounds: bounds, scale: scale)
+            case .shotMatch(let ref, let strength):
+                img = ColorTransfer.apply(img, ref: ref, strength: strength, extent: rect)
             case .plugin(let p):
                 guard let provider = pluginProviders.first(where: { $0.descriptor(forEffectID: p.effectID) != nil }),
                       let out = provider.apply(effectID: p.effectID, image: img, values: p.values, color: p.color, bounds: bounds, scale: scale) else { continue }
