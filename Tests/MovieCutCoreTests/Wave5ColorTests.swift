@@ -88,4 +88,67 @@ final class Wave5ColorTests: XCTestCase {
         let neutral = AutoColorCorrection.Adjustment(exposureEV: 0, contrast: 1, blackPoint: 0, whitePoint: 1)
         XCTAssertTrue(AutoColorCorrection.effects(for: neutral).isEmpty)
     }
+
+    // MARK: 精査で足した確認(極端な分布・壊れた入力・フレームからの経路)
+
+    func testAutoColorExtremeHistogramsStayBounded() throws {
+        let cases: [[Int]] = [
+            histogram([(0...0, 1000), (255...255, 1)]),          // ほぼ真っ黒 + 白い点 1 つ
+            histogram([(254...255, 1000)]),                       // ほぼ真っ白
+            histogram([(1...2, 1000)]),                           // ほぼ黒の狭い帯
+            histogram([(0...0, 500), (255...255, 500)]),          // 黒と白に二分
+            histogram([(100...100, Int.max / 1024)]),             // 大きな数
+        ]
+        for h in cases {
+            guard let a = AutoColorCorrection.analyze(luminanceHistogram: h) else { continue }
+            XCTAssertTrue(a.exposureEV.isFinite && a.exposureEV >= -2 && a.exposureEV <= 2, "\(a)")
+            XCTAssertTrue(a.contrast.isFinite && a.contrast >= 1 && a.contrast <= 1.8, "\(a)")
+            for e in AutoColorCorrection.effects(for: a) {
+                for (k, v) in e.params {
+                    let spec = try XCTUnwrap(EffectKind(rawValue: e.kind)?.params.first { $0.key == k })
+                    XCTAssertTrue(spec.range.contains(v), "パラメータの範囲内: \(e.kind) \(k)=\(v)")
+                }
+            }
+        }
+    }
+
+    func testAutoColorBrokenInputsDoNotProduceNaN() throws {
+        var h = histogram([(16...64, 100)])
+        h[200] = -5000
+        let a = try XCTUnwrap(AutoColorCorrection.analyze(luminanceHistogram: h, clipFraction: .nan, targetMean: .nan))
+        XCTAssertTrue(a.exposureEV.isFinite && a.contrast.isFinite)
+        let b = try XCTUnwrap(AutoColorCorrection.analyze(luminanceHistogram: histogram([(16...64, 100)]), targetMean: 0))
+        XCTAssertTrue(b.exposureEV.isFinite)
+    }
+
+    func testLuminanceHistogramSkipsTransparentAndUnpremultiplies() throws {
+        // 2 画素: 透明(数えない)と、アルファ 128 で乗算済みの灰色(戻すと 200 前後)
+        let px: [UInt8] = [0, 0, 0, 0, 100, 100, 100, 128]
+        let h = try XCTUnwrap(AutoColorCorrection.luminanceHistogram(rgbaPremultiplied: px, width: 2, height: 1))
+        XCTAssertEqual(h.reduce(0, +), 1)
+        XCTAssertEqual(h.firstIndex { $0 > 0 }, 199)
+        XCTAssertNil(AutoColorCorrection.luminanceHistogram(rgbaPremultiplied: [0, 0, 0], width: 1, height: 1))
+    }
+
+    func testIsolatedProjectAndApplyingReplaceExposureContrast() throws {
+        var p = Project()
+        p.bg = "#ff0000"
+        var other = Track(); var o = Clip(); o.type = .image; o.start = 0; o.duration = 5; other.clips = [o]
+        var c = Clip(); c.type = .image; c.start = 0; c.duration = 5; c.opacity = 0.2
+        c.effects = [Effect(.exposure), Effect(.vibrance), Effect(.contrast)]
+        var t = Track(); t.clips = [c]
+        p.tracks = [other, t]
+        let iso = AutoColorCorrection.isolatedProject(for: c, in: p)
+        XCTAssertEqual(iso.tracks.count, 1)
+        XCTAssertTrue(iso.hasTransparentBackground)
+        XCTAssertEqual(iso.tracks[0].clips[0].effects.map(\.kind), ["vibrance"], "置き換える露出・コントラストは外して計る")
+        XCTAssertEqual(iso.tracks[0].clips[0].opacityOrDefault, 1)
+
+        let adj = AutoColorCorrection.Adjustment(exposureEV: 0.7, contrast: 1.3, blackPoint: 0, whitePoint: 1)
+        let fx = AutoColorCorrection.applying(adj, to: c.effects)
+        XCTAssertEqual(fx.map(\.kind), ["exposure", "contrast", "vibrance"], "押し直しても積み重ならない")
+        XCTAssertEqual(fx[0].params["ev"] ?? 0, 0.7, accuracy: 1e-9)
+        let neutral = AutoColorCorrection.Adjustment(exposureEV: 0, contrast: 1, blackPoint: 0, whitePoint: 1)
+        XCTAssertEqual(AutoColorCorrection.applying(neutral, to: c.effects).map(\.kind), ["vibrance"])
+    }
 }

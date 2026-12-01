@@ -786,6 +786,7 @@ enum L10nTable {
         "ベベル（アルファ）": "Bevel (Alpha)",
         "ベベル＆エンボス": "Bevel & Emboss",
         "放射ブラー": "Radial Blur",
+        "自然な彩度": "Vibrance",
         "ミラー": "Mirror",
         "RGBずらし": "RGB Shift",
         "グリッチ": "Glitch",

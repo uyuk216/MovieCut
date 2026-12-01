@@ -8,7 +8,7 @@ struct GradeNodesSection: View {
     let clip: Clip
     @State private var selectedId: String?
 
-    private static let addKinds: [EffectKind] = [.colorWheels, .lut, .whiteBalance, .colorCurves, .hslSecondary, .exposure, .contrast, .saturation]
+    private static let addKinds: [EffectKind] = [.colorWheels, .lut, .whiteBalance, .colorCurves, .hslSecondary, .exposure, .contrast, .saturation, .vibrance]
 
     private var nodes: [GradeNode] { clip.gradeNodes ?? [] }
     private var selected: GradeNode? { nodes.first { $0.id == selectedId } ?? nil }

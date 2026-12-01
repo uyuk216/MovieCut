@@ -36,9 +36,13 @@ public enum AutoColorCorrection {
     /// 画素が無い・全部同じ明るさのときは nil。
     public static func analyze(luminanceHistogram histogram: [Int], clipFraction: Double = 0.005, targetMean: Double = 0.45) -> Adjustment? {
         guard histogram.count == 256 else { return nil }
+        // 負の数(壊れた入力)は 0 とみなす。目標・裾の割合が数でないときは既定に戻す
+        let histogram = histogram.map { max($0, 0) }
         let total = histogram.reduce(0, +)
         guard total > 0 else { return nil }
-        let clip = Double(total) * min(max(clipFraction, 0), 0.1)
+        let fraction = clipFraction.isFinite ? min(max(clipFraction, 0), 0.1) : 0.005
+        let target = targetMean.isFinite ? min(max(targetMean, 0.05), 0.95) : 0.45
+        let clip = Double(total) * fraction
 
         var acc = 0
         var black = 0
@@ -65,7 +69,7 @@ public enum AutoColorCorrection {
         // 使われている範囲を画面いっぱいに広げる倍率。広げすぎは破綻するので 1.8 まで。
         let contrast = range >= 0.98 ? 1.0 : min(1 / max(range, 0.05), 1.8)
         // 平均の明るさを目標へ寄せる露出。±2EV まで。
-        let ev = min(max(log2(targetMean / mean), -2), 2)
+        let ev = min(max(log2(target / mean), -2), 2)
         return Adjustment(exposureEV: ev, contrast: contrast, blackPoint: bp, whitePoint: wp)
     }
 
@@ -89,6 +93,56 @@ public enum AutoColorCorrection {
         if abs(adjustment.contrast - 1) >= 0.02 {
             out.append(Effect(kind: EffectKind.contrast.rawValue, params: ["amount": adjustment.contrast]))
         }
+        return out
+    }
+
+    // MARK: フレームから(アプリ側の配線が使う)
+
+    /// 自動補正を計るための、そのクリップだけを透明な背景に描くプロジェクト。
+    /// プレビュー・書き出しと同じ `Renderer` で描けるように、元のプロジェクトの設定(大きさ・シーン等)はそのまま、
+    /// レイヤーをそのクリップ 1 本だけにし、カメラと背景色を外す。
+    /// 補正で置き換える露出・コントラスト(と無効なエフェクト)は外してから計る(押し直しても補正が積み重ならない)。
+    public static func isolatedProject(for clip: Clip, in project: Project) -> Project {
+        var p = project
+        var c = clip
+        c.effects.removeAll { $0.kind == EffectKind.exposure.rawValue || $0.kind == EffectKind.contrast.rawValue }
+        // 透けると画素が数えられないので、不透明度・トランジション・合成モード・無効化は計るときだけ外す
+        c.opacity = 1
+        c.keyframes["opacity"] = nil
+        c.transitionIn = nil
+        c.transitionOut = nil
+        c.blendMode = nil
+        c.disabled = nil
+        var tr = Track(name: "auto")
+        tr.clips = [c]
+        p.tracks = [tr]
+        p.camera = nil
+        p.bg = Project.transparentBackground
+        return p
+    }
+
+    /// 描いた画像(RGBA8・アルファ乗算済み、左上から)から輝度ヒストグラムを作る。
+    /// ほぼ透明な画素(クリップの外側)は数えない。輝度は Rec.709(VideoScope と同じ係数)。
+    public static func luminanceHistogram(rgbaPremultiplied p: [UInt8], width w: Int, height h: Int, minAlpha: UInt8 = 128) -> [Int]? {
+        guard w > 0, h > 0, p.count >= w * h * 4 else { return nil }
+        var hist = [Int](repeating: 0, count: 256)
+        for i in stride(from: 0, to: w * h * 4, by: 4) {
+            let a = Int(p[i + 3])
+            guard a >= Int(minAlpha), a > 0 else { continue }
+            // アルファ乗算を戻す
+            let r = min(255, Int(p[i]) * 255 / a), g = min(255, Int(p[i + 1]) * 255 / a), b = min(255, Int(p[i + 2]) * 255 / a)
+            let l = min(255, Int((0.2126 * Double(r) + 0.7152 * Double(g) + 0.0722 * Double(b)).rounded()))
+            hist[l] += 1
+        }
+        return hist
+    }
+
+    /// クリップの effects の露出・コントラストを、補正の結果で置き換えた列を返す(他のエフェクトの並びはそのまま)。
+    /// 補正が要らないときは、露出・コントラストを外しただけの列になる。
+    public static func applying(_ adjustment: Adjustment, to effects: [Effect]) -> [Effect] {
+        var out = effects.filter { $0.kind != EffectKind.exposure.rawValue && $0.kind != EffectKind.contrast.rawValue }
+        // 色補正の先頭(他の色いじりより前)に入れる: 露出 → コントラスト → 既存のエフェクト
+        out.insert(contentsOf: self.effects(for: adjustment), at: 0)
         return out
     }
 }
