@@ -65,10 +65,25 @@ public enum FillerDetector {
         guard TranscriptionSupport.supports(clip) else { return [] }
         let url = tempDirectory.appendingPathComponent("moviecut-filler-\(UUID().uuidString).wav")
         defer { try? FileManager.default.removeItem(at: url) }
-        try await Task.detached(priority: .userInitiated) { try TranscriptionAudio.writeWAV(clip: clip, to: url) }.value
+        // detached タスクにはキャンセルが伝わらないため、フラグ経由で抽出ループへ伝える。
+        let flag = CancelFlag()
+        try await withTaskCancellationHandler {
+            try await Task.detached(priority: .userInitiated) {
+                try TranscriptionAudio.writeWAV(clip: clip, to: url, isCancelled: { flag.isSet })
+            }.value
+        } onCancel: { flag.set() }
         try Task.checkCancellation()
         let words = try await transcriber.transcribe(audioURL: url, duration: clip.duration, onProgress: onProgress)
         try Task.checkCancellation()
         return find(in: words, fillers: fillers)
     }
+}
+
+
+/// detached タスクへキャンセルを伝えるためのフラグ(Transcription / SpeakerDiarization と同じ形)。
+private final class CancelFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+    func set() { lock.withLock { value = true } }
+    var isSet: Bool { lock.withLock { value } }
 }
