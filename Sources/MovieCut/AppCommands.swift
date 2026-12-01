@@ -208,6 +208,7 @@ struct AppCommands: Commands {
                 MenuItemView(spec: AppMenuSpec.lutLoadItem(s), perform: run)
                 MenuItemView(spec: AppMenuSpec.colorTransferItem(s), perform: run)
                 MenuItemView(spec: AppMenuSpec.autoWhiteBalanceItem(s), perform: run)
+                MenuItemView(spec: AppMenuSpec.autoColorItem(s), perform: run)
                 items(AppMenuSpec.cutoutItems(s), run)
             }
         }

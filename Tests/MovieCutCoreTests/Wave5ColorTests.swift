@@ -148,11 +148,21 @@ final class Wave5ColorTests: XCTestCase {
         XCTAssertNil(AutoColorCorrection.isolatedProject(for: text, in: p))
 
         let adj = AutoColorCorrection.Adjustment(exposureEV: 0.7, contrast: 1.3, blackPoint: 0, whitePoint: 1)
-        let fx = AutoColorCorrection.applying(adj, to: c.effects)
-        XCTAssertEqual(fx.map(\.kind), ["exposure", "contrast", "vibrance"], "押し直しても積み重ならない")
-        XCTAssertEqual(fx[0].params["ev"] ?? 0, 0.7, accuracy: 1e-9)
+        // 既存: [露出, 自然な彩度, コントラスト]。自然な彩度(番号 1)にキーフレーム、露出(番号 0)にもキーフレーム
+        var k = c
+        k.keyframes[EffectKey.make(1, "amount")] = [Keyframe(t: 0, v: 0.1), Keyframe(t: 1, v: 0.9)]
+        k.keyframes[EffectKey.make(0, "ev")] = [Keyframe(t: 0, v: 1)]
+        XCTAssertTrue(AutoColorCorrection.apply(adj, to: &k))
+        XCTAssertEqual(k.effects.map(\.kind), ["exposure", "contrast", "vibrance"], "押し直しても積み重ならない")
+        XCTAssertEqual(k.effects[0].params["ev"] ?? 0, 0.7, accuracy: 1e-9)
+        XCTAssertEqual(k.keyframes[EffectKey.make(2, "amount")]?.count, 2, "自然な彩度のキーフレームは新しい番号へ付け替える")
+        XCTAssertNil(k.keyframes[EffectKey.make(0, "ev")], "置き換えた露出の古いキーフレームは消す")
+        XCTAssertNil(k.keyframes[EffectKey.make(1, "amount")])
+        XCTAssertFalse(AutoColorCorrection.apply(adj, to: &k), "同じ補正をもう一度当てても変わらない")
         let neutral = AutoColorCorrection.Adjustment(exposureEV: 0, contrast: 1, blackPoint: 0, whitePoint: 1)
-        XCTAssertEqual(AutoColorCorrection.applying(neutral, to: c.effects).map(\.kind), ["vibrance"])
+        var n = c
+        XCTAssertTrue(AutoColorCorrection.apply(neutral, to: &n))
+        XCTAssertEqual(n.effects.map(\.kind), ["vibrance"])
     }
 
     /// 描画経路での確認: 暗い 2 段の画像を、プレビューと同じ Renderer で単体に描いて計る → 補正 → 描き直すと明るくなる。
@@ -191,7 +201,7 @@ final class Wave5ColorTests: XCTestCase {
             return hh.enumerated().reduce(0.0) { $0 + Double($1.offset * $1.element) } / n / 255
         }
         var fixed = iso.tracks[0].clips[0]
-        fixed.effects = AutoColorCorrection.applying(adj, to: fixed.effects)
+        XCTAssertTrue(AutoColorCorrection.apply(adj, to: &fixed))
         let before = try meanLuma(iso.tracks[0].clips[0]), after = try meanLuma(fixed)
         XCTAssertGreaterThan(after, before + 0.1, "明るくなる: \(before) → \(after)")
     }

@@ -302,6 +302,11 @@ final class ProjectModel: ObservableObject {
     @Published var showSilenceSheet = false
     /// ファイル ▸ 画面を収録… のシート(フェーズ D-2)。
     @Published var showScreenRecordingSheet = false
+    /// ファイル ▸ ボイスオーバー・カメラを収録… のシート(第5波)。
+    @Published var showCaptureRecordingSheet = false
+    /// クリップ ▸ 素材を挿入・上書き… のシート(第5波)と、開いたときの素材・開始位置(マッチフレームから開くときに入る)。
+    @Published var showSourceEditSheet = false
+    var sourceEditRequest: SourceEditRequest?
     var silenceClipId: String?
     /// 「シーンで分割…」のシートと、その対象のクリップ。
     @Published var showSceneSheet = false

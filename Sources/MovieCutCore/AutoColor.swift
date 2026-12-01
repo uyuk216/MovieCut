@@ -142,12 +142,21 @@ public enum AutoColorCorrection {
         return luminanceHistogram(rgbaPremultiplied: buf, width: w, height: h)
     }
 
-    /// クリップの effects の露出・コントラストを、補正の結果で置き換えた列を返す(他のエフェクトの並びはそのまま)。
-    /// 補正が要らないときは、露出・コントラストを外しただけの列になる。
-    public static func applying(_ adjustment: Adjustment, to effects: [Effect]) -> [Effect] {
-        var out = effects.filter { $0.kind != EffectKind.exposure.rawValue && $0.kind != EffectKind.contrast.rawValue }
-        // 色補正の先頭(他の色いじりより前)に入れる: 露出 → コントラスト → 既存のエフェクト
-        out.insert(contentsOf: self.effects(for: adjustment), at: 0)
-        return out
+    /// クリップの露出・コントラストのエフェクトを、補正の結果で置き換える(押し直しても積み重ならない)。
+    /// 補正は先頭に入れる(素の素材で計ったので、他の色いじりより前に効かせる): 露出 → コントラスト → 既存のエフェクト。
+    /// エフェクトの番号で持つキーフレームは付け替え、外した露出・コントラストのキーフレームは消す。変化があれば true。
+    @discardableResult
+    public static func apply(_ adjustment: Adjustment, to c: inout Clip) -> Bool {
+        guard EffectEditing.supports(c.type) else { return false }
+        let before = c
+        let replaced: Set<String> = [EffectKind.exposure.rawValue, EffectKind.contrast.rawValue]
+        let removed = c.effects.indices.filter { replaced.contains(c.effects[$0].kind) }
+        let removedSet = Set(removed)
+        let added = effects(for: adjustment)
+        EffectEditing.remapKeyframes(&c) { i in
+            removedSet.contains(i) ? nil : i - removed.filter { $0 < i }.count + added.count
+        }
+        c.effects = added + c.effects.enumerated().filter { !removedSet.contains($0.offset) }.map(\.element)
+        return c != before
     }
 }

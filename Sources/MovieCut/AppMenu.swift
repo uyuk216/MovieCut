@@ -7,7 +7,7 @@ enum MenuCommand: Hashable {
     case checkForUpdates
     // ヘルプ ▸ システムレポートを書き出す…(診断情報の zip。ショートカットは持たない)
     case systemReport
-    case addMedia, screenRecord, importPSD, importSVG, importMIDI, importImageSequence, importRigFolder, importRigPSD, export, exportPreset(ExportPreset), exportCustomPreset(String), saveCustomPreset, importFcpXml, importPrproj, importOtio
+    case addMedia, screenRecord, captureRecord, importPSD, importSVG, importMIDI, importImageSequence, importRigFolder, importRigPSD, export, exportPreset(ExportPreset), exportCustomPreset(String), saveCustomPreset, importFcpXml, importPrproj, importOtio
     // 字幕(B3)とチャプター
     case importSubtitles, exportSubtitles, generateSubtitles, copyChapters, copyChaptersColor(MarkerColor)
     // 字幕を AI で翻訳して SRT に書き出す(ショートカットは持たない)
@@ -78,6 +78,8 @@ enum MenuCommand: Hashable {
     case exportThumbnail
     // 出力 ▸ サムネイル候補を書き出す…(点数の高いコマを 5 枚。ショートカットは持たない)
     case exportThumbnailCandidates
+    // 第5波: クリップ ▸ マッチフレーム / 素材を挿入・上書き… / 自動色補正(ショートカットは持たない)
+    case matchFrame, sourceEdit, autoColor
     case makeThumbnail
     // 出力 ▸ GIFとして書き出す…(ショートカットは持たない)
     case exportGIF, exportAPNG
@@ -98,7 +100,7 @@ enum MenuCommand: Hashable {
     // ファイル ▸ プロジェクトテンプレート(テンプレートとして保存 / テンプレートから新規作成。ショートカットは持たない)
     case saveTemplate, newFromTemplate(String)
     // A6: クリップのコピー / 切り取り / 貼り付け / 全選択(ショートカットは持たない: ⌘C ⌘X ⌘V ⌘A は responder chain が受ける)と、レイヤー
-    case copyClips, cutClips, pasteClips, selectAllClips, layerLock, layerSolo, layerTarget, layerDelete, layerHeight(LayerHeight)
+    case copyClips, cutClips, pasteClips, selectAllClips, layerLock, layerSolo, layerSyncLock, layerTarget, layerDelete, layerHeight(LayerHeight)
     case clipLock
     // クリップ ▸ クリップを消音 / 消音を解除(音のあるクリップと複合クリップ。ショートカットなし)
     case clipMute
@@ -355,6 +357,9 @@ struct MenuState: Equatable {
     var canTreatAsVoice = false
     var clipsTreatedAsVoice = false
     var layerSolo = false
+    var layerSyncLocked = true
+    var canMatchFrame = false        // 選んだクリップの上に再生ヘッドがあり、素材の時刻を逆引きできる
+    var hasMediaPool = false         // 素材リストに置ける素材がある(挿入・上書き)
     /// 対象のレイヤーがトラックターゲット(新しく足すクリップの行き先)
     var layerIsTarget = false
     /// 選んだクリップ 1 つが、隣り合うクリップとのロールができる / スリップできる
@@ -554,6 +559,8 @@ struct MenuState: Equatable {
         canGenerateSubtitles = SubtitleGeneration.hasTargets(m.project)
         hasMissingMedia = !MissingMedia.find(in: m.project).isEmpty
         hasUnusedMedia = !UnusedMedia.find(in: m.project).isEmpty
+        hasMediaPool = m.project.mediaPool.contains { ClipEditing.isSupportedMedia(path: $0) }
+        canMatchFrame = m.selectedClip.flatMap { InsertEditing.sourceTime(of: $0, at: m.currentTime) } != nil
         hasSavedFile = m.fileURL != nil
         hasGaps = !TimelineQuery.gapStarts(in: m.project).isEmpty
         overlapCount = PreviewPicking.stack(in: m.project, at: m.currentTime).count
@@ -572,6 +579,7 @@ struct MenuState: Equatable {
             hasLayerTarget = true
             layerLocked = m.project.tracks[li].isLocked
             layerSolo = m.project.tracks[li].isSolo
+            layerSyncLocked = m.project.tracks[li].isSyncLocked
             layerIsTarget = m.project.targetTrackId == m.project.tracks[li].id
             layerDeleteBlocked = LayerEditing.deleteBlockedReason(in: m.project, index: li)
             layerHeight = LayerHeight.of(m.project.tracks[li])
@@ -742,6 +750,7 @@ enum AppMenuSpec {
     static func file(_ s: MenuState) -> [MenuItemSpec] {
         [MenuItemSpec(command: .addMedia, title: "素材を追加…", shortcut: cmd("i"), enabled: s.canEdit, checked: nil),
          MenuItemSpec(command: .screenRecord, title: "画面を収録…", shortcut: nil, enabled: s.canEdit, checked: nil, hint: "画面・ウィンドウ・範囲を動画に"),
+         MenuItemSpec(command: .captureRecord, title: "ボイスオーバー・カメラを収録…", shortcut: nil, enabled: s.canEdit, checked: nil, hint: "マイク・Webカメラで録って再生位置へ"),
          MenuItemSpec(command: .importPSD, title: "PSDを読み込む…", shortcut: nil, enabled: s.canEdit, checked: nil, hint: "レイヤーごとに画像クリップへ"),
          MenuItemSpec(command: .importSVG, title: "SVGを読み込む…", shortcut: nil, enabled: s.canEdit, checked: nil, hint: "指定解像度で画像化して配置"),
          MenuItemSpec(command: .importMIDI, title: "MIDIを読み込む…", shortcut: nil, enabled: s.canEdit, checked: nil, hint: "音声化して配置、ノートはマーカーに"),
@@ -1223,7 +1232,9 @@ enum AppMenuSpec {
          MenuItemSpec(command: .selectClipAtPlayhead, title: "再生位置のクリップを選ぶ", shortcut: MenuShortcut(key: .upArrow, modifiers: [.control, .option]), enabled: s.canEdit && s.hasClips, checked: nil, hint: "手前のクリップ"),
          MenuItemSpec(command: .cycleOverlapping, title: "重なったクリップを巡回選択", shortcut: nil, enabled: s.canEdit && s.overlapCount >= 2, checked: nil, hint: "プレビューを ⌥ クリックでも"),
          MenuItemSpec(command: .selectShortClips, title: "短いクリップを選ぶ", shortcut: nil, enabled: s.canEdit && s.hasShortClips, checked: nil, hint: "6 コマ未満"),
-         MenuItemSpec(command: .sourceUsage, title: "元素材の使用範囲を表示", shortcut: nil, enabled: s.hasSourceUsage, checked: nil, hint: "選んだクリップが使う素材の区間")]
+         MenuItemSpec(command: .sourceUsage, title: "元素材の使用範囲を表示", shortcut: nil, enabled: s.hasSourceUsage, checked: nil, hint: "選んだクリップが使う素材の区間"),
+         MenuItemSpec(command: .matchFrame, title: "マッチフレーム", shortcut: nil, enabled: s.canEdit && s.canMatchFrame, checked: nil, hint: "再生位置のコマを素材側で開く"),
+         MenuItemSpec(command: .sourceEdit, title: "素材を挿入・上書き…", shortcut: nil, enabled: s.canEdit && s.hasMediaPool, checked: nil, hint: "素材リストから再生位置へ")]
     }
 
     static func clipLayerAndVoice(_ s: MenuState) -> [MenuItemSpec] {
@@ -1261,6 +1272,7 @@ enum AppMenuSpec {
         let on = s.canEdit && s.hasLayerTarget
         return [MenuItemSpec(command: .layerLock, title: "レイヤーをロック", shortcut: nil, enabled: on, checked: on ? s.layerLocked : false),
                 MenuItemSpec(command: .layerSolo, title: "レイヤーをソロ", shortcut: nil, enabled: on, checked: on ? s.layerSolo : false),
+                MenuItemSpec(command: .layerSyncLock, title: "同期ロック", shortcut: nil, enabled: on, checked: on ? s.layerSyncLocked : false, hint: "挿入編集で一緒に後ろへずらす"),
                 MenuItemSpec(command: .layerTarget, title: "トラックターゲットにする", shortcut: nil, enabled: on, checked: on ? s.layerIsTarget : false, hint: "素材・テキスト・字幕の行き先")]
     }
 
@@ -1549,6 +1561,11 @@ enum AppMenuSpec {
         MenuItemSpec(command: .autoWhiteBalance, title: "自動ホワイトバランス", shortcut: nil, enabled: s.canEdit && s.canAutoColor, checked: nil)
     }
 
+    /// クリップ ▸ 自動色補正(選んだ画像・動画の再生位置のコマから、露出とコントラストを決める。1 回の Undo)。
+    static func autoColorItem(_ s: MenuState) -> MenuItemSpec {
+        MenuItemSpec(command: .autoColor, title: "自動色補正", shortcut: nil, enabled: s.canEdit && s.canAutoColor, checked: nil, hint: "露出とコントラスト")
+    }
+
     static func lutLoadItem(_ s: MenuState) -> MenuItemSpec {
         MenuItemSpec(command: .lutLoad, title: "LUT を読み込む…", shortcut: nil, enabled: s.canEdit && s.canEffect, checked: nil)
     }
@@ -1775,7 +1792,7 @@ enum AppMenuSpec {
 
     /// 私たちが足す項目すべて(重複するショートカットが無いかの確認用)。
     static func all(_ s: MenuState) -> [MenuItemSpec] {
-        [about, checkForUpdates, settings(s), videoSettings(s)] + file(s) + recentItems(s) + [recentClear(s), welcomeToggle(s)] + mediaSubtitleItems(s) + chapterColorItems(s) + [ aiScript(s), aiSettings(s), textGenerationSettingsItem(s), imageGenerationSettingsItem(s), aiChapters(s), aiTitles(s), exportCurrent(s)] + rangeItems(s) + imageExportItems(s) + [gifExport(s), apngExport(s), ymmpExport(s), webVideoExport(s), pngWavExport(s), exoExport(s), fcpXmlExport(s), edlExport(s), otioExport(s), otioImport(s)] + pluginExportItems(s) + exportPresets(s, custom: CustomExportPresetStore.load(from: CustomExportPresetStore.defaultURL())) + exportQueueItems(s) + [loudnessItem(s), trackMixerItem(s), clipListItem(s), noteListItem(s)] + scriptStoryboardItems(s) + scriptCSVItems(s) + [makeProxies(s), manageProxiesItem(s)] + [] + clipMenu(s).flatMap { $0 } + multicamItems(s) + keyframeItems(s) + animationItems(s) + beatKeyframeItems(s) + beatCutItems(s) + transitionKindItems(s, edge: .in) + transitionKindItems(s, edge: .out) + transitionActions(s) + transitionQuick(s) + effectKindItems(s) + pluginEffectItems(s) + effectPresetItems(s) + effectActions(s) + faceBlurItems(s) + textStyleItems(s) + textStyleAllItems(s) + textAnimItems(s) + [textVerticalItem(s), textPerCharItem(s), textCounterItem(s), dictionaryItem(s), scriptTableItem(s), dialogueSuggestionsItem(s), aiRoughCutItem(s), saveItemTemplateItem(s)] + itemTemplateApplyItems(s) + itemTemplateCreateItems(s) + pipItems(s) + splitLayoutItems(s) + speedItems(s) + [freezeFrameItem(s)] + audioItems(s) + [sceneSplitItem(s), silenceCutItem(s)] + rangeDeleteItems(s) + [audioAutoSyncItem(s), beatMarkersItem(s), remixItem(s), scaleDuplicateItem(s), beatPlaceItem(s), intervalPlaceItem(s), sequencePlaceItem(s), imageCropItem(s), videoCropItem(s), fillerCutItem(s), transcriptEditItem(s), speakerDiarizationItem(s), lutLoadItem(s), colorTransferItem(s), autoWhiteBalanceItem(s)] + editAdd(s) + clipboardItems(s) + [findReplace(s)] + layerItems(s) + [layerDeleteItem(s)] + layerHeightItems(s) + playback(s) + trimLoopWidthItems(s)
+        [about, checkForUpdates, settings(s), videoSettings(s)] + file(s) + recentItems(s) + [recentClear(s), welcomeToggle(s)] + mediaSubtitleItems(s) + chapterColorItems(s) + [ aiScript(s), aiSettings(s), textGenerationSettingsItem(s), imageGenerationSettingsItem(s), aiChapters(s), aiTitles(s), exportCurrent(s)] + rangeItems(s) + imageExportItems(s) + [gifExport(s), apngExport(s), ymmpExport(s), webVideoExport(s), pngWavExport(s), exoExport(s), fcpXmlExport(s), edlExport(s), otioExport(s), otioImport(s)] + pluginExportItems(s) + exportPresets(s, custom: CustomExportPresetStore.load(from: CustomExportPresetStore.defaultURL())) + exportQueueItems(s) + [loudnessItem(s), trackMixerItem(s), clipListItem(s), noteListItem(s)] + scriptStoryboardItems(s) + scriptCSVItems(s) + [makeProxies(s), manageProxiesItem(s)] + [] + clipMenu(s).flatMap { $0 } + multicamItems(s) + keyframeItems(s) + animationItems(s) + beatKeyframeItems(s) + beatCutItems(s) + transitionKindItems(s, edge: .in) + transitionKindItems(s, edge: .out) + transitionActions(s) + transitionQuick(s) + effectKindItems(s) + pluginEffectItems(s) + effectPresetItems(s) + effectActions(s) + faceBlurItems(s) + textStyleItems(s) + textStyleAllItems(s) + textAnimItems(s) + [textVerticalItem(s), textPerCharItem(s), textCounterItem(s), dictionaryItem(s), scriptTableItem(s), dialogueSuggestionsItem(s), aiRoughCutItem(s), saveItemTemplateItem(s)] + itemTemplateApplyItems(s) + itemTemplateCreateItems(s) + pipItems(s) + splitLayoutItems(s) + speedItems(s) + [freezeFrameItem(s)] + audioItems(s) + [sceneSplitItem(s), silenceCutItem(s)] + rangeDeleteItems(s) + [audioAutoSyncItem(s), beatMarkersItem(s), remixItem(s), scaleDuplicateItem(s), beatPlaceItem(s), intervalPlaceItem(s), sequencePlaceItem(s), imageCropItem(s), videoCropItem(s), fillerCutItem(s), transcriptEditItem(s), speakerDiarizationItem(s), lutLoadItem(s), colorTransferItem(s), autoWhiteBalanceItem(s), autoColorItem(s)] + editAdd(s) + clipboardItems(s) + [findReplace(s)] + layerItems(s) + [layerDeleteItem(s)] + layerHeightItems(s) + playback(s) + trimLoopWidthItems(s)
             + gotoEnds(s) + gotoNeighbours(s) + [gotoTime(s)] + markerItems(s) + markerColorItems(s) + markerList(s) + reviewCommentItems(s) + reviewCommentList(s)
             + zoom(s) + resolutions(s) + recentResolutions(s) + [customResolution(s), swapResolution(s)] + fpsItems(s) + recentFpsItems(s) + [customFps(s)] + codecItems(s) + backgroundItems(s)
             + dockPanels(s) + dockLayouts(s) + previewBackgroundItems(s) + previewTierItems(s) + [previewGuidesVisibilityItem(s)] + guideItems(s) + [previewSnapItem(s), previewProxy(s), proxyAutoCreateItem(s), fullScreen(s)] + help.flatMap { $0 }
@@ -1832,6 +1849,7 @@ enum AppMenu {
             switch c {
             case .addMedia: m.chooseAndAddMedia()
             case .screenRecord: m.showScreenRecordingSheet = true
+            case .captureRecord: m.showCaptureRecordingSheet = true
             case .importPSD: m.chooseAndImportPSD()
             case .importFcpXml: m.chooseAndImportFcpXml()
             case .importPrproj: m.chooseAndImportPrproj()
@@ -1964,6 +1982,7 @@ enum AppMenu {
             case .treatAsVoice: m.toggleTreatAsVoiceSelected()
             case .layerLock: if let i = m.targetLayerIndex { m.toggleLayerLock(i) }
             case .layerSolo: if let i = m.targetLayerIndex { m.toggleLayerSolo(i) }
+            case .layerSyncLock: if let i = m.targetLayerIndex { m.toggleLayerSyncLock(i) }
             case .layerTarget: if let i = m.targetLayerIndex { m.toggleTrackTarget(i) }
             case .layerDelete: if let i = m.targetLayerIndex { m.requestDeleteLayer(i) }
             case .layerHeight(let h): if let i = m.targetLayerIndex { m.setLayerHeight(i, h) }
@@ -2020,6 +2039,9 @@ enum AppMenu {
             case .lutLoad: m.chooseAndLoadLUT()
             case .colorTransferLoad: m.chooseColorTransferReference()
             case .autoWhiteBalance: m.autoWhiteBalanceSelected()
+            case .autoColor: m.autoColorSelected()
+            case .matchFrame: m.matchFrameSelected()
+            case .sourceEdit: m.openSourceEdit(path: nil, inPoint: nil)
             case .textStyleApply(let id): m.applyTextStyleSelected(id)
             case .textStyleApplyAll(let id): m.applyTextStyleToAll(id: id)
             case .textAnim(let k): m.setTextAnim(k)

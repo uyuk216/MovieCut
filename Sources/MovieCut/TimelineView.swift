@@ -2190,6 +2190,7 @@ final class TimelineCanvas: NSView {
         menu.addItem(.separator())
         add("ロック", checked: tr.isLocked) { m.toggleLayerLock(i) }
         add("ソロ", checked: tr.isSolo) { m.toggleLayerSolo(i) }
+        add("同期ロック(挿入編集で一緒にずらす)", checked: tr.isSyncLocked) { m.toggleLayerSyncLock(i) }
         menu.addItem(.separator())
         add("レイヤーを削除…", enabled: LayerEditing.deleteBlockedReason(in: m.project, index: i) == nil) { m.requestDeleteLayer(i) }
         menu.addItem(.separator())
