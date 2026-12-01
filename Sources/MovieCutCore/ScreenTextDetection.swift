@@ -1,0 +1,107 @@
+import Foundation
+
+// 画面内文字検出(OCR)(第7波 項目6の仮コード。統括作成・Claude 精査待ち)。
+// - 棚卸し: 画面内の文字検出は無かった(VNRecognizeText の使用なし。字幕・文字起こしは音声が対象)。
+//   Vision は顔・物体・マスク・追跡で使われている。
+// - 考え方: 検出結果はクリップに持たせる(行ごとに文字列・確信度・矩形・時刻)。検出そのものは
+//   Vision の VNRecognizeText を使う(実走は Claude の統合時に行う)。このファイルは結果の型・
+//   保存形式と、検出後の純粋な処理(確信度での絞り込み・読む順への並べ替え・検索)を置く。
+// - 座標は TrackRect と同じ正規化座標(0〜1・左上原点)。時刻はクリップの頭からの秒。
+// - 文字まわりには触らない(ここで扱うのは検出した文字列のデータであって、文字の描画ではない)。
+
+/// 検出した文字の 1 行。
+public struct ScreenTextLine: Codable, Equatable, Sendable {
+    /// 検出した文字列。
+    public var text: String
+    /// 確信度(0〜1)。
+    public var confidence: Double
+    /// 文字の矩形(正規化座標 0〜1・左上原点)。
+    public var rect: TrackRect
+    /// クリップの頭からの秒。
+    public var t: Double
+
+    public init(text: String, confidence: Double, rect: TrackRect, t: Double) {
+        self.text = text
+        self.confidence = confidence
+        self.rect = rect
+        self.t = t
+    }
+
+    /// 確信度(0〜1 に丸める。有限でない値は 0)。
+    public var confidenceOrDefault: Double {
+        guard confidence.isFinite else { return 0 }
+        return min(max(confidence, 0), 1)
+    }
+}
+
+/// クリップの画面内文字の検出結果。
+public struct ScreenTextResult: Codable, Equatable, Sendable {
+    /// 検出した行(時刻順とは限らない。読む順は `ScreenTextDetection.sortedForReading` で整える)。
+    public var lines: [ScreenTextLine] = []
+    /// 検出に使った言語("ja" 等)。未設定は書かない。
+    public var language: String? = nil
+    public var extra: [String: JSONValue] = [:]
+
+    static let knownKeys: Set<String> = ["lines", "language"]
+
+    public init() {}
+    public init(lines: [ScreenTextLine] = [], language: String? = nil) {
+        self.lines = lines
+        self.language = language
+    }
+
+    /// 行があるか。
+    public var hasLines: Bool { !lines.isEmpty }
+
+    public init(from decoder: Decoder) throws {
+        let l = Lenient(c: try decoder.container(keyedBy: AnyKey.self), known: Self.knownKeys)
+        lines = l.value("lines") ?? []
+        language = l.string("language")
+        extra = l.extra()
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: AnyKey.self)
+        for (k, v) in extra { try c.encode(v, forKey: AnyKey(k)) }
+        try c.encode(lines, forKey: AnyKey("lines"))
+        try c.encodeIfPresent(language, forKey: AnyKey("language"))
+    }
+}
+
+/// 画面内文字の検出後の処理。純粋関数で、画像に触れない。
+public enum ScreenTextDetection {
+    /// 同じ行とみなす上下の許容幅(正規化座標)。
+    public static let rowTolerance = 0.02
+
+    /// 確信度が低い行を落とす。
+    public static func filter(_ lines: [ScreenTextLine], minConfidence: Double) -> [ScreenTextLine] {
+        lines.filter { $0.confidenceOrDefault >= minConfidence }
+    }
+
+    /// 読む順に並べる(上から下へ、同じ行は左から右へ)。
+    public static func sortedForReading(_ lines: [ScreenTextLine]) -> [ScreenTextLine] {
+        // 上端で並べ、上下が rowTolerance 以内なら同じ行として左から右へ並べる
+        let byY = lines.sorted { $0.rect.y < $1.rect.y }
+        var rows: [[ScreenTextLine]] = []
+        for line in byY {
+            if let last = rows.last, let first = last.first, abs(line.rect.y - first.rect.y) <= rowTolerance {
+                rows[rows.count - 1].append(line)
+            } else {
+                rows.append([line])
+            }
+        }
+        return rows.flatMap { $0.sorted { $0.rect.x < $1.rect.x } }
+    }
+
+    /// 全文(読む順に並べてつなぐ)。
+    public static func joinedText(_ lines: [ScreenTextLine], separator: String = "\n") -> String {
+        sortedForReading(lines).map { $0.text }.joined(separator: separator)
+    }
+
+    /// 文字列を含む行を探す(大文字・小文字を区別しない部分一致)。時刻順に返す。
+    public static func find(_ query: String, in lines: [ScreenTextLine]) -> [ScreenTextLine] {
+        guard !query.isEmpty else { return [] }
+        let q = query.lowercased()
+        return lines.filter { $0.text.lowercased().contains(q) }.sorted { $0.t < $1.t }
+    }
+}

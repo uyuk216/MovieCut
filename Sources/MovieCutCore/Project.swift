@@ -676,6 +676,8 @@ public struct Clip: Codable, Equatable, Identifiable {
     public var tracking: ObjectTrack? = nil
     /// 平面トラッキング: 平面の4隅の追跡結果。未設定は書かない。
     public var planarTrack: PlanarTrack? = nil
+    /// 画面内文字検出(OCR)の結果。未設定は書かない。
+    public var screenText: ScreenTextResult? = nil
     /// オブジェクトマスク(対象の輪郭マスク+追跡伝播。Premiere の AI オブジェクトマスク等価)。無いときはファイルに書かない。形のマスク(`mask`)とは別に、両方あれば両方かかる。
     public var objectMask: ObjectMask? = nil
     /// HSL マスク(色相・彩度・輝度で選んだ範囲だけ残すマスク。Premiere 27.0「HSL マスキング」等価)。無いときはファイルに書かない。形のマスク(`mask`)・オブジェクトマスクとは別に、全部あれば全部かかる。
@@ -684,7 +686,7 @@ public struct Clip: Codable, Equatable, Identifiable {
     /// B-1(案B): 読み込み時に退避した既知キーの記録(ファイルには書かない。等しさにも入れない)
     public var salvageTracker = ExtraSalvageTracker()
 
-    static let knownKeys: Set<String> = ["id", "type", "voicevoxAccent", "subtitleText", "tachieId", "mouthDrive", "speakingOnly", "followsProjectEnd", "playsAnimation", "start", "duration", "offset", "src", "srcDuration", "x", "y", "scale", "opacity", "volume", "blur", "text", "fontSize", "color", "outline", "font", "charId", "subtitle", "w", "h", "strength", "shape", "blurMode", "bokehShape", "mosaicSize", "rotation", "flipH", "flipV", "crop", "keyframes", "transitionIn", "transitionOut", "effects", "fadeIn", "fadeOut", "fadeCurve", "speed", "reverse", "keepPitch", "rampKeepPitch", "freeze", "speedRamp", "frameBlend", "frameFlow", "audioFx", "pan", "channelMode", "textStyle", "textAnim", "bubble", "counter", "valueRef", "duck", "visualizer", "stabilize", "stabilizeRoll", "rollingShutter", "lensCorrection", "tracks", "sceneId", "mask", "meshWarp", "puppetWarp", "blendMode", "group", "ruby", "charDecor", "figure", "note", "locked", "muted", "disabled", "treatAsVoice", "audioCategory", "tracking", "planarTrack", "objectMask", "hslMask", "inputColorSpace", "gradeNodes", "shotMatch"]
+    static let knownKeys: Set<String> = ["id", "type", "voicevoxAccent", "subtitleText", "tachieId", "mouthDrive", "speakingOnly", "followsProjectEnd", "playsAnimation", "start", "duration", "offset", "src", "srcDuration", "x", "y", "scale", "opacity", "volume", "blur", "text", "fontSize", "color", "outline", "font", "charId", "subtitle", "w", "h", "strength", "shape", "blurMode", "bokehShape", "mosaicSize", "rotation", "flipH", "flipV", "crop", "keyframes", "transitionIn", "transitionOut", "effects", "fadeIn", "fadeOut", "fadeCurve", "speed", "reverse", "keepPitch", "rampKeepPitch", "freeze", "speedRamp", "frameBlend", "frameFlow", "audioFx", "pan", "channelMode", "textStyle", "textAnim", "bubble", "counter", "valueRef", "duck", "visualizer", "stabilize", "stabilizeRoll", "rollingShutter", "lensCorrection", "tracks", "sceneId", "mask", "meshWarp", "puppetWarp", "blendMode", "group", "ruby", "charDecor", "figure", "note", "locked", "muted", "disabled", "treatAsVoice", "audioCategory", "tracking", "planarTrack", "screenText", "objectMask", "hslMask", "inputColorSpace", "gradeNodes", "shotMatch"]
 
     public init() {}
 
@@ -929,6 +931,10 @@ public struct Clip: Codable, Equatable, Identifiable {
         if let raw: JSONValue = l.value("planarTrack") {
             if let v: PlanarTrack = l.value("planarTrack") { planarTrack = v.hasValidSamples ? v.normalized : nil } else { extra["planarTrack"] = raw }
         }
+        // 画面内文字検出: 読めない型は捨てずに書き戻す。行が空の結果は未設定と同じ
+        if let raw: JSONValue = l.value("screenText") {
+            if let v: ScreenTextResult = l.value("screenText") { screenText = v.hasLines ? v : nil } else { extra["screenText"] = raw }
+        }
         // オブジェクトマスク: 読めない型は捨てずに書き戻す。空(有効サンプルなし)は未設定と同じ
         if let raw: JSONValue = l.value("objectMask") {
             if let v: ObjectMask = l.value("objectMask") { objectMask = v.hasValidSamples ? v.normalized : nil } else { extra["objectMask"] = raw }
@@ -1087,6 +1093,7 @@ public struct Clip: Codable, Equatable, Identifiable {
         if let a = voicevoxAccent, !a.isEmpty { try c.encode(a, forKey: AnyKey("voicevoxAccent")) }
         if let tr = tracking, tr.hasValidSamples { try c.encode(tr, forKey: AnyKey("tracking")) }
         if let pt = planarTrack, pt.hasValidSamples { try c.encode(pt, forKey: AnyKey("planarTrack")) }
+        if let st = screenText, st.hasLines { try c.encode(st, forKey: AnyKey("screenText")) }
         if let om = objectMask, om.hasValidSamples { try c.encode(om, forKey: AnyKey("objectMask")) }
         try c.encodeIfPresent(hslMask, forKey: AnyKey("hslMask"))
         try c.encodeIfPresent(subtitleText, forKey: AnyKey("subtitleText"))
