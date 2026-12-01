@@ -178,3 +178,22 @@
 - VST3 遅延補償の実プラグインでの確認(遅れを持つプラグインが無い)。
 - アプリの画面での操作確認(ステムのメニュー・字幕の言語・ランプのトグル・アングルの静止画)はアプリ側テストと
   ビルドまで。画面にアプリを出しての目視はしていない(指示どおり画面に残さないため)。
+
+## マージ競合の解消(2026-12-02)
+
+本家 feat/muse-access を第6波ブランチへマージした。
+
+### d6fe17d(全体精査 領域4修正)
+- 競合 5 か所(AudioMixer 2、ExportPreset / Exporter / PngWavExporter 各 1)は、同じ「正規化前の中間ミックスを潰さない」直しの設計違いが原因。
+- 中間ミックスは第6波側の `keepHeadroom:` + `normalize(inputHasHeadroom:)` に一本化した。本家側の `clampOutput:` は削除した。正規化が無効なら従来どおり丸めるので、ビット同一は保たれる。
+- 全体精査 A4-B1(範囲・試聴の切り出しに依存させず、クリップ全体で測る)は競合せず、そのまま残っている。
+- FullAuditArea4FixTests は `clampOutput: false` を `keepHeadroom: true` に直した(意図は変えていない)。
+- Wave6LoudnessHeadroomTests(4 件)と FullAuditArea4FixTests(3 件)は、合わせて 7 件すべて通った。
+
+### 9a6ae5c(全体精査 B-1 案B。退避した extra の復活の直し)
+- 競合なしで自動マージされた(Project.swift、FullAuditB1FixTests)。
+
+### 全体テスト
+- 4169 件実行、スキップ 10 件、失敗 4 アサーション(3 テスト)。
+- 失敗は既知の AquesTalk 実機系だけ: AquesTalkPluginTests.testRealPlayerMatchesElectronReference、AquesTalkSpeedTests.testRealPlayerSpeedNilMatchesElectronReference、RealEngineTests.testAquesTalkReimuMatchesElectronReference。
+- 文字まわり(TextStyle／文字描画経路)には触っていない。
