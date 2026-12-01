@@ -404,6 +404,13 @@ public extension AudioFxEditing {
         }
     }
 
+    /// エコーの間隔を秒で直接入れる(BPM 同期の換算結果用。範囲に収め、1 ミリ秒に丸める)。
+    @discardableResult
+    static func setEchoTime(_ c: inout Clip, seconds: Double) -> Bool {
+        let x = (clamped(seconds, AudioFx.Echo.timeRange) * 1000).rounded() / 1000
+        return editExtended(&c) { x2 in var d = x2.echo ?? AudioFx.Echo(); d.time = x; x2.echo = d }
+    }
+
     // MARK: 低音質化
 
     enum LowQualityParam: CaseIterable, Sendable {

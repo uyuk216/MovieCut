@@ -363,6 +363,9 @@ struct AudioFxExtendedPanel: View {
                             _ = AudioFxEditing.setEcho(&$0, p, $1)
                         }
                     }
+                    BpmSyncGroup(clip: c, range: AudioFx.Echo.timeRange, currentSeconds: k.timeSeconds) { sec in
+                        model.setAudioFx({ _ = AudioFxEditing.setEchoTime(&$0, seconds: sec) }, name: "エコーの時間（BPM 同期）", clipId: clipId)
+                    }
                     Text(L10n.t("ディレイより柔らかく、繰り返すたびに高域が落ちます。"))
                         .font(MCDesign.Font.subheadline).foregroundStyle(.secondary)
                 }.opacity((d?.enabled ?? false) ? 1 : 0.45)

@@ -275,6 +275,9 @@ struct AudioFxPanel: View {
                                  format: { p == .time ? String(format: L10n.t("%.2f 秒"), $0) : "\(Int(($0 * 100).rounded()))%" },
                                  undo: p.undoName) { _ = AudioFxEditing.setDelay(&$0, p, $1) }
                     }
+                    BpmSyncGroup(clip: c, range: AudioFx.Delay.timeRange, currentSeconds: k.timeSeconds) { sec in
+                        model.setAudioFx({ _ = AudioFxEditing.setDelayTime(&$0, seconds: sec) }, name: "ディレイの時間（BPM 同期）", clipId: clipId)
+                    }
                     Text(L10n.t("遅れた音を重ねます(エコー)。繰り返しを大きくすると尾が長くなります。"))
                         .font(MCDesign.Font.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }

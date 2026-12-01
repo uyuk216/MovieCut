@@ -173,4 +173,46 @@ final class Wave3AudioParamTests: XCTestCase {
         a.reverb?.preDelay = 30
         XCTAssertEqual(a.cacheToken, b.cacheToken)
     }
+
+    // MARK: 項目3: ディレイの BPM 同期(UI 換算のみ)
+
+    func testNoteToSecondsConversion() {
+        let r = AudioFx.Delay.timeRange
+        // 120 BPM: 4分 = 0.5 秒、8分 = 0.25 秒、付点8分 = 0.375 秒、8分3連 = 1/6 秒
+        XCTAssertEqual(BpmSync.delaySeconds(bpm: 120, note: .init(.quarter), range: r)?.seconds, 0.5)
+        XCTAssertEqual(BpmSync.delaySeconds(bpm: 120, note: .init(.eighth), range: r)?.seconds, 0.25)
+        XCTAssertEqual(BpmSync.delaySeconds(bpm: 120, note: .init(.eighth, .dotted), range: r)?.seconds, 0.375)
+        XCTAssertEqual(BpmSync.delaySeconds(bpm: 120, note: .init(.eighth, .triplet), range: r)?.seconds ?? 0, 0.167, accuracy: 1e-9)
+        XCTAssertEqual(BpmSync.delaySeconds(bpm: 90, note: .init(.quarter), range: r)?.seconds ?? 0, 0.667, accuracy: 1e-9)
+        XCTAssertEqual(BpmSync.delaySeconds(bpm: 120, note: .init(.quarter), range: r)?.clamped, false)
+    }
+
+    func testNoteConversionClampsAndRejectsBadBpm() {
+        let r = AudioFx.Delay.timeRange   // 0.01〜2 秒
+        let slow = BpmSync.delaySeconds(bpm: 40, note: .init(.whole), range: r)!   // 6 秒 → 2 秒に収める
+        XCTAssertEqual(slow.seconds, 2); XCTAssertTrue(slow.clamped)
+        let fast = BpmSync.delaySeconds(bpm: 400, note: .init(.sixteenth, .triplet), range: r)!   // 約 0.025 秒(範囲内)
+        XCTAssertFalse(fast.clamped)
+        XCTAssertNil(BpmSync.delaySeconds(bpm: nil, note: .init(.quarter), range: r))
+        XCTAssertNil(BpmSync.delaySeconds(bpm: 0, note: .init(.quarter), range: r))
+        XCTAssertNil(BpmSync.delaySeconds(bpm: .nan, note: .init(.quarter), range: r))
+        XCTAssertNil(BpmSync.delaySeconds(bpm: 5000, note: .init(.quarter), range: r))
+        XCTAssertEqual(BpmSync.Note.all.count, 15)
+    }
+
+    /// 換算結果は従来どおりの秒だけで保存され、保存形式に BPM や音符は現れない。
+    func testBpmSyncKeepsStorageFormatSecondsOnly() throws {
+        var c = clip()
+        let s = BpmSync.delaySeconds(bpm: 128, note: .init(.eighth, .dotted), range: AudioFx.Delay.timeRange)!.seconds
+        XCTAssertTrue(AudioFxEditing.setDelayTime(&c, seconds: s))
+        XCTAssertEqual(c.audioFx?.delay?.timeSeconds ?? 0, 0.352, accuracy: 1e-9)      // 60/128 × 0.75 = 0.3516
+        let json = try encoded(c.audioFx!.delay!)
+        XCTAssertEqual(json, #"{"time":0.352}"#)
+        let old: AudioFx.Delay = try decode(#"{"time":0.3,"feedback":0.4,"mix":0.3}"#)
+        XCTAssertEqual(old.timeSeconds, 0.3)
+        // エコーも同様
+        XCTAssertTrue(AudioFxEditing.setEchoTime(&c, seconds: 5))                      // 範囲(〜2 秒)に収まる
+        XCTAssertEqual(c.audioFx?.extended?.echo?.timeSeconds, 2)
+        XCTAssertEqual(try encoded(c.audioFx!.extended!.echo!), #"{"time":2}"#)
+    }
 }

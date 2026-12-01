@@ -286,6 +286,14 @@ public enum AudioFxEditing {
         }
     }
 
+    /// ディレイの間隔を秒で直接入れる(BPM 同期の換算結果用。範囲に収め、1 ミリ秒に丸める。保存は従来どおり秒の `time`)。
+    @discardableResult
+    public static func setDelayTime(_ c: inout Clip, seconds: Double) -> Bool {
+        let r = AudioFx.Delay.timeRange
+        let x = seconds.isFinite ? (min(max(seconds, r.lowerBound), r.upperBound) * 1000).rounded() / 1000 : r.lowerBound
+        return edit(&c) { fx in var k = fx.delay ?? AudioFx.Delay(); k.time = x; fx.delay = k }
+    }
+
     // MARK: ノーマライズ
 
     @discardableResult
