@@ -28,3 +28,8 @@
 - 今回触らなかった(一時ファイル用途か未確認): `AudioMixer.swift:634/902`、`AIImage.swift:78`、`MediaPackage.swift:111`。
 - 全体テスト(`swift test`、Core＋App): 4049件、失敗4アサーション。すべて AquesTalk 実機系3件(AquesTalkPluginTests.testRealPlayerMatchesElectronReference / AquesTalkSpeedTests.testRealPlayerSpeedNilMatchesElectronReference(2) / RealEngineTests.testAquesTalkReimuMatchesElectronReference)で既知。
 - 注意: 上書き書き出しのキャンセルで既存が残る統合テストは、実エンコードが要るため追加していない。
+
+## 第1波仕上げ(2026-12-01、再チェックの要確認2・4)
+- `confirmSavedToDisk` の先頭に `guard restoredFromRecovery else { return }` を追加。復元した書類以外では保存のたびに保存先を読まない(動作は変わらない)。
+- モデル経由のテストを2件追加(`fileURL` あり): 古い中身では見直しの上限でもフラグが下がらない / 一致する中身ならフラグが下がる。
+- 全体テスト(`swift test`): Core 4049件(失敗4アサーション)＋App 1103件(失敗0)。失敗はすべて既知の AquesTalk 実機系3件(AquesTalkPluginTests.testRealPlayerMatchesElectronReference / AquesTalkSpeedTests.testRealPlayerSpeedNilMatchesElectronReference(2) / RealEngineTests.testAquesTalkReimuMatchesElectronReference)。

@@ -167,6 +167,33 @@ final class AutosaveRecoveryAppTests: XCTestCase {
         XCTAssertTrue(ProjectModel.fileMatches(url: url, snapshot: snap))
     }
 
+    /// fileURL がある経路(モデル経由): 古い中身では上限に達しても下がらず、一致する中身なら下がる
+    func testConfirmSavedToDiskWithFileURLStaleKeepsFlag() throws {
+        let dir = try tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let snap = try Project.new().encoded()
+        let url = dir.appendingPathComponent("a.mcpjc")
+        try Data("old".utf8).write(to: url)
+        let m = ProjectModel(project: Project.new())
+        m.fileURL = url
+        m.restoredFromRecovery = true
+        m.confirmSavedToDisk(snapshot: snap, attempt: 99)
+        XCTAssertTrue(m.restoredFromRecovery, "古い中身ではフラグが下がらない")
+    }
+
+    func testConfirmSavedToDiskWithFileURLMatchingLowersFlag() throws {
+        let dir = try tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let snap = try Project.new().encoded()
+        let url = dir.appendingPathComponent("a.mcpjc")
+        try snap.write(to: url)
+        let m = ProjectModel(project: Project.new())
+        m.fileURL = url
+        m.restoredFromRecovery = true
+        m.confirmSavedToDisk(snapshot: snap)
+        XCTAssertFalse(m.restoredFromRecovery, "一致する中身ならフラグが下がる")
+    }
+
     func testRecoveryListSkipsBrokenFilesAndSortsByTime() throws {
         let dir = try tempDir()
         defer { try? FileManager.default.removeItem(at: dir) }

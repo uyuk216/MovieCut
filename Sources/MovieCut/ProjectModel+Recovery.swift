@@ -77,6 +77,8 @@ extension ProjectModel {
     /// `fileWrapper` は「書く中身を作った」時点で、ディスクへ書けたかはまだ分からない(満杯・権限なし・取り外しで失敗しうる)。
     /// 書けていなければ下げない(= 復元した内容の写しを消さない)。書き込みの完了が遅れることがあるので、少し待って数回見直す。
     func confirmSavedToDisk(snapshot: Data, attempt: Int = 0) {
+        // 復元した書類以外は下げるフラグが無い。保存のたびに保存先を丸ごと読まない
+        guard restoredFromRecovery else { return }
         if Self.fileMatches(url: fileURL, snapshot: snapshot) { documentDidSave(); return }
         guard attempt < 6 else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
