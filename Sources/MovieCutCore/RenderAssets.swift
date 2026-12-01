@@ -470,11 +470,13 @@ public final class RenderAssets {
             return rev?.frame(at: time)
         }
         if exportMode, !isMissingVideoLocked(src) {
-            var seq = sequentials[src]
+            // 鍵に exact を含める(フォールバックの取り方がクロージャに固定されるので、違う exact のクリップと使い回さない)
+            let seqKey = "\(src)|exact:\(exact)"
+            var seq = sequentials[seqKey]
             if seq == nil {
                 let scale = previewSession ? sessionVideoScale : 1
                 seq = SequentialVideoFrames(url: URL(fileURLWithPath: src), scale: scale) { [unowned self] t in self.generatorFrame(path: src, time: t, exact: exact) }
-                sequentials[src] = seq
+                sequentials[seqKey] = seq
             }
             lock.unlock()
             return seq?.frame(at: time)

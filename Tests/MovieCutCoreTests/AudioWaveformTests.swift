@@ -138,4 +138,23 @@ final class AudioWaveformTests: XCTestCase {
         XCTAssertEqual(other?.bucketCount, 30)
         XCTAssertEqual(cache.count, 2)
     }
+
+    /// 同じ素材の波形を同時に求めても、作るのは 1 回(実行中のタスクを共有する)。
+    func testConcurrentRequestsShareOneGeneration() async {
+        final class Counter: @unchecked Sendable { let l = NSLock(); var n = 0; func hit() { l.lock(); n += 1; l.unlock() } }
+        let counter = Counter()
+        let cache = WaveformCache(budget: nil) { _, _ in
+            counter.hit()
+            try? await Task.sleep(nanoseconds: 100_000_000)
+            return AudioWaveformData(minimums: [-1], maximums: [1], duration: 1)
+        }
+        let url = URL(fileURLWithPath: "/tmp/shared.wav")
+        async let a = cache.waveform(url: url)
+        async let b = cache.waveform(url: url)
+        let (x, y) = await (a, b)
+        XCTAssertNotNil(x); XCTAssertEqual(x, y)
+        XCTAssertEqual(counter.n, 1)
+        _ = await cache.waveform(url: url)
+        XCTAssertEqual(counter.n, 1, "終わったあとはキャッシュから")
+    }
 }

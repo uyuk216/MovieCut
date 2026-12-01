@@ -176,9 +176,19 @@ public final class WaveformCache: @unchecked Sendable {
     private let lock = NSLock()
     private var store: [String: AudioWaveformData] = [:]
     public let budget: CacheBudgetManager?
+    /// 作成中のタスク(キーごと)。同じ素材を同時に求められたら、同じタスクの結果を共有して 1 回だけデコードする。
+    private var inFlight: [String: Task<AudioWaveformData?, Never>] = [:]
+    private let generator: @Sendable (URL, Int) async -> AudioWaveformData?
 
     public init(budget: CacheBudgetManager?) {
         self.budget = budget
+        self.generator = { url, n in await AudioWaveform.generate(url: url, bucketCount: n) }
+    }
+
+    /// テスト用: 波形の作り方を差し替える(デコード回数を数える)。
+    init(budget: CacheBudgetManager?, generator: @escaping @Sendable (URL, Int) async -> AudioWaveformData?) {
+        self.budget = budget
+        self.generator = generator
     }
 
     /// 登録中の件数(テスト・診断用)。
@@ -202,6 +212,10 @@ public final class WaveformCache: @unchecked Sendable {
         }
     }
 
+    private func finishInFlight(key: String) {
+        lock.lock(); inFlight[key] = nil; lock.unlock()
+    }
+
     /// 全て忘れる(メモリ逼迫時など)。
     public func purge() {
         lock.lock(); store.removeAll(); lock.unlock()
@@ -212,8 +226,21 @@ public final class WaveformCache: @unchecked Sendable {
     public func waveform(url: URL, bucketCount: Int = AudioWaveform.defaultBucketCount) async -> AudioWaveformData? {
         let key = AudioWaveform.cacheKey(url: url, bucketCount: bucketCount)
         if let hit = cached(key: key) { return hit }
-        guard let data = await AudioWaveform.generate(url: url, bucketCount: bucketCount) else { return nil }
-        store(data, key: key)
-        return data
+        lock.lock()
+        let task: Task<AudioWaveformData?, Never>
+        if let running = inFlight[key] {
+            task = running
+        } else {
+            let gen = generator
+            task = Task { [weak self] in
+                let data = await gen(url, bucketCount)
+                if let data { self?.store(data, key: key) }
+                self?.finishInFlight(key: key)
+                return data
+            }
+            inFlight[key] = task
+        }
+        lock.unlock()
+        return await task.value
     }
 }
