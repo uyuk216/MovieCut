@@ -118,10 +118,10 @@ public enum AutomationExport {
 
     /// 計画どおりに書き出す(既存の `ExportJob.run` に委譲)。出力先の URL を返す。
     @discardableResult
-    public static func run(_ request: AutomationExportRequest, progress: ((Double) -> Void)? = nil) async throws -> URL {
+    public static func run(_ request: AutomationExportRequest, pluginEffectProviders: [any VideoEffectProviding] = [], vst3Provider: (any AudioEffectProviding)? = nil, progress: ((Double) -> Void)? = nil) async throws -> URL {
         let plan = try plan(request)
         // 出力先を明示したときは拡張子がコンテナを決める(省略時の既定名はプロジェクトのコンテナに追随済み)。
-        try await ExportJob.run(project: plan.project, preset: plan.preset, spec: plan.spec, range: plan.range, to: plan.outputURL, containerFollowsOutputExtension: true, progress: progress)
+        try await ExportJob.run(project: plan.project, preset: plan.preset, spec: plan.spec, range: plan.range, to: plan.outputURL, pluginEffectProviders: pluginEffectProviders, vst3Provider: vst3Provider, containerFollowsOutputExtension: true, progress: progress)
         return plan.outputURL
     }
 
