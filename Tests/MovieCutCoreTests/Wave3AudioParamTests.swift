@@ -215,4 +215,26 @@ final class Wave3AudioParamTests: XCTestCase {
         XCTAssertEqual(c.audioFx?.extended?.echo?.timeSeconds, 2)
         XCTAssertEqual(try encoded(c.audioFx!.extended!.echo!), #"{"time":2}"#)
     }
+
+    // MARK: 項目4: BPM 指定でテンポを合わせる(速度倍率の計算)
+
+    func testSpeedRatioFromBpm() {
+        // 倍率 = 目標 ÷ 素材
+        let m = BpmSync.speedRatio(sourceBpm: 120, targetBpm: 150)!
+        XCTAssertEqual(m.ratio, 1.25, accuracy: 1e-12); XCTAssertFalse(m.clamped)
+        XCTAssertEqual(BpmSync.speedRatio(sourceBpm: 140, targetBpm: 70)!.ratio, 0.5, accuracy: 1e-12)
+        XCTAssertEqual(BpmSync.speedRatio(sourceBpm: 100, targetBpm: 100)!.ratio, 1)
+        // 0.25〜4 の外は丸めて、丸めたことと元の倍率が分かる
+        let hi = BpmSync.speedRatio(sourceBpm: 60, targetBpm: 300)!       // 5 倍 → 4
+        XCTAssertEqual(hi.ratio, 4); XCTAssertTrue(hi.clamped); XCTAssertEqual(hi.requested, 5, accuracy: 1e-12)
+        let lo = BpmSync.speedRatio(sourceBpm: 300, targetBpm: 60)!       // 0.2 倍 → 0.25
+        XCTAssertEqual(lo.ratio, 0.25); XCTAssertTrue(lo.clamped)
+        // 境界ちょうどは丸めない
+        XCTAssertFalse(BpmSync.speedRatio(sourceBpm: 100, targetBpm: 400)!.clamped)
+        // 無効な BPM は計算しない
+        XCTAssertNil(BpmSync.speedRatio(sourceBpm: nil, targetBpm: 120))
+        XCTAssertNil(BpmSync.speedRatio(sourceBpm: 0, targetBpm: 120))
+        XCTAssertNil(BpmSync.speedRatio(sourceBpm: 120, targetBpm: .infinity))
+        XCTAssertNil(BpmSync.speedRatio(sourceBpm: 120, targetBpm: 10))
+    }
 }

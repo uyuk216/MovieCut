@@ -21,6 +21,18 @@ extension ProjectModel {
         return true
     }
 
+    /// BPM でテンポを合わせる: 速度 = 目標 BPM ÷ 素材 BPM(素材の速度 ×1 を基準にした倍率)。
+    /// 0.25〜4 の外になるときはその範囲に丸め、丸めたことを状態欄に出す。BPM が無効・変化なしのときは何もしない(nil)。
+    @discardableResult
+    func applyTempoMatch(sourceBpm: Double?, targetBpm: Double?, clipId: String? = nil) -> BpmSync.SpeedMatch? {
+        guard let m = BpmSync.speedRatio(sourceBpm: sourceBpm, targetBpm: targetBpm) else { return nil }
+        guard setSpeed(m.ratio, clipId: clipId) else { return nil }
+        statusText = m.clamped
+            ? String(format: L10n.t("速度 ×%@ では範囲外のため、×%@ に丸めました（0.25〜4 倍）"), ClipTiming.formatSpeed(m.requested), ClipTiming.formatSpeed(m.ratio))
+            : String(format: L10n.t("速度を ×%@ にしました（%.1f → %.1f BPM）"), ClipTiming.formatSpeed(m.ratio), sourceBpm ?? 0, targetBpm ?? 0)
+        return m
+    }
+
     /// メニュー「クリップ ▸ 速度 ▸ ○倍」。
     @discardableResult
     func setSpeedSelected(_ v: Double) -> Bool { setSpeed(v) }

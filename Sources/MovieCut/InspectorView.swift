@@ -736,6 +736,7 @@ struct ClipInspector: View {
                 .toggleStyle(.checkbox)
                 .disabled(sp == 1 || c.rampPoints != nil)
                 .help(L10n.t("オフにすると、速くしたぶん音が高く、遅くしたぶん低くなります（速度ランプの音は音程が速度に従います）"))
+            if c.type != .image { TempoMatchGroup(model: model, clip: c) }
             HStack(spacing: 6) {
                 Text(L10n.t("元の長さ → 新しい長さ")).font(MCDesign.Font.callout).foregroundStyle(.secondary)
                 Spacer(minLength: 4)

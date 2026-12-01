@@ -86,3 +86,74 @@ struct BpmSyncGroup: View {
         }
     }
 }
+
+/// 速度まわりの「BPM でテンポを合わせる」。素材 BPM(開くとビート検出の結果が入る。手で直せる)と目標 BPM から
+/// 倍率 = 目標 ÷ 素材 を出して、既存の速度変更へ渡す。0.25〜4 の外は丸めて、丸めることを適用前から表示する。
+struct TempoMatchGroup: View {
+    @ObservedObject var model: ProjectModel
+    let clip: Clip
+    @State private var open = false
+
+    var body: some View {
+        DisclosureGroup(L10n.t("BPM でテンポを合わせる"), isExpanded: $open) {
+            if open { TempoMatchRow(model: model, clip: clip).padding(.top, 4) }
+        }
+        .disabled(!BeatDetector.supports(clip))
+        .help(L10n.t("速度ランプのあるクリップや、音の読めないクリップでは使えません"))
+    }
+}
+
+private struct TempoMatchRow: View {
+    @ObservedObject var model: ProjectModel
+    let clip: Clip
+    @State private var sourceText = ""
+    @State private var targetText = ""
+    @State private var detecting = false
+    @State private var detectNote: String?
+
+    private func parse(_ t: String) -> Double? { Double(t.trimmingCharacters(in: .whitespaces)).flatMap { BpmSync.validBpm($0) } }
+    private var match: BpmSync.SpeedMatch? { BpmSync.speedRatio(sourceBpm: parse(sourceText), targetBpm: parse(targetText)) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Text(L10n.t("素材 BPM")).foregroundStyle(.secondary)
+                TextField("120", text: $sourceText).textFieldStyle(.roundedBorder).frame(width: 64)
+                Button(detecting ? L10n.t("検出中…") : L10n.t("検出")) { Task { await detect() } }.disabled(detecting)
+                Spacer()
+            }
+            HStack(spacing: 6) {
+                Text(L10n.t("目標 BPM")).foregroundStyle(.secondary)
+                TextField("140", text: $targetText).textFieldStyle(.roundedBorder).frame(width: 64)
+                if let m = match {
+                    Text("→ ×" + ClipTiming.formatSpeed(m.ratio)).monospacedDigit().foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button(L10n.t("速度に反映")) { model.applyTempoMatch(sourceBpm: parse(sourceText), targetBpm: parse(targetText), clipId: clip.id) }
+                    .disabled(match == nil || abs((match?.ratio ?? 0) - clip.effectiveSpeed) < 1e-9)
+            }
+            if let m = match, m.clamped {
+                Text(String(format: L10n.t("倍率 ×%@ は範囲外のため、×%@ に丸めます（0.25〜4 倍）"), ClipTiming.formatSpeed(m.requested), ClipTiming.formatSpeed(m.ratio)))
+                    .font(MCDesign.Font.subheadline).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+            } else if (!sourceText.isEmpty && parse(sourceText) == nil) || (!targetText.isEmpty && parse(targetText) == nil) {
+                Text(String(format: L10n.t("BPM は %.0f〜%.0f で入れてください"), BpmSync.bpmRange.lowerBound, BpmSync.bpmRange.upperBound))
+                    .font(MCDesign.Font.subheadline).foregroundStyle(.orange)
+            }
+            if let n = detectNote { Text(n).font(MCDesign.Font.subheadline).foregroundStyle(.secondary) }
+        }
+        .task(id: clip.id) { if sourceText.isEmpty { await detect() } }
+    }
+
+    private func detect() async {
+        guard BeatDetector.supports(clip) else { return }
+        detecting = true; defer { detecting = false }
+        let c = clip
+        let grid: BeatGrid? = await Task.detached(priority: .userInitiated) { BeatDetector.analyze(clip: c) }.value
+        if let g = grid, let b = BpmSync.validBpm(g.bpm) {
+            sourceText = String(format: "%.1f", b)
+            detectNote = String(format: L10n.t("ビート検出: 約 %.1f BPM（素材の速度 ×1 で測った値）"), b)
+        } else {
+            detectNote = L10n.t("ビートを検出できませんでした。素材の BPM を手で入れてください")
+        }
+    }
+}
