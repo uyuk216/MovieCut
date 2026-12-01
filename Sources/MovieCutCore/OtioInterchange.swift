@@ -228,7 +228,7 @@ public enum OtioExporter {
     /// metadata["moviecut"] に保持して読み込みで戻す Clip の属性(網羅テスト用。`clipJSON` と合わせること)。
     static let preservedClipKeys: Set<String> = [
         "id", "type", "start", "duration", "offset", "src", "srcDuration", "x", "y", "scale", "opacity", "volume", "blur", "rotation",
-        "flipH", "flipV", "crop", "speed", "keepPitch", "frameBlend", "pan", "color", "locked", "muted", "disabled", "blendMode",
+        "flipH", "flipV", "crop", "speed", "keepPitch", "rampKeepPitch", "frameBlend", "pan", "color", "locked", "muted", "disabled", "blendMode",
         "inputColorSpace", "treatAsVoice", "audioCategory", "note", "group", "followsProjectEnd", "tracking"]
     /// 保持できず、あれば droppedFeatures に載せる Clip の属性(網羅テスト用)。
     static let reportedClipKeys: Set<String> = [
@@ -278,6 +278,7 @@ public enum OtioExporter {
         if let v = clip.locked { mc["locked"] = v }
         if let v = clip.color { mc["color"] = v }
         if let v = clip.keepPitch { mc["keepPitch"] = v }
+        if let v = clip.rampKeepPitch { mc["rampKeepPitch"] = v }
         if let v = clip.blur { mc["blur"] = v }
         if let v = clip.pan { mc["pan"] = v }
         if let v = clip.treatAsVoice { mc["treatAsVoice"] = v }
@@ -649,6 +650,7 @@ public enum OtioImporter {
             if let v = mc["locked"] as? Bool { clip.locked = v }
             if let v = mc["color"] as? String { clip.color = v }
             if let v = mc["keepPitch"] as? Bool { clip.keepPitch = v }
+            if let v = mc["rampKeepPitch"] as? Bool { clip.rampKeepPitch = v }
             if let v = OtioJSON.number(mc["blur"]) { clip.blur = v }
             if let v = OtioJSON.number(mc["pan"]) { clip.pan = v }
             if let id = mc["id"] as? String, !id.isEmpty { clip.id = id }
