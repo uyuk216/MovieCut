@@ -208,4 +208,28 @@ final class Wave5InsertEditingTests: XCTestCase {
         let out = String(decoding: try JSONEncoder().encode(p), as: UTF8.self)
         XCTAssertTrue(out.contains(#""syncLock":"no""#))
     }
+
+    // MARK: UI 配線のための純粋関数
+
+    func testSourceTimeUsesTheGivenClipEvenWhenOverlapped() throws {
+        let a = mediaClip(start: 0, duration: 10, offset: 0)
+        let b = mediaClip(start: 2, duration: 4, offset: 30)
+        let p = project(tracks: [[a, b]])
+        XCTAssertEqual(InsertEditing.matchFrame(in: p, trackIndex: 0, at: 3)?.sourceTime, 3, "レイヤーの先頭から探すと a")
+        XCTAssertEqual(InsertEditing.sourceTime(of: b, at: 3), 31, "選んだ b を指定すれば b の素材内時刻")
+        XCTAssertNil(InsertEditing.sourceTime(of: b, at: 6), "終わりは含まない")
+        XCTAssertNil(InsertEditing.sourceTime(of: b, at: .nan))
+    }
+
+    func testMakeSourceClip() throws {
+        let v = try XCTUnwrap(InsertEditing.makeSourceClip(path: "/m/a.mov", kind: .video, sourceDuration: 20, sourceIn: 12, duration: nil))
+        XCTAssertEqual(v.offset, 12); XCTAssertEqual(v.duration, 8); XCTAssertEqual(v.srcDuration, 20)
+        let short = try XCTUnwrap(InsertEditing.makeSourceClip(path: "/m/a.mov", kind: .video, sourceDuration: 20, sourceIn: 12, duration: 100))
+        XCTAssertEqual(short.duration, 8, "素材の終わりで止める")
+        XCTAssertNil(InsertEditing.makeSourceClip(path: "/m/a.mov", kind: .video, sourceDuration: 20, sourceIn: 20, duration: nil))
+        let neg = try XCTUnwrap(InsertEditing.makeSourceClip(path: "/m/a.m4a", kind: .audio, sourceDuration: 5, sourceIn: -3, duration: 2))
+        XCTAssertEqual(neg.offset, 0); XCTAssertEqual(neg.duration, 2)
+        let img = try XCTUnwrap(InsertEditing.makeSourceClip(path: "/m/a.png", kind: .image, sourceDuration: 5, sourceIn: 3, duration: nil))
+        XCTAssertEqual(img.offset, 0); XCTAssertEqual(img.duration, 5); XCTAssertNil(img.srcDuration)
+    }
 }

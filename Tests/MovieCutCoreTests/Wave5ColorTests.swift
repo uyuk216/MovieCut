@@ -1,4 +1,5 @@
 import XCTest
+import ImageIO
 import CoreGraphics
 import CoreImage
 @testable import MovieCutCore
@@ -138,11 +139,13 @@ final class Wave5ColorTests: XCTestCase {
         c.effects = [Effect(.exposure), Effect(.vibrance), Effect(.contrast)]
         var t = Track(); t.clips = [c]
         p.tracks = [other, t]
-        let iso = AutoColorCorrection.isolatedProject(for: c, in: p)
+        let iso = try XCTUnwrap(AutoColorCorrection.isolatedProject(for: c, in: p))
         XCTAssertEqual(iso.tracks.count, 1)
         XCTAssertTrue(iso.hasTransparentBackground)
-        XCTAssertEqual(iso.tracks[0].clips[0].effects.map(\.kind), ["vibrance"], "置き換える露出・コントラストは外して計る")
+        XCTAssertTrue(iso.tracks[0].clips[0].effects.isEmpty, "素の素材で計る(補正は先頭に入る)")
         XCTAssertEqual(iso.tracks[0].clips[0].opacityOrDefault, 1)
+        var text = Clip(); text.type = .text
+        XCTAssertNil(AutoColorCorrection.isolatedProject(for: text, in: p))
 
         let adj = AutoColorCorrection.Adjustment(exposureEV: 0.7, contrast: 1.3, blackPoint: 0, whitePoint: 1)
         let fx = AutoColorCorrection.applying(adj, to: c.effects)
@@ -150,5 +153,46 @@ final class Wave5ColorTests: XCTestCase {
         XCTAssertEqual(fx[0].params["ev"] ?? 0, 0.7, accuracy: 1e-9)
         let neutral = AutoColorCorrection.Adjustment(exposureEV: 0, contrast: 1, blackPoint: 0, whitePoint: 1)
         XCTAssertEqual(AutoColorCorrection.applying(neutral, to: c.effects).map(\.kind), ["vibrance"])
+    }
+
+    /// 描画経路での確認: 暗い 2 段の画像を、プレビューと同じ Renderer で単体に描いて計る → 補正 → 描き直すと明るくなる。
+    /// 余白(透明)は数えない。
+    func testEndToEndAutoColorThroughRealRenderer() throws {
+        let w = 40, h = 40
+        let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        ctx.setFillColor(CGColor(srgbRed: 20.0 / 255, green: 20.0 / 255, blue: 20.0 / 255, alpha: 1)); ctx.fill(CGRect(x: 0, y: 0, width: 20, height: 40))
+        ctx.setFillColor(CGColor(srgbRed: 70.0 / 255, green: 70.0 / 255, blue: 70.0 / 255, alpha: 1)); ctx.fill(CGRect(x: 20, y: 0, width: 20, height: 40))
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("w5ac-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let url = dir.appendingPathComponent("dark.png")
+        let dest = CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil)!
+        CGImageDestinationAddImage(dest, ctx.makeImage()!, nil)
+        XCTAssertTrue(CGImageDestinationFinalize(dest))
+
+        var c = Clip(); c.id = "i"; c.type = .image; c.src = url.path; c.start = 0; c.duration = 2; c.x = 0.5; c.y = 0.5; c.scale = 1
+        var p = Project(); p.width = 192; p.height = 108; p.bg = "#ffffff"; p.characters = []
+        var t = Track(name: "L1"); t.clips = [c]; p.tracks = [t]
+
+        let iso = try XCTUnwrap(AutoColorCorrection.isolatedProject(for: c, in: p))
+        let img = try XCTUnwrap(Renderer(project: iso, assets: RenderAssets()).renderImage(t: 0.5))
+        let hist = try XCTUnwrap(AutoColorCorrection.luminanceHistogram(image: img))
+        let counted = hist.reduce(0, +)
+        XCTAssertGreaterThan(counted, 0)
+        XCTAssertLessThan(counted, img.width * img.height, "余白(透明)は数えない")
+        XCTAssertEqual(hist[255], 0, "白い背景は混ざらない")
+        let adj = try XCTUnwrap(AutoColorCorrection.analyze(luminanceHistogram: hist))
+        XCTAssertGreaterThan(adj.exposureEV, 0.5, "\(adj)")
+
+        func meanLuma(_ clip: Clip) throws -> Double {
+            var q = iso; q.tracks[0].clips = [clip]
+            let im = try XCTUnwrap(Renderer(project: q, assets: RenderAssets()).renderImage(t: 0.5))
+            let hh = try XCTUnwrap(AutoColorCorrection.luminanceHistogram(image: im))
+            let n = Double(hh.reduce(0, +))
+            return hh.enumerated().reduce(0.0) { $0 + Double($1.offset * $1.element) } / n / 255
+        }
+        var fixed = iso.tracks[0].clips[0]
+        fixed.effects = AutoColorCorrection.applying(adj, to: fixed.effects)
+        let before = try meanLuma(iso.tracks[0].clips[0]), after = try meanLuma(fixed)
+        XCTAssertGreaterThan(after, before + 0.1, "明るくなる: \(before) → \(after)")
     }
 }

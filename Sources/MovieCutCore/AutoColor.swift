@@ -1,4 +1,5 @@
 import Foundation
+import CoreGraphics
 
 /// 自動色補正(第5波で追加): フレームの輝度分布から、露出とコントラストの
 /// 補正量を決める純粋な計算。フレームの取得とヒストグラム作りは呼び出し側
@@ -98,26 +99,14 @@ public enum AutoColorCorrection {
 
     // MARK: フレームから(アプリ側の配線が使う)
 
-    /// 自動補正を計るための、そのクリップだけを透明な背景に描くプロジェクト。
-    /// プレビュー・書き出しと同じ `Renderer` で描けるように、元のプロジェクトの設定(大きさ・シーン等)はそのまま、
-    /// レイヤーをそのクリップ 1 本だけにし、カメラと背景色を外す。
-    /// 補正で置き換える露出・コントラスト(と無効なエフェクト)は外してから計る(押し直しても補正が積み重ならない)。
-    public static func isolatedProject(for clip: Clip, in project: Project) -> Project {
-        var p = project
-        var c = clip
-        c.effects.removeAll { $0.kind == EffectKind.exposure.rawValue || $0.kind == EffectKind.contrast.rawValue }
-        // 透けると画素が数えられないので、不透明度・トランジション・合成モード・無効化は計るときだけ外す
-        c.opacity = 1
-        c.keyframes["opacity"] = nil
-        c.transitionIn = nil
-        c.transitionOut = nil
-        c.blendMode = nil
-        c.disabled = nil
-        var tr = Track(name: "auto")
-        tr.clips = [c]
-        p.tracks = [tr]
+    /// 自動補正を計るための、そのクリップだけを透明な背景に小さく描くプロジェクト(画像・動画だけ。それ以外は nil)。
+    /// 自動ホワイトバランスの測定用の写し(エフェクト・マスク・不透明度・トランジションを外す)を土台に、
+    /// 背景を透明にしてカメラを外す(余白の黒や背景色を数えない)。素の素材で計り、補正はエフェクトの先頭に入れる。
+    public static func isolatedProject(for clip: Clip, in project: Project) -> Project? {
+        guard var p = AutoWhiteBalance.measurementProject(for: clip, in: project) else { return nil }
         p.camera = nil
         p.bg = Project.transparentBackground
+        if !p.tracks.isEmpty, !p.tracks[0].clips.isEmpty { p.tracks[0].clips[0].disabled = nil; p.tracks[0].clips[0].blendMode = nil }
         return p
     }
 
@@ -135,6 +124,22 @@ public enum AutoColorCorrection {
             hist[l] += 1
         }
         return hist
+    }
+
+    /// 描いた画像から輝度ヒストグラムを作る(sRGB・RGBA8 に描き直して、ほぼ透明な画素は数えない)。
+    public static func luminanceHistogram(image: CGImage) -> [Int]? {
+        let w = image.width, h = image.height
+        guard w > 0, h > 0, let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+        var buf = [UInt8](repeating: 0, count: w * h * 4)
+        let ok: Bool = buf.withUnsafeMutableBytes { raw -> Bool in
+            guard let ctx = CGContext(data: raw.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                      space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            ctx.clear(CGRect(x: 0, y: 0, width: w, height: h))
+            ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+            return true
+        }
+        guard ok else { return nil }
+        return luminanceHistogram(rgbaPremultiplied: buf, width: w, height: h)
     }
 
     /// クリップの effects の露出・コントラストを、補正の結果で置き換えた列を返す(他のエフェクトの並びはそのまま)。

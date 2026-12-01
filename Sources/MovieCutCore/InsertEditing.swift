@@ -106,21 +106,52 @@ public enum InsertEditing {
     /// 複合クリップ・シーンは offset が中身の時刻を指すので、その窓の時刻を返す。
     public static func matchFrame(in project: Project, trackIndex: Int, at t: Double) -> (clip: Clip, sourceTime: Double)? {
         guard project.tracks.indices.contains(trackIndex) else { return nil }
-        guard let clip = project.tracks[trackIndex].clips.first(where: { $0.start <= t && t < $0.start + $0.duration }) else { return nil }
+        guard let clip = project.tracks[trackIndex].clips.first(where: { $0.start <= t && t < $0.start + $0.duration }),
+              let s = sourceTime(of: clip, at: t) else { return nil }
+        return (clip, s)
+    }
+
+    /// 決まったクリップの、時刻 `t`(タイムライン)のコマの素材内時刻(秒)。t がクリップの外・素材の時間軸が無いときは nil。
+    /// 重なったレイヤーで「選んでいるクリップ」を逆引きするときに使う(matchFrame はレイヤーの先頭から探す)。
+    public static func sourceTime(of clip: Clip, at t: Double) -> Double? {
+        guard t.isFinite, clip.start <= t, t < clip.start + clip.duration else { return nil }
         let local = t - clip.start
         if clip.type == .compound || clip.type == .scene {
-            return (clip, clip.offset + local)
+            return clip.offset + local
         }
         guard ClipEditing.hasSourceTimeline(clip.type) else { return nil }
-        if clip.isFreeze { return (clip, clip.offset) }
+        if clip.isFreeze { return clip.offset }
         // ボイスの「ミックス時の伸縮」(speed が保存されたボイス)は、素材をその速さで読む
-        if let vs = clip.voiceStretchSpeed { return (clip, clip.offset + local * vs) }
+        if let vs = clip.voiceStretchSpeed { return clip.offset + local * vs }
         if let ramp = clip.rampPoints {
-            return (clip, clip.offset + SpeedRamp.integral(ramp, upTo: local))
+            return clip.offset + SpeedRamp.integral(ramp, upTo: local)
         }
         if clip.effectiveReverse {
-            return (clip, clip.offset + (clip.duration - local) * clip.effectiveSpeed)
+            return clip.offset + (clip.duration - local) * clip.effectiveSpeed
         }
-        return (clip, clip.offset + local * clip.effectiveSpeed)
+        return clip.offset + local * clip.effectiveSpeed
+    }
+
+    // MARK: 素材から置くクリップを作る(挿入・上書きの導線)
+
+    /// 素材 `path`(長さ `sourceDuration` 秒)の `sourceIn` 秒から `duration` 秒を使うクリップ(start は 0。置くときに決まる)。
+    /// 長さ nil は素材の終わりまで。素材の時間軸を持たない画像は sourceIn を使わず、長さ nil は既定の 5 秒。
+    /// 使える長さが残らない(sourceIn が終わり以降など)ときは nil。
+    public static func makeSourceClip(path: String, kind: ClipType, sourceDuration: Double, sourceIn: Double, duration: Double?) -> Clip? {
+        guard sourceDuration.isFinite, sourceDuration > 0 else { return nil }
+        if !ClipEditing.hasSourceTimeline(kind) {
+            let d = duration ?? ClipEditing.defaultMediaDuration
+            guard d.isFinite, d > 0 else { return nil }
+            return ClipEditing.makeMediaClip(path: path, kind: kind, duration: d, start: 0)
+        }
+        let inPoint = sourceIn.isFinite ? max(0, sourceIn) : 0
+        let rest = sourceDuration - inPoint
+        guard rest > edgeEpsilon else { return nil }
+        let d = min(duration ?? rest, rest)
+        guard d.isFinite, d > edgeEpsilon else { return nil }
+        var c = ClipEditing.makeMediaClip(path: path, kind: kind, duration: d, start: 0)
+        c.srcDuration = sourceDuration
+        c.offset = inPoint
+        return c
     }
 }
