@@ -362,10 +362,13 @@ public struct Track: Codable, Equatable, Identifiable {
     public var volume: Double? = nil
     /// トラックミキサー: レイヤーのパン(-1〜1。-1 が左いっぱい)。標準(0=中央)は書かない。
     public var pan: Double? = nil
+    /// 同期ロック: 挿入編集などで他のレイヤーがずれるとき、このレイヤーも一緒にずらす。
+    /// 既定はオンなので、外したとき(false)だけ書く。
+    public var syncLock: Bool? = nil
     public var clips: [Clip] = []
     public var extra: [String: JSONValue] = [:]
 
-    static let knownKeys: Set<String> = ["id", "name", "hidden", "muted", "locked", "solo", "height", "volume", "pan", "clips"]
+    static let knownKeys: Set<String> = ["id", "name", "hidden", "muted", "locked", "solo", "height", "volume", "pan", "clips", "syncLock"]
 
     public init() {}
     public init(name: String) { self.name = name }
@@ -376,6 +379,8 @@ public struct Track: Codable, Equatable, Identifiable {
     public var isMuted: Bool { muted ?? false }
     public var isLocked: Bool { locked ?? false }
     public var isSolo: Bool { solo ?? false }
+    /// 同期ロックが有効か(未設定は有効)。
+    public var isSyncLocked: Bool { syncLock ?? true }
     /// レイヤーの音量(線形)。未設定・有限でない値は 1、0〜2 に丸める。
     public var trackVolumeOrDefault: Double {
         guard let v = volume, v.isFinite else { return 1 }
@@ -397,13 +402,14 @@ public struct Track: Codable, Equatable, Identifiable {
         muted = l.bool("muted")
         locked = l.bool("locked")
         solo = l.bool("solo")
+        syncLock = l.bool("syncLock")
         height = l.string("height")
         volume = l.double("volume")
         pan = l.double("pan")
         clips = l.value("clips") ?? []
         extra = l.extra()
         // 型が違って読めなかった A6・トラックミキサーの項目は、捨てずにそのまま書き戻す
-        for (key, ok) in [("hidden", hidden != nil), ("muted", muted != nil), ("locked", locked != nil), ("solo", solo != nil), ("height", height != nil), ("volume", volume != nil), ("pan", pan != nil)] where !ok {
+        for (key, ok) in [("hidden", hidden != nil), ("muted", muted != nil), ("locked", locked != nil), ("solo", solo != nil), ("height", height != nil), ("volume", volume != nil), ("pan", pan != nil), ("syncLock", syncLock != nil)] where !ok {
             if let raw: JSONValue = l.value(key) { extra[key] = raw }
         }
     }
@@ -420,6 +426,7 @@ public struct Track: Codable, Equatable, Identifiable {
         try c.encodeIfPresent(height, forKey: AnyKey("height"))
         try c.encodeIfPresent(volume, forKey: AnyKey("volume"))
         try c.encodeIfPresent(pan, forKey: AnyKey("pan"))
+        try c.encodeIfPresent(syncLock, forKey: AnyKey("syncLock"))
         try c.encode(clips, forKey: AnyKey("clips"))
     }
 }
