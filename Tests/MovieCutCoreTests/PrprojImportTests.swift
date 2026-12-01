@@ -658,19 +658,24 @@ final class PrprojImportTests: XCTestCase {
 
         XCTAssertEqual(p.tracks.count, 1)
         let clips = p.tracks[0].clips
-        // 210(Start 省略 = 0)と 213(参照が欠けたクリップ)だけが残る
-        XCTAssertEqual(clips.count, 2)
+        // 210(Start 省略 = 0)、212(生成素材 → 図形)、213(参照が欠けたクリップ)が残る
+        XCTAssertEqual(clips.count, 3)
         XCTAssertEqual(clips[0].start, 0, accuracy: 0.0001)
         XCTAssertEqual(clips[0].duration, 2, accuracy: 0.0001)
         XCTAssertEqual(clips[0].src, "/media/b.mp4")
         XCTAssertNil(clips[0].scale, "キーフレーム付きスケールは静止値 100% = 既定なので書かれない")
         XCTAssertTrue(out.report.notes.contains { $0.contains("キーフレーム") }, "キーフレームは静止値で読んだ旨が残る")
-        XCTAssertNil(clips[1].src, "参照が欠けたクリップは参照なしで残る")
-        XCTAssertEqual(clips[1].start, 4, accuracy: 0.0001)
+        // 生成素材(Black Video)は落とさず、全画面の黒い図形として残る
+        XCTAssertEqual(clips[1].type, .shape)
+        XCTAssertEqual(clips[1].start, 2, accuracy: 0.0001)
+        XCTAssertEqual(clips[1].duration, 2, accuracy: 0.0001)
+        XCTAssertEqual(clips[1].figure?.fill, "#000000")
+        XCTAssertTrue(out.report.notes.contains { $0.contains("色を特定できなかった") })
+        XCTAssertNil(clips[2].src, "参照が欠けたクリップは参照なしで残る")
+        XCTAssertEqual(clips[2].start, 4, accuracy: 0.0001)
 
-        // End が無いクリップと生成素材は、理由つきでレポートへ
+        // End が無いクリップは、理由つきでレポートへ
         XCTAssertTrue(out.report.unsupported.contains { $0.reason.contains("配置(End)") })
-        XCTAssertTrue(out.report.unsupported.contains { $0.label == "Black Video" && $0.reason.contains("生成素材") })
     }
 
     // MARK: ファイル経由(gzip / 素の XML)と壊れたファイル
@@ -1105,5 +1110,98 @@ final class PrprojImportTests: XCTestCase {
         XCTAssertNil(clips[2].blendMode, "Darker Color は対応が無いため通常")
         XCTAssertTrue(out.report.unsupported.contains { $0.reason.contains("Darker Color") },
                       "対応の無いモードは名前つきでレポートに残る")
+    }
+
+    // MARK: フィクスチャ E(生成素材の色つきカラーマット)
+
+    /// FilePath が数字だけの生成素材。Media の Color(0xFF00FF0000000000 = 赤)を持つ。
+    private let fixtureE = #"""
+    <?xml version="1.0" encoding="UTF-8" ?>
+    <PremiereData Version="3">
+        <Project ObjectRef="1"/>
+        <Project ObjectID="1" ClassID="62ad66dd-0dcd-42da-a660-6d8fbde94876" Version="42">
+            <RootProjectItem ObjectURef="root-1"/>
+        </Project>
+        <Sequence ObjectUID="seq-e" Version="11">
+            <TrackGroups Version="1">
+                <TrackGroup Version="1" Index="0">
+                    <First>228cda18-3625-4d2d-951e-348879e4ed93</First>
+                    <Second ObjectRef="10"/>
+                </TrackGroup>
+            </TrackGroups>
+            <Name>マット確認</Name>
+        </Sequence>
+        <VideoTrackGroup ObjectID="10" Version="13">
+            <TrackGroup Version="1">
+                <Tracks Version="1">
+                    <Track Index="0" ObjectURef="track-e1"/>
+                </Tracks>
+                <FrameRate>10160640000</FrameRate>
+            </TrackGroup>
+            <FrameRect>0,0,1920,1080</FrameRect>
+        </VideoTrackGroup>
+        <VideoClipTrack ObjectUID="track-e1" Version="1">
+            <ClipTrack Version="2">
+                <Track Version="3">
+                    <IsLocked>false</IsLocked>
+                    <IsMuted>false</IsMuted>
+                </Track>
+                <ClipItems Version="3">
+                    <TrackItems Version="1">
+                        <TrackItem Index="0" ObjectRef="100"/>
+                    </TrackItems>
+                </ClipItems>
+            </ClipTrack>
+        </VideoClipTrack>
+        <VideoClipTrackItem ObjectID="100" Version="6">
+            <ClipTrackItem Version="8">
+                <TrackItem Version="3">
+                    <Start>0</Start>
+                    <End>1016064000000</End>
+                </TrackItem>
+                <SubClip ObjectRef="400"/>
+            </ClipTrackItem>
+        </VideoClipTrackItem>
+        <SubClip ObjectID="400" Version="5">
+            <Clip ObjectRef="600"/>
+            <MasterClip ObjectURef="mc-e"/>
+            <Name>Color Matte</Name>
+        </SubClip>
+        <MasterClip ObjectUID="mc-e" Version="11">
+            <Clips Version="1">
+                <Clip Index="0" ObjectRef="600"/>
+            </Clips>
+            <Name>Color Matte</Name>
+        </MasterClip>
+        <VideoClip ObjectID="600" Version="11">
+            <Clip Version="18">
+                <Source ObjectRef="700"/>
+                <InPoint>0</InPoint>
+                <OutPoint>1016064000000</OutPoint>
+            </Clip>
+        </VideoClip>
+        <VideoMediaSource ObjectID="700" Version="2">
+            <MediaSource Version="4">
+                <Media ObjectURef="media-e"/>
+            </MediaSource>
+        </VideoMediaSource>
+        <Media ObjectUID="media-e" Version="28">
+            <FilePath>424242</FilePath>
+            <Title>Color Matte</Title>
+            <Color>18374966855136706560</Color>
+        </Media>
+    </PremiereData>
+    """#
+
+    func testColorMatteBecomesShapeWithColor() throws {
+        let out = try PrprojImporter.parse(data: Data(fixtureE.utf8))
+        let clips = out.project.tracks[0].clips
+        XCTAssertEqual(clips.count, 1)
+        XCTAssertEqual(clips[0].type, .shape)
+        XCTAssertEqual(clips[0].duration, 4, accuracy: 0.0001)
+        XCTAssertEqual(clips[0].figure?.fill, "#ff0000", "Color の 64bit 値から赤になる")
+        XCTAssertEqual(clips[0].w ?? -1, 1, accuracy: 0.0001)
+        XCTAssertEqual(clips[0].h ?? -1, 1, accuracy: 0.0001)
+        XCTAssertTrue(out.report.notes.contains { $0.contains("#ff0000") })
     }
 }

@@ -543,10 +543,20 @@ public enum PrprojImporter {
             let title = media.str("Title") ?? label
             var src = media.str("FilePath") ?? media.str("ActualMediaFilePath")
             if let s = src, !s.contains("/"), !s.contains("\\"), Int64(s) != nil {
-                report.unsupported.append(Unsupported(
-                    element: "Media", label: title,
-                    reason: "実ファイルを持たない生成素材のため読み込んでいません"))
-                return nil
+                // 生成素材は実ファイルを持たない。タイムラインから落とさず、全画面の
+                // 図形クリップとして取り込む。色は Media の Color(64bit
+                // 0xAA00RR00GG00BB00)があれば使い、特定できなければ黒で理由を残す。
+                clip.type = .shape
+                clip.x = 0.5; clip.y = 0.5; clip.w = 1; clip.h = 1
+                if let hex = Self.matteColorHex(media: media, stream: ref(media, "VideoStream")) {
+                    clip.figure = Figure(kind: "rect", fill: hex, stroke: Figure.noneColor, strokeWidth: 0).normalized
+                    report.notes.append("生成素材「\(title)」は単色(\(hex))の図形として読み込みました")
+                } else {
+                    clip.figure = Figure(kind: "rect", fill: "#000000", stroke: Figure.noneColor, strokeWidth: 0).normalized
+                    report.notes.append("生成素材「\(title)」は色を特定できなかったため、黒の図形として読み込みました")
+                }
+                report.convertedCounts[clip.type.rawValue, default: 0] += 1
+                return clip
             }
             if src == nil, let rel = media.str("RelativePath") {
                 src = rel
@@ -692,6 +702,17 @@ public enum PrprojImporter {
             case 24: return "Vivid Light"; case 25: return "Subtract"; case 26: return "Divide"
             default: return "値 \(scriptingValue)"
             }
+        }
+
+        /// 生成素材の色。Media か映像ストリームの Color(64bit 整数 0xAA00RR00GG00BB00、
+        /// 各チャンネルは16bit ワードの上位バイト)を読んで #rrggbb にする。無ければ nil。
+        static func matteColorHex(media: Node, stream: Node?) -> String? {
+            for text in [media.str("Color"), stream?.str("Color")] {
+                guard let text, let v = UInt64(text.trimmingCharacters(in: .whitespaces)) else { continue }
+                let r = (v >> 40) & 0xff, g = (v >> 24) & 0xff, b = (v >> 8) & 0xff
+                return String(format: "#%02x%02x%02x", r, g, b)
+            }
+            return nil
         }
 
         func paramFloat(_ param: Node) -> (value: Double, animated: Bool)? {
