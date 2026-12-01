@@ -40,6 +40,12 @@ public struct Project: Codable, Equatable {
     public var aquestalkCommand: String = defaultAquesTalkCommand
     public var characters: [Character] = Character.defaults()
     public var tracks: [Track] = Track.defaultLayers()
+    /// ミキサーのバス(サブミックス)の一覧。空は書かない。
+    public var mixerBuses: [MixerBus] = []
+    /// 色管理のプロジェクト全体設定(既定の入力色空間など)。既定どおりは書かない。
+    public var colorSettings: ProjectColorSettings = .init()
+    /// HDR 書き出しの設定。既定(SDR)は書かない。定義は `HdrOutput.swift`。
+    public var hdrOutput: HdrOutputSettings = .init()
     /// タイムライン上のマーカー(M7)。空のときはファイルに書かない。
     public var markers: [Marker] = []
     /// レビューコメント(タイムコード付きの指摘)。空のときはファイルに書かない(使っていないプロジェクトは従来と完全一致)。定義は ReviewComments.swift。
@@ -108,7 +114,7 @@ public struct Project: Codable, Equatable {
     /// B-1(案B): 読み込み時に退避した既知キーの記録(ファイルには書かない。等しさにも入れない)
     public var salvageTracker = ExtraSalvageTracker()
 
-    static let knownKeys: Set<String> = ["formatVersion", "scriptText", "width", "height", "fps", "bg", "codec", "container", "voicevoxUrl", "aquestalkCommand", "characters", "tracks", "markers", "reviewComments", "rangeIn", "rangeOut", "mediaHints", "mediaFingerprints", "proxyLinks", "proxyAssets", "mediaPool", "mediaMetadata", "smartCollections", "targetTrackId", "multicams", "tachies", "readingDictionary", "subtitleY", "scenes", "camera", "transcriptScripts"]
+    static let knownKeys: Set<String> = ["formatVersion", "scriptText", "width", "height", "fps", "bg", "codec", "container", "voicevoxUrl", "aquestalkCommand", "characters", "tracks", "mixerBuses", "colorSettings", "hdrOutput", "markers", "reviewComments", "rangeIn", "rangeOut", "mediaHints", "mediaFingerprints", "proxyLinks", "proxyAssets", "mediaPool", "mediaMetadata", "smartCollections", "targetTrackId", "multicams", "tachies", "readingDictionary", "subtitleY", "scenes", "camera", "transcriptScripts"]
 
     public init() {}
 
@@ -128,6 +134,11 @@ public struct Project: Codable, Equatable {
         // Electron 版: 空配列・欠落のときは既定に戻す
         if let v: [Character] = l.value("characters"), !v.isEmpty { characters = v }
         if let v: [Track] = l.value("tracks"), !v.isEmpty { tracks = v }
+        mixerBuses = l.value("mixerBuses") ?? []
+        let decodedColorSettings: ProjectColorSettings? = l.value("colorSettings")
+        colorSettings = decodedColorSettings ?? .init()
+        let decodedHdrOutput: HdrOutputSettings? = l.value("hdrOutput")
+        hdrOutput = decodedHdrOutput ?? .init()
         markers = l.value("markers") ?? []
         reviewComments = l.value("reviewComments") ?? []
         rangeIn = l.value("rangeIn"); rangeOut = l.value("rangeOut")
@@ -167,6 +178,11 @@ public struct Project: Codable, Equatable {
         if proxyLinks.isEmpty, let raw: JSONValue = l.value("proxyLinks"), raw != .object([:]) { extra["proxyLinks"] = raw }
         if proxyAssets.isEmpty, let raw: JSONValue = l.value("proxyAssets"), raw != .object([:]) { extra["proxyAssets"] = raw }
         if mediaPool.isEmpty, let raw: JSONValue = l.value("mediaPool"), raw != .array([]) { extra["mediaPool"] = raw }
+        if mixerBuses.isEmpty, let raw: JSONValue = l.value("mixerBuses"), raw != .array([]) { extra["mixerBuses"] = raw }
+        // colorSettings は読めなかったときだけ退避する(読めたものに未知のキーが入っていても、構造体側の extra が保つ)
+        if decodedColorSettings == nil, let raw: JSONValue = l.value("colorSettings"), raw != .object([:]) { extra["colorSettings"] = raw }
+        // hdrOutput は読めなかったときだけ退避する(読めたものに未知のキーが入っていても、構造体側の extra が保つ)
+        if decodedHdrOutput == nil, let raw: JSONValue = l.value("hdrOutput"), raw != .object([:]) { extra["hdrOutput"] = raw }
         if markers.isEmpty, let raw: JSONValue = l.value("markers"), raw != .array([]) { extra["markers"] = raw }
         if rangeIn == nil, let raw: JSONValue = l.value("rangeIn"), raw != .null { extra["rangeIn"] = raw }
         if rangeOut == nil, let raw: JSONValue = l.value("rangeOut"), raw != .null { extra["rangeOut"] = raw }
@@ -190,6 +206,9 @@ public struct Project: Codable, Equatable {
         try c.encode(aquestalkCommand, forKey: AnyKey("aquestalkCommand"))
         try c.encode(characters, forKey: AnyKey("characters"))
         try c.encode(tracks, forKey: AnyKey("tracks"))
+        if !mixerBuses.isEmpty { try c.encode(mixerBuses, forKey: AnyKey("mixerBuses")) }
+        if !colorSettings.isDefault { try c.encode(colorSettings, forKey: AnyKey("colorSettings")) }
+        if !hdrOutput.isDefault { try c.encode(hdrOutput, forKey: AnyKey("hdrOutput")) }
         if !markers.isEmpty { try c.encode(markers, forKey: AnyKey("markers")) }
         if !reviewComments.isEmpty { try c.encode(reviewComments, forKey: AnyKey("reviewComments")) }
         try c.encodeIfPresent(rangeIn, forKey: AnyKey("rangeIn"))
@@ -377,12 +396,20 @@ public struct Track: Codable, Equatable, Identifiable {
     public var syncLock: Bool? = nil
     /// レイヤーの言語(BCP 47 の短いコード。例 "ja" / "en")。字幕レイヤーの言語分けに使う。未設定は書かない。
     public var language: String? = nil
+    /// ミキサーのバス: このレイヤーの出力先バスの id。未設定はマスターへ直行。未設定は書かない。
+    public var outputBusId: String? = nil
+    /// ミキサーのバス: このレイヤーからバスへのセンド(出力先とは別に送る)。空は書かない。
+    public var busSends: [BusSend] = []
+    /// トラックミキサーのエフェクト: レイヤーの音をまとめたあとにかける AudioFx。未設定は書かない。
+    public var trackFx: AudioFx? = nil
+    /// トラックミキサーのオートメーション: プロジェクト時刻基準のキーフレーム(キー "volume" / "pan")。空は書かない。
+    public var trackAutomation: [String: [Keyframe]] = [:]
     public var clips: [Clip] = []
     public var extra: [String: JSONValue] = [:]
     /// B-1(案B): 読み込み時に退避した既知キーの記録(ファイルには書かない。等しさにも入れない)
     public var salvageTracker = ExtraSalvageTracker()
 
-    static let knownKeys: Set<String> = ["id", "name", "hidden", "muted", "locked", "solo", "height", "volume", "pan", "clips", "syncLock", "language"]
+    static let knownKeys: Set<String> = ["id", "name", "hidden", "muted", "locked", "solo", "height", "volume", "pan", "clips", "syncLock", "language", "outputBus", "busSends", "trackFx", "trackAutomation"]
 
     public init() {}
     public init(name: String) { self.name = name }
@@ -421,10 +448,14 @@ public struct Track: Codable, Equatable, Identifiable {
         volume = l.double("volume")
         pan = l.double("pan")
         language = l.string("language")
+        outputBusId = l.string("outputBus")
+        busSends = l.value("busSends") ?? []
+        trackFx = l.value("trackFx")
+        trackAutomation = (l.value("trackAutomation") ?? [:]).filter { !$0.value.isEmpty }
         clips = l.value("clips") ?? []
         extra = l.extra()
         // 型が違って読めなかった A6・トラックミキサーの項目は、捨てずにそのまま書き戻す
-        for (key, ok) in [("hidden", hidden != nil), ("muted", muted != nil), ("locked", locked != nil), ("solo", solo != nil), ("height", height != nil), ("volume", volume != nil), ("pan", pan != nil), ("syncLock", syncLock != nil), ("language", language != nil)] where !ok {
+        for (key, ok) in [("hidden", hidden != nil), ("muted", muted != nil), ("locked", locked != nil), ("solo", solo != nil), ("height", height != nil), ("volume", volume != nil), ("pan", pan != nil), ("syncLock", syncLock != nil), ("language", language != nil), ("outputBus", outputBusId != nil), ("busSends", !busSends.isEmpty), ("trackFx", trackFx != nil), ("trackAutomation", !trackAutomation.isEmpty)] where !ok {
             if let raw: JSONValue = l.value(key) { extra[key] = raw }
         }
         salvageTracker.salvagedKeys = Set(extra.keys).intersection(Self.knownKeys)
@@ -444,6 +475,11 @@ public struct Track: Codable, Equatable, Identifiable {
         try c.encodeIfPresent(pan, forKey: AnyKey("pan"))
         try c.encodeIfPresent(syncLock, forKey: AnyKey("syncLock"))
         try c.encodeIfPresent(language, forKey: AnyKey("language"))
+        try c.encodeIfPresent(outputBusId, forKey: AnyKey("outputBus"))
+        if !busSends.isEmpty { try c.encode(busSends, forKey: AnyKey("busSends")) }
+        try c.encodeIfPresent(trackFx, forKey: AnyKey("trackFx"))
+        let ta = trackAutomation.filter { !$0.value.isEmpty }
+        if !ta.isEmpty { try c.encode(ta, forKey: AnyKey("trackAutomation")) }
         try c.encode(clips, forKey: AnyKey("clips"))
     }
 }
@@ -527,6 +563,8 @@ public struct Clip: Codable, Equatable, Identifiable {
     /// キーフレーム: 項目名("x" "y" "scale" "rotation" "opacity" "blur" / ぼかし範囲は "x" "y" "w" "h" "strength")→ キー列。
     /// 空のときはファイルに書かない。時刻はクリップの頭からの秒。
     public var keyframes: [String: [Keyframe]] = [:]
+    /// ショットマッチ: 前／次のショットの色に寄せる設定。未設定は書かない。
+    public var shotMatch: ShotMatchSettings? = nil
     /// 映像のトランジション(画像・動画・文字)。頭(in)と終わり(out)。無いときはファイルに書かない。
     public var transitionIn: Transition? = nil
     public var transitionOut: Transition? = nil
@@ -577,6 +615,10 @@ public struct Clip: Codable, Equatable, Identifiable {
     public var stabilize: Double? = nil
     /// 手ぶれ補正で傾き・拡大縮小も直す(true のときだけ書く。`stabilize` がオンのときだけ働く)。
     public var stabilizeRoll: Bool? = nil
+    /// ローリングシャッター補正の設定。未設定・強さ 0 はオフ。
+    public var rollingShutter: RollingShutterCorrection? = nil
+    /// レンズプロファイル補正の設定。未設定・係数 0 はオフ。
+    public var lensCorrection: LensCorrection? = nil
     /// 複合クリップの中のレイヤー(type が compound のときだけ。無いときは書かない)。子の `start` は複合クリップの頭からの秒。
     public var tracks: [Track]? = nil
     /// シーンクリップの参照先(type が scene のときだけ。`Project.scenes` の `SceneDefinition.id`)。無いときは書かない。
@@ -639,6 +681,12 @@ public struct Clip: Codable, Equatable, Identifiable {
     public var voicevoxAccent: [VoicevoxAccentPhrase]? = nil
     /// オブジェクトトラッキングの結果(W3-03 / 監査 #53)。無いときはファイルに書かない。追従は `keyframes` にも焼き込まれている(再適用・解除の基準として保持する)。
     public var tracking: ObjectTrack? = nil
+    /// 平面トラッキング: 平面の4隅の追跡結果。未設定は書かない。
+    public var planarTrack: PlanarTrack? = nil
+    /// 3D カメラトラッキング: カメラ姿勢の時系列と復元した 3 次元点。未設定は書かない。定義は `CameraTrack3D.swift`。
+    public var cameraTrack3D: CameraTrack3D? = nil
+    /// 画面内文字検出(OCR)の結果。未設定は書かない。
+    public var screenText: ScreenTextResult? = nil
     /// オブジェクトマスク(対象の輪郭マスク+追跡伝播。Premiere の AI オブジェクトマスク等価)。無いときはファイルに書かない。形のマスク(`mask`)とは別に、両方あれば両方かかる。
     public var objectMask: ObjectMask? = nil
     /// HSL マスク(色相・彩度・輝度で選んだ範囲だけ残すマスク。Premiere 27.0「HSL マスキング」等価)。無いときはファイルに書かない。形のマスク(`mask`)・オブジェクトマスクとは別に、全部あれば全部かかる。
@@ -647,7 +695,7 @@ public struct Clip: Codable, Equatable, Identifiable {
     /// B-1(案B): 読み込み時に退避した既知キーの記録(ファイルには書かない。等しさにも入れない)
     public var salvageTracker = ExtraSalvageTracker()
 
-    static let knownKeys: Set<String> = ["id", "type", "voicevoxAccent", "subtitleText", "tachieId", "mouthDrive", "speakingOnly", "followsProjectEnd", "playsAnimation", "start", "duration", "offset", "src", "srcDuration", "x", "y", "scale", "opacity", "volume", "blur", "text", "fontSize", "color", "outline", "font", "charId", "subtitle", "w", "h", "strength", "shape", "blurMode", "bokehShape", "mosaicSize", "rotation", "flipH", "flipV", "crop", "keyframes", "transitionIn", "transitionOut", "effects", "fadeIn", "fadeOut", "fadeCurve", "speed", "reverse", "keepPitch", "rampKeepPitch", "freeze", "speedRamp", "frameBlend", "frameFlow", "audioFx", "pan", "channelMode", "textStyle", "textAnim", "bubble", "counter", "valueRef", "duck", "visualizer", "stabilize", "stabilizeRoll", "tracks", "sceneId", "mask", "meshWarp", "puppetWarp", "blendMode", "group", "ruby", "charDecor", "figure", "note", "locked", "muted", "disabled", "treatAsVoice", "audioCategory", "tracking", "objectMask", "hslMask", "inputColorSpace", "gradeNodes"]
+    static let knownKeys: Set<String> = ["id", "type", "voicevoxAccent", "subtitleText", "tachieId", "mouthDrive", "speakingOnly", "followsProjectEnd", "playsAnimation", "start", "duration", "offset", "src", "srcDuration", "x", "y", "scale", "opacity", "volume", "blur", "text", "fontSize", "color", "outline", "font", "charId", "subtitle", "w", "h", "strength", "shape", "blurMode", "bokehShape", "mosaicSize", "rotation", "flipH", "flipV", "crop", "keyframes", "transitionIn", "transitionOut", "effects", "fadeIn", "fadeOut", "fadeCurve", "speed", "reverse", "keepPitch", "rampKeepPitch", "freeze", "speedRamp", "frameBlend", "frameFlow", "audioFx", "pan", "channelMode", "textStyle", "textAnim", "bubble", "counter", "valueRef", "duck", "visualizer", "stabilize", "stabilizeRoll", "rollingShutter", "lensCorrection", "tracks", "sceneId", "mask", "meshWarp", "puppetWarp", "blendMode", "group", "ruby", "charDecor", "figure", "note", "locked", "muted", "disabled", "treatAsVoice", "audioCategory", "tracking", "planarTrack", "cameraTrack3D", "screenText", "objectMask", "hslMask", "inputColorSpace", "gradeNodes", "shotMatch"]
 
     public init() {}
 
@@ -826,6 +874,14 @@ public struct Clip: Codable, Equatable, Identifiable {
         if let raw: JSONValue = l.value("stabilizeRoll") {
             if let v: Bool = l.value("stabilizeRoll") { stabilizeRoll = v ? true : nil } else { extra["stabilizeRoll"] = raw }
         }
+        // ローリングシャッター補正: 読めない型は捨てずに書き戻す。強さ 0 は未設定と同じ
+        if let raw: JSONValue = l.value("rollingShutter") {
+            if let v: RollingShutterCorrection = l.value("rollingShutter") { rollingShutter = v.isActive ? v : nil } else { extra["rollingShutter"] = raw }
+        }
+        // レンズプロファイル補正: 読めない型は捨てずに書き戻す。係数 0 は未設定と同じ
+        if let raw: JSONValue = l.value("lensCorrection") {
+            if let v: LensCorrection = l.value("lensCorrection") { lensCorrection = v.isActive ? v : nil } else { extra["lensCorrection"] = raw }
+        }
         // 入力色空間: 知らない値は捨てずにそのまま書き戻す(Rec.709 は書かない)
         if let raw: JSONValue = l.value("inputColorSpace") {
             if let name: String = l.value("inputColorSpace"), let v = InputColorSpace(rawValue: name) { inputColorSpace = v == .rec709 ? nil : v } else { extra["inputColorSpace"] = raw }
@@ -879,6 +935,18 @@ public struct Clip: Codable, Equatable, Identifiable {
         // トラッキング結果: 読めない型は捨てずに書き戻す。空(有効サンプルなし)は未設定と同じ
         if let raw: JSONValue = l.value("tracking") {
             if let v: ObjectTrack = l.value("tracking") { tracking = v.hasValidSamples ? v.normalized : nil } else { extra["tracking"] = raw }
+        }
+        // 平面トラッキング: 読めない型は捨てずに書き戻す。空(有効サンプルなし)は未設定と同じ
+        if let raw: JSONValue = l.value("planarTrack") {
+            if let v: PlanarTrack = l.value("planarTrack") { planarTrack = v.hasValidSamples ? v.normalized : nil } else { extra["planarTrack"] = raw }
+        }
+        // 3D カメラトラッキング: 読めない型は捨てずに書き戻す。空(有効サンプルなし)は未設定と同じ
+        if let raw: JSONValue = l.value("cameraTrack3D") {
+            if let v: CameraTrack3D = l.value("cameraTrack3D") { cameraTrack3D = v.hasValidSamples ? v.normalized : nil } else { extra["cameraTrack3D"] = raw }
+        }
+        // 画面内文字検出: 読めない型は捨てずに書き戻す。行が空の結果は未設定と同じ
+        if let raw: JSONValue = l.value("screenText") {
+            if let v: ScreenTextResult = l.value("screenText") { screenText = v.hasLines ? v : nil } else { extra["screenText"] = raw }
         }
         // オブジェクトマスク: 読めない型は捨てずに書き戻す。空(有効サンプルなし)は未設定と同じ
         if let raw: JSONValue = l.value("objectMask") {
@@ -955,6 +1023,14 @@ public struct Clip: Codable, Equatable, Identifiable {
                 extra["keyframes"] = raw
             }
         }
+        // 読めなかったショットマッチ設定も捨てずに、そのまま書き戻す
+        if let raw: JSONValue = l.value("shotMatch") {
+            if let sm: ShotMatchSettings = l.value("shotMatch") {
+                shotMatch = sm
+            } else {
+                extra["shotMatch"] = raw
+            }
+        }
         // B-1(案B): 退避した既知キーを記録する(charDecor は要素単位の退避が別経路のため除く)
         salvageTracker.salvagedKeys = Set(extra.keys).intersection(Self.knownKeys).subtracting(["charDecor"])
     }
@@ -995,6 +1071,7 @@ public struct Clip: Codable, Equatable, Identifiable {
         try c.encodeIfPresent(crop, forKey: AnyKey("crop"))
         let ks = keyframes.filter { !$0.value.isEmpty }
         if !ks.isEmpty { try c.encode(ks, forKey: AnyKey("keyframes")) }
+        try c.encodeIfPresent(shotMatch, forKey: AnyKey("shotMatch"))
         try c.encodeIfPresent(transitionIn, forKey: AnyKey("transitionIn"))
         try c.encodeIfPresent(transitionOut, forKey: AnyKey("transitionOut"))
         if !effects.isEmpty { try c.encode(effects, forKey: AnyKey("effects")) }
@@ -1028,6 +1105,9 @@ public struct Clip: Codable, Equatable, Identifiable {
         if let cat = audioCategory { try c.encode(cat.rawValue, forKey: AnyKey("audioCategory")) }
         if let a = voicevoxAccent, !a.isEmpty { try c.encode(a, forKey: AnyKey("voicevoxAccent")) }
         if let tr = tracking, tr.hasValidSamples { try c.encode(tr, forKey: AnyKey("tracking")) }
+        if let pt = planarTrack, pt.hasValidSamples { try c.encode(pt, forKey: AnyKey("planarTrack")) }
+        if let ct = cameraTrack3D, ct.hasValidSamples { try c.encode(ct, forKey: AnyKey("cameraTrack3D")) }
+        if let st = screenText, st.hasLines { try c.encode(st, forKey: AnyKey("screenText")) }
         if let om = objectMask, om.hasValidSamples { try c.encode(om, forKey: AnyKey("objectMask")) }
         try c.encodeIfPresent(hslMask, forKey: AnyKey("hslMask"))
         try c.encodeIfPresent(subtitleText, forKey: AnyKey("subtitleText"))
@@ -1060,6 +1140,8 @@ public struct Clip: Codable, Equatable, Identifiable {
         }
         if let s = stabilize, s > 0 { try c.encode(min(s, 1), forKey: AnyKey("stabilize")) }
         if stabilizeRoll == true { try c.encode(true, forKey: AnyKey("stabilizeRoll")) }
+        if let rs = rollingShutter, rs.isActive { try c.encode(rs, forKey: AnyKey("rollingShutter")) }
+        if let lc = lensCorrection, lc.isActive { try c.encode(lc, forKey: AnyKey("lensCorrection")) }
     }
 }
 
