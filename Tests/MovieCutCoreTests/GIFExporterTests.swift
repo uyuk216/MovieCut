@@ -177,4 +177,16 @@ final class GIFExporterTests: XCTestCase {
         let p24 = GIFPlan(width: 320, height: 180, frames: 240, delay: 1.0 / 24)
         XCTAssertEqual((0..<p24.frames).map { p24.frameDelay(at: $0) }.reduce(0, +), 10.0, accuracy: 0.001)
     }
+
+    func testExportRejectsInvalidFPSAtLibraryLevel() async {
+        for bad in [0, .nan, .infinity, 31, -1] as [Double] {
+            var o = GIFOptions.standard; o.fps = bad
+            do {
+                _ = try await GIFExporter.export(project: project(), options: o, to: tmp.appendingPathComponent("bad.gif"))
+                XCTFail("fps \(bad) は弾くはず")
+            } catch ExportError.invalidSize { }
+            catch { XCTFail("想定外のエラー: \(error)") }
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: tmp.appendingPathComponent("bad.gif").path))
+    }
 }

@@ -432,7 +432,7 @@ public enum FFmpegVideoExporter {
                 }
                 proc.terminationHandler = { p in
                     outPipe.fileHandleForReading.readabilityHandler = nil
-                    errPipe.fileHandleForReading.readabilityHandler = nil
+                    errBuffer.drain(errPipe.fileHandleForReading)
                     if box.cancelled {
                         cont.resume(throwing: CancellationError())
                     } else if p.terminationStatus == 0 {
@@ -486,6 +486,11 @@ public enum FFmpegVideoExporter {
                 data.append(chunk)
                 if data.count > 2048 { data = data.suffix(2048) }
             }
+        }
+        /// 終了時: ハンドラを外してから、パイプに残った分を読み切る(終了直前のエラー本文の最後の行を落とさない)。
+        func drain(_ pipe: FileHandle) {
+            pipe.readabilityHandler = nil
+            append((try? pipe.readToEnd()) ?? Data())
         }
         var tail: String { lock.withLock { String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) } }
     }

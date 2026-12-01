@@ -59,6 +59,8 @@ public enum APNGExporter {
     @discardableResult
     public static func export(project: Project, assets: RenderAssets = RenderAssets(), range: ExportRange? = nil,
                               options: APNGOptions = .standard, to url: URL, pluginEffectProviders: [any VideoEffectProviding] = [], progress: ((Double) -> Void)? = nil) async throws -> Result {
+        // 直接 API を叩く経路(0・NaN など)でも `1 / fps` が壊れないよう、ライブラリ層で弾く
+        guard APNGOptions.validFPS(options.fps) != nil else { throw ExportError.invalidSize("コマ数(fps)は 1〜60 の範囲で指定してください") }
         let p = plan(project: project, range: range, options: options)
         guard p.frames > 0 else { throw ExportError.emptyProject }
         guard p.width > 0, p.height > 0 else { throw ExportError.noOutputSize(width: project.width, height: project.height) }
