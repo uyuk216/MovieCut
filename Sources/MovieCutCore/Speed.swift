@@ -291,7 +291,20 @@ extension SpeedEditing {
         if new == current { return false }
         c.extra["speed"] = nil   // 型違いで退避された古い speed を残さない(setSpeed と同じ)
         if let n = new {
-            c.speedRamp = n
+            var pts = n
+            // 素材の範囲を守る: ランプの積分(使う素材の長さ)が srcDuration - offset を越えるときは、
+            // トリム右端と同じ規則で長さを止める(ランプの点・イージングの編集だけが範囲を越えていた)
+            if let src = c.srcDuration {
+                let avail = src - c.offset
+                if SpeedRamp.integral(pts, upTo: c.duration) > avail {
+                    // 丸めは切り捨て(四捨五入だと 1µs 未満ぶん素材の終わりを越えることがある)
+                    let clamped = (SpeedRamp.time(pts, forIntegral: max(0, avail)) * 1_000_000).rounded(.down) / 1_000_000
+                    if clamped < ClipEditing.minDuration { return false }
+                    c.duration = clamped
+                    pts = SpeedRamp.fit(pts, to: clamped)
+                }
+            }
+            c.speedRamp = pts
             c.speed = nil
             c.reverse = nil
         } else {

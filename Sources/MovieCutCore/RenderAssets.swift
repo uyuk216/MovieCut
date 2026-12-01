@@ -460,7 +460,7 @@ public final class RenderAssets {
     private func videoFrameUncounted(path: String, time: Double, reverse: Bool, exact: Bool) -> CGImage? {
         lock.lock()
         let src = sourcePathLocked(path)     // プロキシを読むのはプレビューだけ
-        if exportMode, reverse, !isMissingVideoLocked(src) {
+        if exportMode, reverse {   // 読めない記録があっても束は作る(読み側が失敗を自分で判断する。記録で止めると1回の失敗で以後全コマが黒くなる)
             var rev = reversers[src]
             if rev == nil {
                 rev = ReverseVideoFrames(url: URL(fileURLWithPath: src)) { [unowned self] t in self.generatorFrame(path: src, time: t, exact: true) }
@@ -469,7 +469,7 @@ public final class RenderAssets {
             lock.unlock()
             return rev?.frame(at: time)
         }
-        if exportMode, !isMissingVideoLocked(src) {
+        if exportMode {   // 同上(順次読み)
             // 鍵に exact を含める(フォールバックの取り方がクロージャに固定されるので、違う exact のクリップと使い回さない)
             let seqKey = "\(src)|exact:\(exact)"
             var seq = sequentials[seqKey]
@@ -529,7 +529,7 @@ public final class RenderAssets {
         // exact は「その時刻に出ているコマ」。計算の誤差で 1 コマ手前にならないよう 1 ms 足す(順次読みの許容と同じ)
         // 素材の終わりを越えた時刻は最後のコマ(書き出しの順次読み `SequentialVideoFrames` と同じ)。
         // 越えた時刻を失敗扱いにすると、その素材が「見つからない」として記録され、以後のコマが全部黒になる。
-        let total = g.asset.duration.seconds
+        let total = g.asset.tracks(withMediaType: .video).first?.timeRange.end.seconds ?? g.asset.duration.seconds   // 終わりの基準は映像トラック(音声のほうが長い素材で、映像の無い時刻を要求して失敗しないように)
         let wanted = max(0, time + (exact ? 0.001 : 0))
         var clamped = total.isFinite && total > 0 ? min(wanted, max(0, total - 0.002)) : wanted
         // 逆に、最初のコマより前の時刻は、そのコマに寄せる。映像トラックが遅れて始まるファイル
@@ -539,7 +539,11 @@ public final class RenderAssets {
         if first > 0 { clamped = max(clamped, first + 0.001) }
         let t = CMTime(seconds: clamped, preferredTimescale: 600)
         if let img = try? g.copyCGImage(at: t, actualTime: nil) { return img }
-        lock.lock(); missingVideos[path] = Self.fileSignature(path); lock.unlock()
+        // 「読めない」記録は映像トラック自体が無い(開けない)ときだけ。特定の時刻の失敗でファイル全体を
+        // 記録すると、書き出しの順次読みまで止まって以後全コマが黒くなる
+        if g.asset.tracks(withMediaType: .video).isEmpty {
+            lock.lock(); missingVideos[path] = Self.fileSignature(path); lock.unlock()
+        }
         return nil
     }
 
