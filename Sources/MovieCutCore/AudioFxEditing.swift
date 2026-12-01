@@ -28,6 +28,23 @@ public enum AudioFxEditing {
         public func value(of e: AudioFx.EQ) -> Double {
             switch self { case .low: return e.lowDb; case .mid: return e.midDb; case .high: return e.highDb }
         }
+        public var shortName: String {
+            switch self { case .low: return "低域"; case .mid: return "中域"; case .high: return "高域" }
+        }
+        public var defaultFreq: Double {
+            switch self { case .low: return AudioFx.EQ.defaultLowFreq; case .mid: return AudioFx.EQ.defaultMidFreq; case .high: return AudioFx.EQ.defaultHighFreq }
+        }
+        public func freq(of e: AudioFx.EQ) -> Double {
+            switch self { case .low: return e.lowFreqHz; case .mid: return e.midFreqHz; case .high: return e.highFreqHz }
+        }
+        /// UI に出す Q(シェルフの未設定は従来のスロープ形式 = 約 0.71)。
+        public func q(of e: AudioFx.EQ) -> Double {
+            switch self {
+            case .low: return e.lowQCustom ?? 0.71
+            case .mid: return e.midQValue
+            case .high: return e.highQCustom ?? 0.71
+            }
+        }
     }
 
     /// 帯域の値(dB)。0 に戻した帯域は書かず、3 つとも 0 なら EQ ごと外す。
@@ -41,7 +58,44 @@ public enum AudioFxEditing {
             case .mid: e.mid = v == 0 ? nil : v
             case .high: e.high = v == 0 ? nil : v
             }
-            fx.eq = (e.low == nil && e.mid == nil && e.high == nil && e.extra.isEmpty) ? nil : e
+            fx.eq = (e.low == nil && e.mid == nil && e.high == nil && !e.hasCustomShape && e.extra.isEmpty) ? nil : e
+        }
+    }
+
+    /// 帯域の中心(肩)周波数。既定と同じ値に戻したら書かない(nil)。範囲はフィルターと同じ 20〜20000 Hz。
+    @discardableResult
+    public static func setEQFreq(_ c: inout Clip, band: Band, hz: Double) -> Bool {
+        let v = hz.isFinite ? min(max(hz, AudioFx.EQ.freqRange.lowerBound), AudioFx.EQ.freqRange.upperBound).rounded() : band.defaultFreq
+        return editEQShape(&c) { e in
+            let stored: Double? = v == band.defaultFreq ? nil : v
+            switch band { case .low: e.lowFreq = stored; case .mid: e.midFreq = stored; case .high: e.highFreq = stored }
+        }
+    }
+
+    /// 帯域の Q。中域は既定 1 に戻したら書かない。シェルフは既定(従来のスロープ形式)へ戻すには `resetEQShape`。
+    @discardableResult
+    public static func setEQQ(_ c: inout Clip, band: Band, q: Double) -> Bool {
+        let v = q.isFinite ? (min(max(q, AudioFx.EQ.qRange.lowerBound), AudioFx.EQ.qRange.upperBound) * 100).rounded() / 100 : AudioFx.EQ.defaultMidQ
+        return editEQShape(&c) { e in
+            switch band {
+            case .low: e.lowQ = v
+            case .mid: e.midQ = v == AudioFx.EQ.defaultMidQ ? nil : v
+            case .high: e.highQ = v
+            }
+        }
+    }
+
+    /// 周波数と Q を既定に戻す(ゲインはそのまま)。
+    @discardableResult
+    public static func resetEQShape(_ c: inout Clip) -> Bool {
+        editEQShape(&c) { e in e.lowFreq = nil; e.lowQ = nil; e.midFreq = nil; e.midQ = nil; e.highFreq = nil; e.highQ = nil }
+    }
+
+    private static func editEQShape(_ c: inout Clip, _ change: (inout AudioFx.EQ) -> Void) -> Bool {
+        edit(&c) { fx in
+            var e = fx.eq ?? AudioFx.EQ()
+            change(&e)
+            fx.eq = (e.low == nil && e.mid == nil && e.high == nil && !e.hasCustomShape && e.extra.isEmpty) ? nil : e
         }
     }
 

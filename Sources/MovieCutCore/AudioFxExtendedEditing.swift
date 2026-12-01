@@ -73,7 +73,44 @@ public extension AudioFxEditing {
             case .b4000: e.g4000 = v == 0 ? nil : v
             case .b12000: e.g12000 = v == 0 ? nil : v
             }
-            x.equalizer = (e.g60 == nil && e.g250 == nil && e.g1000 == nil && e.g4000 == nil && e.g12000 == nil && e.extra.isEmpty) ? nil : e
+            x.equalizer = Self.trimmedEQ(e)
+        }
+    }
+
+    private static func trimmedEQ(_ e: AudioFx.ParametricEQ) -> AudioFx.ParametricEQ? {
+        (e.g60 == nil && e.g250 == nil && e.g1000 == nil && e.g4000 == nil && e.g12000 == nil && !e.hasCustomShape && e.extra.isEmpty) ? nil : e
+    }
+
+    /// 5 バンド EQ の中心周波数。既定に戻したら書かない。
+    @discardableResult
+    static func setParametricEQFreq(_ c: inout Clip, band: ParametricBand, hz: Double) -> Bool {
+        let d = AudioFx.ParametricEQ.frequencies[band.rawValue]
+        let v = hz.isFinite ? clamped(hz, AudioFx.ParametricEQ.freqRange).rounded() : d
+        return editExtended(&c) { x in
+            var e = x.equalizer ?? AudioFx.ParametricEQ()
+            e.freqs[band.rawValue] = v == d ? nil : v
+            x.equalizer = trimmedEQ(e)
+        }
+    }
+
+    /// 5 バンド EQ の Q。既定(1)に戻したら書かない。
+    @discardableResult
+    static func setParametricEQQ(_ c: inout Clip, band: ParametricBand, q: Double) -> Bool {
+        let v = q.isFinite ? round2(clamped(q, AudioFx.ParametricEQ.qRange)) : AudioFx.ParametricEQ.defaultQ
+        return editExtended(&c) { x in
+            var e = x.equalizer ?? AudioFx.ParametricEQ()
+            e.qs[band.rawValue] = v == AudioFx.ParametricEQ.defaultQ ? nil : v
+            x.equalizer = trimmedEQ(e)
+        }
+    }
+
+    /// 周波数と Q を既定に戻す(ゲインはそのまま)。
+    @discardableResult
+    static func resetParametricEQShape(_ c: inout Clip) -> Bool {
+        editExtended(&c) { x in
+            guard var e = x.equalizer else { return }
+            e.freqs = Array(repeating: nil, count: 5); e.qs = Array(repeating: nil, count: 5)
+            x.equalizer = trimmedEQ(e)
         }
     }
 

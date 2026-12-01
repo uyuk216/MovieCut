@@ -40,6 +40,9 @@ struct AudioFxPanel: View {
     }
 
     /// 数値スライダー(ドラッグ = 1 回の Undo)。
+    /// 周波数の表示(1 kHz 以上は kHz)。
+    static func hzText(_ hz: Double) -> String { hz >= 1000 ? String(format: "%.2f kHz", hz / 1000) : String(format: "%.0f Hz", hz) }
+
     private func fxSlider(_ label: String, value: Double, range: ClosedRange<Double>, step: Double, format: @escaping (Double) -> String,
                           undo: String, apply: @escaping (inout Clip, Double) -> Void) -> some View {
         LiveSlider(label: label, value: value, range: range, step: step, format: format,
@@ -150,10 +153,27 @@ struct AudioFxPanel: View {
                         _ = AudioFxEditing.setEQ(&$0, band: band, db: $1)
                     }
                 }
+                DisclosureGroup(L10n.t("周波数とQ")) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach(AudioFxEditing.Band.allCases, id: \.self) { band in
+                            fxSlider(band.shortName + L10n.t("の周波数"), value: log10(band.freq(of: eq)), range: log10(AudioFx.EQ.freqRange.lowerBound)...log10(AudioFx.EQ.freqRange.upperBound),
+                                     step: 0.005, format: { Self.hzText(pow(10, $0)) }, undo: "イコライザーの周波数の変更") {
+                                _ = AudioFxEditing.setEQFreq(&$0, band: band, hz: pow(10, $1))
+                            }
+                            fxSlider(band.shortName + "Q", value: band.q(of: eq), range: AudioFx.EQ.qRange, step: 0.05,
+                                     format: { String(format: "%.2f", $0) }, undo: "イコライザーのQの変更") {
+                                _ = AudioFxEditing.setEQQ(&$0, band: band, q: $1)
+                            }
+                        }
+                        Button(L10n.t("周波数とQを初期値に戻す")) { model.setAudioFx({ _ = AudioFxEditing.resetEQShape(&$0) }, name: "イコライザーの周波数とQのリセット", clipId: clipId) }
+                            .disabled(!eq.hasCustomShape)
+                    }
+                    .padding(.top, 4)
+                }
                 HStack {
                     Spacer()
                     Button(L10n.t("リセット")) { model.setAudioFx({ _ = AudioFxEditing.resetEQ(&$0) }, name: "イコライザーのリセット", clipId: clipId) }
-                        .disabled(!eq.isActive)
+                        .disabled(!(eq.isActive || eq.hasCustomShape))
                 }
             }
             .padding(.top, 4)

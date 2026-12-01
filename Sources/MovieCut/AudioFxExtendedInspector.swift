@@ -14,6 +14,7 @@ struct AudioFxExtendedPanel: View {
     fileprivate var clip: Clip? { model.clip(clipId) }
     private var fx: AudioFx.Extended? { clip?.audioFx?.extended }
 
+    private static func hzText(_ hz: Double) -> String { hz >= 1000 ? String(format: "%.2f kHz", hz / 1000) : String(format: "%.0f Hz", hz) }
     private static func db(_ v: Double) -> String { (v > 0 ? "+" : v < 0 ? "−" : "") + String(format: "%.1f dB", abs(v)) }
     private static func pct(_ v: Double) -> String { "\(Int((v * 100).rounded()))%" }
 
@@ -109,10 +110,28 @@ struct AudioFxExtendedPanel: View {
                         _ = AudioFxEditing.setParametricEQ(&$0, band: band, db: $1)
                     }
                 }
+                DisclosureGroup(L10n.t("周波数とQ")) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach(AudioFxEditing.ParametricBand.allCases, id: \.self) { band in
+                            fxSlider(L10n.t("バンド") + " \(band.rawValue + 1) " + L10n.t("周波数"), value: log10(eq.freq(band.rawValue)),
+                                     range: log10(AudioFx.ParametricEQ.freqRange.lowerBound)...log10(AudioFx.ParametricEQ.freqRange.upperBound),
+                                     step: 0.005, format: { Self.hzText(pow(10, $0)) }, undo: "イコライザー（5バンド）の周波数の変更") {
+                                _ = AudioFxEditing.setParametricEQFreq(&$0, band: band, hz: pow(10, $1))
+                            }
+                            fxSlider(L10n.t("バンド") + " \(band.rawValue + 1) Q", value: eq.q(band.rawValue), range: AudioFx.ParametricEQ.qRange, step: 0.05,
+                                     format: { String(format: "%.2f", $0) }, undo: "イコライザー（5バンド）のQの変更") {
+                                _ = AudioFxEditing.setParametricEQQ(&$0, band: band, q: $1)
+                            }
+                        }
+                        Button(L10n.t("周波数とQを初期値に戻す")) { model.setAudioFx({ _ = AudioFxEditing.resetParametricEQShape(&$0) }, name: "イコライザー（5バンド）の周波数とQのリセット", clipId: clipId) }
+                            .disabled(!eq.hasCustomShape)
+                    }
+                    .padding(.top, 4)
+                }
                 HStack {
                     Spacer()
                     Button(L10n.t("リセット")) { model.setAudioFx({ _ = AudioFxEditing.resetParametricEQ(&$0) }, name: "イコライザー（5バンド）のリセット", clipId: clipId) }
-                        .disabled(!eq.isActive)
+                        .disabled(!(eq.isActive || eq.hasCustomShape))
                 }
             }
             .padding(.top, 4)

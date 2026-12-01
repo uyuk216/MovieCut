@@ -15,18 +15,19 @@ struct Biquad: Equatable {
     init() {}
 
     /// 低域シェルフ(スロープ S = 1)。f0 より下を gainDb だけ持ち上げ/下げ。
-    static func lowShelf(f0: Double, gainDb: Double, sr: Double) -> Biquad {
+    /// `q` を渡すと RBJ の Q 形式(alpha = sin(w) / 2Q)。nil は従来のスロープ形式(Q = 1/√2 と同じ)。
+    static func lowShelf(f0: Double, gainDb: Double, q: Double? = nil, sr: Double) -> Biquad {
         let A = pow(10, gainDb / 40), w = 2 * Double.pi * f0 / sr, cw = cos(w), sw = sin(w)
-        let alpha = sw / 2 * (2.0).squareRoot()
+        let alpha = q.map { sw / (2 * $0) } ?? sw / 2 * (2.0).squareRoot()
         let t = 2 * A.squareRoot() * alpha
         return Biquad(b0: A * ((A + 1) - (A - 1) * cw + t), b1: 2 * A * ((A - 1) - (A + 1) * cw), b2: A * ((A + 1) - (A - 1) * cw - t),
                       a0: (A + 1) + (A - 1) * cw + t, a1: -2 * ((A - 1) + (A + 1) * cw), a2: (A + 1) + (A - 1) * cw - t)
     }
 
     /// 高域シェルフ(スロープ S = 1)。
-    static func highShelf(f0: Double, gainDb: Double, sr: Double) -> Biquad {
+    static func highShelf(f0: Double, gainDb: Double, q: Double? = nil, sr: Double) -> Biquad {
         let A = pow(10, gainDb / 40), w = 2 * Double.pi * f0 / sr, cw = cos(w), sw = sin(w)
-        let alpha = sw / 2 * (2.0).squareRoot()
+        let alpha = q.map { sw / (2 * $0) } ?? sw / 2 * (2.0).squareRoot()
         let t = 2 * A.squareRoot() * alpha
         return Biquad(b0: A * ((A + 1) + (A - 1) * cw + t), b1: -2 * A * ((A - 1) + (A + 1) * cw), b2: A * ((A + 1) + (A - 1) * cw - t),
                       a0: (A + 1) - (A - 1) * cw + t, a1: 2 * ((A - 1) - (A + 1) * cw), a2: (A + 1) - (A - 1) * cw - t)
@@ -73,21 +74,24 @@ final class EQProcessor {
     private var stateL: [BiquadState]
     private var stateR: [BiquadState]
 
+    /// 有効な帯域の係数(周波数・Q は `AudioFx.EQ` が持つ。既定は 100 Hz / 1 kHz Q=1 / 8 kHz で従来と同じ)。
+    private static func coefficients(_ eq: AudioFx.EQ, sr: Double) -> [Biquad] {
+        var b: [Biquad] = []
+        if eq.lowDb != 0 { b.append(.lowShelf(f0: eq.lowFreqHz, gainDb: eq.lowDb, q: eq.lowQCustom, sr: sr)) }
+        if eq.midDb != 0 { b.append(.peaking(f0: eq.midFreqHz, gainDb: eq.midDb, q: eq.midQValue, sr: sr)) }
+        if eq.highDb != 0 { b.append(.highShelf(f0: eq.highFreqHz, gainDb: eq.highDb, q: eq.highQCustom, sr: sr)) }
+        return b
+    }
+
     init(_ eq: AudioFx.EQ, sr: Double) {
-        if eq.lowDb != 0 { bands.append(.lowShelf(f0: 100, gainDb: eq.lowDb, sr: sr)) }
-        if eq.midDb != 0 { bands.append(.peaking(f0: 1000, gainDb: eq.midDb, q: 1, sr: sr)) }
-        if eq.highDb != 0 { bands.append(.highShelf(f0: 8000, gainDb: eq.highDb, sr: sr)) }
+        bands = Self.coefficients(eq, sr: sr)
         stateL = Array(repeating: BiquadState(), count: bands.count)
         stateR = Array(repeating: BiquadState(), count: bands.count)
     }
 
     /// 全バンドをかけた周波数応答(振幅の倍率)。
     static func magnitude(_ eq: AudioFx.EQ, at f: Double, sr: Double) -> Double {
-        var m = 1.0
-        if eq.lowDb != 0 { m *= Biquad.lowShelf(f0: 100, gainDb: eq.lowDb, sr: sr).magnitude(at: f, sr: sr) }
-        if eq.midDb != 0 { m *= Biquad.peaking(f0: 1000, gainDb: eq.midDb, q: 1, sr: sr).magnitude(at: f, sr: sr) }
-        if eq.highDb != 0 { m *= Biquad.highShelf(f0: 8000, gainDb: eq.highDb, sr: sr).magnitude(at: f, sr: sr) }
-        return m
+        coefficients(eq, sr: sr).reduce(1.0) { $0 * $1.magnitude(at: f, sr: sr) }
     }
 
     func process(_ l: UnsafeMutablePointer<Float>, _ r: UnsafeMutablePointer<Float>, _ n: Int) {

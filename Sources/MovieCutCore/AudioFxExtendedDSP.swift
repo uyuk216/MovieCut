@@ -63,8 +63,8 @@ final class ParametricEQProcessor {
     private var stateR: [BiquadState]
 
     init(_ eq: AudioFx.ParametricEQ, sr: Double) {
-        for (i, f) in AudioFx.ParametricEQ.frequencies.enumerated() where eq.gain(i) != 0 {
-            bands.append(.peaking(f0: f, gainDb: eq.gain(i), q: 1, sr: sr))
+        for i in 0..<5 where eq.gain(i) != 0 {
+            bands.append(.peaking(f0: eq.freq(i), gainDb: eq.gain(i), q: eq.q(i), sr: sr))
         }
         stateL = Array(repeating: BiquadState(), count: bands.count)
         stateR = Array(repeating: BiquadState(), count: bands.count)
@@ -72,8 +72,8 @@ final class ParametricEQProcessor {
 
     static func magnitude(_ eq: AudioFx.ParametricEQ, at f: Double, sr: Double) -> Double {
         var m = 1.0
-        for (i, f0) in AudioFx.ParametricEQ.frequencies.enumerated() where eq.gain(i) != 0 {
-            m *= Biquad.peaking(f0: f0, gainDb: eq.gain(i), q: 1, sr: sr).magnitude(at: f, sr: sr)
+        for i in 0..<5 where eq.gain(i) != 0 {
+            m *= Biquad.peaking(f0: eq.freq(i), gainDb: eq.gain(i), q: eq.q(i), sr: sr).magnitude(at: f, sr: sr)
         }
         return m
     }
