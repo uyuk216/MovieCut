@@ -51,4 +51,15 @@ final class FillerCutAppTests: XCTestCase {
         m.fillerScannedClip = m.clip(id)
         XCTAssertTrue(m.cutFillers(clipId: id, ranges: [FillerRange(text: "えー", start: 1, end: 1.5)], ripple: true))
     }
+
+    func testScannedClipIsClearedAfterCutAndWhenSheetCloses() {
+        let (m, id) = makeModel()
+        m.fillerScannedClip = m.clip(id)
+        XCTAssertTrue(m.cutFillers(clipId: id, ranges: [FillerRange(text: "えー", start: 1, end: 1.5)], ripple: true))
+        XCTAssertNil(m.fillerScannedClip)
+        m.fillerScannedClip = m.clip(id)
+        m.showFillerSheet = true
+        m.showFillerSheet = false
+        XCTAssertNil(m.fillerScannedClip)
+    }
 }

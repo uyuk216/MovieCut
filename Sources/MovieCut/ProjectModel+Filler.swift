@@ -35,6 +35,7 @@ extension ProjectModel {
             return false
         }
         guard edit(Self.fillerUndoName, { $0 = r.project }) else { return false }
+        fillerScannedClip = nil
         selectedClipId = r.clipIds.first
         statusText = "フィラー語を \(ranges.count) 箇所カットしました(1 回で元に戻せます)"
         return true

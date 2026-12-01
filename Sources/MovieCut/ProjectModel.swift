@@ -325,7 +325,9 @@ final class ProjectModel: ObservableObject {
     var videoCropSourceDuration: Double = 0
     var videoCropInitial: (start: Double, end: Double)?
     var sequencePlaceClipIds: Set<String> = []
-    @Published var showFillerSheet = false
+    @Published var showFillerSheet = false {
+        didSet { if !showFillerSheet { fillerScannedClip = nil } }  // 閉じたら古いスキャン時のクリップを残さない
+    }
     @Published var thumbnailMaker: ThumbnailMakerSession?
     var fillerClipId: String?
     /// フィラー語を探し始めたときのクリップ。カット時に変わっていたら(解析中にトリム・分割・移動)ずれるので捨てる。
