@@ -18,3 +18,10 @@
 
 ## 補足
 - 項目6の `sequentials` 鍵は、専用テストは足していない(`RenderAssets` の書き出しモード内部で、観測できる差が fallback 経路に限るため)。ビルドと既存の書き出しテストで確認。
+
+## 第2波修正(2026-12-01、チェック結果を受けて)
+- 項目1: `Img2WebPArgumentLengthTests` を `FFmpegRunnerTests` の外のトップレベルに出し、余分な `}` を削除。`swift test --filter Img2WebPArgumentLength` で 1 件実行を確認(以前は 0 件)。
+- 項目2: `fillerScannedClip` を `cutFillers` 成功後と、`showFillerSheet` が false になったとき(`didSet`)に nil へ戻す。テスト `testScannedClipIsClearedAfterCutAndWhenSheetCloses` を追加。
+- 項目3: テストは追加しなかった。鍵の exact の違いで観測できる差は、デコーダ失敗時の fallback(`generatorFrame` の exact)に限られ、テストから fallback を安定して起こせないため。
+- 全体テスト(Core＋App): 4054 件実行、10 件スキップ、失敗 4 アサーション(3 テスト)。失敗は既知の AquesTalk 実機系のみ(`AquesTalkPluginTests.testRealPlayerMatchesElectronReference`、`AquesTalkSpeedTests.testRealPlayerSpeedNilMatchesElectronReference`(2)、`RealEngineTests.testAquesTalkReimuMatchesElectronReference`)。
+- 件数について: 項目4のテスト実行開始(+1)と項目2のテスト(+1)が入っているが、全体の合計は第2波本体の記録と同じ 4054 だった。第2波本体の記録時点からの内訳差は未確認。
