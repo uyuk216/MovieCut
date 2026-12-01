@@ -33,3 +33,13 @@
 - 追加: `Tests/MovieCutCoreTests/Wave3AudioParamTests.swift`(19件: EQ 5 / リバーブ 3 / BPM換算 3 / 速度倍率 1 / ディエッサー 7)、`Tests/MovieCutTests/Wave3AppTests.swift`(3件)。
 - 全体(`swift test`、Core＋App): **4073 件、スキップ 10、失敗 4 アサーション(3 テスト)、想定外 0**。
   - 失敗はすべて既知の AquesTalk 実機系: `AquesTalkPluginTests.testRealPlayerMatchesElectronReference`、`AquesTalkSpeedTests.testRealPlayerSpeedNilMatchesElectronReference`(2 アサーション)、`RealEngineTests.testAquesTalkReimuMatchesElectronReference`。
+
+## 第3波修正(2026-12-01)
+
+- 項目1: シェルフ(低域・高域)の Q を 0.3〜1/√2(表示 0.71)に絞った(`AudioFx.EQ.shelfQRange`)。`setEQQ`・UI スライダー・読み込み側(`lowQCustom`/`highQCustom`)とも同じ上限。シェルフ Q を上限(0.71)で確定したら `lowQ`/`highQ` を書かず nil(従来式のまま。Q-1/W3-1 の解消)。中域は従来どおり 0.3〜20。
+  - 5バンド(`ParametricEQ`)は全バンドがピーキング(シェルフ型なし)なので変更なし。
+- 項目2: ディレイ/エコーの BPM 自動入力は「検出 BPM × クリップ速度の絶対値」(`BpmSync.playbackBpm`)。説明文に速度反映を表示。項目4(テンポ合わせ)の素材 BPM は素材基準のまま。
+- 項目3: ディエッサーのステレオリンク(片側だけ歯擦音)のテストを追加。
+- 項目4: `fxSlider` のドキュメントコメントを正しい位置へ。
+- 触らない(確定): Q-2(リバーブ詳細・ディエッサーを未使用時に触るとオン。既存 `setReverbSize` と同じ作法)、Q-3/W3-2(広さ選び直しで decay/damp 個別指定が外れる。仕様として確定)、W3-3(スカラ型違い値は退避しない。既存パターン踏襲)。
+- 全体テスト(`swift test`、Core＋App): **4076 件、スキップ 10、失敗 4 アサーション、想定外 0**。失敗は既知の AquesTalk 実機系3件のみ。
