@@ -1363,4 +1363,58 @@ final class PrprojImportTests: XCTestCase {
         XCTAssertTrue(out.project.mediaPool.contains("/media/inner.mp4"),
                       "入れ子の中の素材も素材置き場へ入る")
     }
+
+    /// 入れ子の精査で直した点: InPoint は複合クリップの offset(中身は動かさない)、
+    /// 速度は扱えないので等速+レポート、入れ子先のマーカーと中身のクリップのマーカーを
+    /// 使用範囲 [in, out) で写して重複をまとめる、入れ子先を「主シーケンス以外」に数えない。
+    func testNestedSequenceInPointSpeedMarkersAndReport() throws {
+        var xml = fixtureF
+        // 外側の VideoClip 600 だけ: 2 倍速、InPoint 2 秒、OutPoint 6 秒
+        let head = try XCTUnwrap(xml.range(of: #"<VideoClip ObjectID="600""#))
+        let inRange = try XCTUnwrap(xml.range(of: "<InPoint>0</InPoint>", range: head.upperBound..<xml.endIndex))
+        xml.replaceSubrange(inRange, with: "<PlaybackSpeed>2</PlaybackSpeed><InPoint>508032000000</InPoint>")
+        let outRange = try XCTUnwrap(xml.range(of: "<OutPoint>1016064000000</OutPoint>", range: head.upperBound..<xml.endIndex))
+        xml.replaceSubrange(outRange, with: "<OutPoint>1524096000000</OutPoint>")
+        // 入れ子先のマーカー: 3 秒・1 秒・6 秒
+        xml = xml.replacingOccurrences(of: "<Name>中身</Name>", with: """
+            <Name>中身</Name><MarkerOwner><Markers>
+            <Marker Index="0"><Second ObjectRef="901"/></Marker>
+            <Marker Index="1"><Second ObjectRef="902"/></Marker>
+            <Marker Index="2"><Second ObjectRef="905"/></Marker>
+            </Markers></MarkerOwner>
+            """)
+        // 中身のクリップの素材マーカー: 3 秒(入れ子先と同名同時刻)・3.5 秒
+        xml = xml.replacingOccurrences(of: #"<MasterClip ObjectUID="mc-n" Version="11">"#, with: """
+            <MasterClip ObjectUID="mc-n" Version="11"><MarkerOwner><Markers>
+            <Marker Index="0"><Second ObjectRef="903"/></Marker>
+            <Marker Index="1"><Second ObjectRef="904"/></Marker>
+            </Markers></MarkerOwner>
+            """)
+        func marker(_ id: Int, _ ticks: Int64, _ name: String) -> String {
+            #"<Marker ObjectID="\#(id)" Version="3"><DVAMarker>{"DVAMarker":{"mMarkerID":"n\#(id)","mStartTime":{"ticks":\#(ticks)},"mDuration":{"ticks":0},"mName":"\#(name)","mType":"Comment"}}</DVAMarker></Marker>"#
+        }
+        let markers = [marker(901, 762048000000, "中の山"), marker(902, 254016000000, "頭より前"),
+                       marker(905, 1524096000000, "終わりちょうど"), marker(903, 762048000000, "中の山"),
+                       marker(904, 889056000000, "後半")].joined()
+        xml = xml.replacingOccurrences(of: "</PremiereData>", with: markers + "</PremiereData>")
+        XCTAssertNotEqual(xml, fixtureF)
+        let out = try PrprojImporter.parse(data: Data(xml.utf8))
+        let c = out.project.tracks[0].clips[0]
+        XCTAssertEqual(c.type, .compound)
+        XCTAssertEqual(c.offset, 2, accuracy: 0.0001, "InPoint は複合クリップの offset になる")
+        XCTAssertNil(c.speed, "複合クリップは速度を持たない")
+        XCTAssertNil(c.reverse)
+        let inner = try XCTUnwrap(c.tracks)[0].clips[0]
+        XCTAssertEqual(inner.start, 0, accuracy: 0.0001, "中身はずらさない")
+        XCTAssertEqual(inner.duration, 4, accuracy: 0.0001)
+        XCTAssertTrue(out.report.unsupported.contains { $0.element == "PlaybackSpeed" && $0.label == "入れ子" })
+        XCTAssertFalse(out.report.unsupported.contains { $0.element == "Sequence" && $0.label == "中身" },
+                       "複合クリップとして取り込んだ入れ子先は「主シーケンス以外」に数えない")
+        // 中の山: 入れ子の 3 秒 → 配置 1 秒 + (3 − 2) = 2 秒(入れ子先と中身のクリップの両方から来るが 1 つ)
+        // 後半: 中身のクリップの素材 3.5 秒 → 入れ子の 3.5 秒 → 2.5 秒
+        // 頭より前(1 秒 < InPoint)・終わりちょうど(6 秒 = OutPoint)は落ちる
+        XCTAssertEqual(out.project.markers.map { $0.name }, ["中の山", "後半"])
+        XCTAssertEqual(out.project.markers[0].time, 2, accuracy: 0.0001)
+        XCTAssertEqual(out.project.markers[1].time, 2.5, accuracy: 0.0001)
+    }
 }

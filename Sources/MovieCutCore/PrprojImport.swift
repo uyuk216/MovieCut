@@ -215,6 +215,8 @@ public enum PrprojImporter {
         var clipMarkers: [Marker] = []
         /// 入れ子変換中のシーケンス UID(循環検出用)。
         var sequenceStack: [String] = []
+        /// 入れ子(複合クリップ)として取り込んだシーケンスの UID。
+        var nestedSequenceUIDs: Set<String> = []
 
         init(root: Node) {
             self.root = root
@@ -280,12 +282,14 @@ public enum PrprojImporter {
                 primaryIndex = i
                 break
             }
+            let project = convertSequence(sequences[primaryIndex])
+            // 入れ子として複合クリップに取り込んだシーケンスは「読み込んでいない」に数えない。
             for (i, seq) in sequences.enumerated() where i != primaryIndex {
+                if let uid = seq.attributes["ObjectUID"], nestedSequenceUIDs.contains(uid) { continue }
                 report.unsupported.append(Unsupported(
                     element: "Sequence", label: seq.str("Name") ?? "シーケンス \(i + 1)",
                     reason: "MovieCut のプロジェクトは 1 本のタイムラインのため、主シーケンス以外は読み込んでいません"))
             }
-            let project = convertSequence(sequences[primaryIndex])
             return Output(project: project, report: report)
         }
 
@@ -409,6 +413,7 @@ public enum PrprojImporter {
                 return nil
             }
             sequenceStack.append(uid)
+            nestedSequenceUIDs.insert(uid)
             let (tracks, captionCount) = convertTracks(of: seq, pool: &pool, depth: depth + 1)
             sequenceStack.removeLast()
             if captionCount > 0 {
@@ -423,26 +428,6 @@ public enum PrprojImporter {
                 return nil
             }
             return tracks
-        }
-
-        /// 入れ子クリップの InPoint 分だけ中身を前へずらす(はみ出した頭を切る近似)。
-        func shiftNestedClips(_ tracks: inout [Track], by delta: Double) {
-            guard delta != 0 else { return }
-            for ti in tracks.indices {
-                var kept: [Clip] = []
-                for var c in tracks[ti].clips {
-                    c.start += delta
-                    if c.start + c.duration <= 0 { continue }
-                    if c.start < 0 {
-                        let cut = -c.start
-                        c.start = 0
-                        c.duration -= cut
-                        if c.src != nil { c.offset += cut * (c.speed ?? 1) }
-                    }
-                    kept.append(c)
-                }
-                tracks[ti].clips = kept
-            }
         }
 
         // MARK: マーカー
@@ -493,13 +478,22 @@ public enum PrprojImporter {
         /// クリップのマーカー。DVAMarker の時刻は素材の時間軸(InPoint と同じ tick 系)なので、
         /// 使用範囲の内側にあるものだけを、速度と向きを反映してタイムライン時刻へ直す。
         mutating func convertClipMarkers(owner: Node?, clip: Clip, inTicks: Int64, speed: Double) {
+            let entries = parseMarkerEntries(owner).map { (time: seconds($0.ticks), name: $0.name) }
+            placeClipMarkers(entries, clip: clip, inSeconds: seconds(inTicks), speed: speed)
+        }
+
+        /// 素材(または入れ子)の時間軸の時刻 `time` を、クリップの使用範囲 [in, out) の内側だけタイムラインへ写す。
+        /// out は含めない(OutPoint はクリップの終わりの次のコマ。隣のクリップの頭と二重にならないように)。
+        /// `speed` は負なら逆再生。同じ時刻・名前のマーカーは 1 つにまとめる(映像と音声の両方から同じ素材を指す場合など)。
+        mutating func placeClipMarkers(_ entries: [(time: Double, name: String)], clip: Clip, inSeconds: Double, speed: Double) {
             let eff = speed == 0 ? 1 : speed
             let scale = abs(eff)
-            for entry in parseMarkerEntries(owner) {
-                let relSec = seconds(entry.ticks - inTicks)
-                guard relSec >= 0, relSec <= clip.duration * scale else { continue }
-                let offset = relSec / scale
+            for entry in entries {
+                let rel = entry.time - inSeconds
+                guard rel >= 0, rel < clip.duration * scale - 1e-9 else { continue }
+                let offset = rel / scale
                 let time = eff < 0 ? clip.start + (clip.duration - offset) : clip.start + offset
+                if clipMarkers.contains(where: { abs($0.time - time) < 1e-6 && $0.name == entry.name }) { continue }
                 clipMarkers.append(Marker(time: time, name: entry.name))
             }
         }
@@ -582,8 +576,14 @@ public enum PrprojImporter {
             }
             if source.name.hasSuffix("SequenceSource") {
                 // 入れ子シーケンスは複合クリップとして取り込む。
-                guard let nestedSeq = ref(source.first("SequenceSource"), "Sequence"),
-                      var nested = convertNestedTracks(seq: nestedSeq, label: label, pool: &pool, depth: depth) else {
+                // 中身のクリップのマーカーは入れ子の時間軸で集まるので、いったん分けておいて後で写す。
+                let outerMarkers = clipMarkers
+                clipMarkers = []
+                let nestedSeq = ref(source.first("SequenceSource"), "Sequence")
+                let converted = nestedSeq.flatMap { convertNestedTracks(seq: $0, label: label, pool: &pool, depth: depth) }
+                let innerMarkers = clipMarkers
+                clipMarkers = outerMarkers
+                guard let nestedSeq, let nested = converted else {
                     if !report.unsupported.contains(where: { $0.element == "SequenceSource" && $0.label == label }) {
                         report.unsupported.append(Unsupported(
                             element: "SequenceSource", label: label,
@@ -592,23 +592,20 @@ public enum PrprojImporter {
                     return nil
                 }
                 clip.type = .compound
-                let inTicks = ticks(clipBody, "InPoint") ?? 0
-                if inTicks > 0 {
-                    shiftNestedClips(&nested, by: -seconds(inTicks))
-                    report.notes.append("入れ子「\(label)」は開始位置(InPoint)分だけ中身を前へずらして読み込みました(頭の切り落としは近似です)")
-                }
                 clip.tracks = nested
-                let speed = (clipBody?.first("PlaybackSpeed")).flatMap { Double($0.text) } ?? 1
+                // InPoint は入れ子の時間軸での使用開始。複合クリップの offset(中身の窓の頭)がそのまま対応する。
+                let inTicks = ticks(clipBody, "InPoint") ?? 0
+                clip.offset = seconds(max(0, inTicks))
+                // 複合クリップは速度・逆再生を持たない(描画・音声とも等速の窓)。
+                let speed = clipBody?.first("PlaybackSpeed").flatMap { Double($0.text.trimmingCharacters(in: .whitespacesAndNewlines)) } ?? 1
                 if speed != 1, speed != 0 {
-                    var s = speed
-                    if s > 8 || s < -8 {
-                        s = s > 0 ? 8 : -8
-                        report.notes.append("クリップ「\(label)」の速度 \(speed) 倍は MovieCut の上限 8 倍に丸めました")
-                    }
-                    if s < 0 { clip.reverse = true }
-                    clip.speed = abs(s)
+                    report.unsupported.append(Unsupported(
+                        element: "PlaybackSpeed", label: label,
+                        reason: "入れ子クリップの速度(\(speed) 倍)は MovieCut の複合クリップで扱えないため、等速として読み込みました"))
                 }
-                convertClipMarkers(owner: nestedSeq.first("MarkerOwner"), clip: clip, inTicks: inTicks, speed: speed)
+                let nestedMarkerTimes = parseMarkerEntries(nestedSeq.first("MarkerOwner")).map { (time: seconds($0.ticks), name: $0.name) }
+                    + innerMarkers.map { (time: $0.time, name: $0.name) }
+                placeClipMarkers(nestedMarkerTimes, clip: clip, inSeconds: clip.offset, speed: 1)
                 applyComponents(cti, to: &clip, label: label)
                 report.convertedCounts[clip.type.rawValue, default: 0] += 1
                 return clip
@@ -703,7 +700,9 @@ public enum PrprojImporter {
             // クリップのマーカー(MasterClip / Clip 本体 / その内側の MarkerOwner)。
             // 静止画は素材の時間軸を持たないため対象外。
             if !isStill, let owner = master?.first("MarkerOwner") ?? vc?.first("MarkerOwner") ?? clipBody?.first("MarkerOwner") {
-                convertClipMarkers(owner: owner, clip: clip, inTicks: inTicks, speed: speed)
+                // 速度は範囲に収めた後の値(タイムライン上の実際の長さと揃える)。
+                let placed = (clip.speed ?? 1) * (clip.reverse == true ? -1 : 1)
+                convertClipMarkers(owner: owner, clip: clip, inTicks: inTicks, speed: placed)
             }
 
             // 種別。
