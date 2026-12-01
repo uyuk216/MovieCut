@@ -45,12 +45,37 @@ public enum SubtitleTracks {
         return list.sorted { $0.start < $1.start }
     }
 
-    /// 言語が一致する最初の字幕レイヤーを、指定の形式の文字列にする。
+    /// その言語の字幕レイヤー(同じ言語が複数あればすべて)の文字クリップのキュー(開始順)。
+    public static func cues(in project: Project, language: String) -> [SubtitleCue] {
+        layers(in: project).filter { $0.language == language }
+            .flatMap { cues(in: project, trackIndex: $0.trackIndex) }
+            .sorted { $0.start < $1.start }
+    }
+
+    /// 言語が一致する字幕レイヤーを、指定の形式の文字列にする。
     /// 一致するレイヤーが無い・キューが空なら nil。
     public static func export(project: Project, language: String, format: SubtitleFormat) -> String? {
-        guard let layer = layers(in: project).first(where: { $0.language == language }) else { return nil }
-        let list = cues(in: project, trackIndex: layer.trackIndex)
+        let list = cues(in: project, language: language)
         guard !list.isEmpty else { return nil }
         return SubtitleFile.format(list, as: format)
+    }
+
+    /// レイヤーの言語を付ける・外す(前後の空白は落とし、空なら外す)。変わらない・範囲外は nil。
+    public static func setLanguage(in project: Project, index: Int, language: String?) -> Project? {
+        guard project.tracks.indices.contains(index) else { return nil }
+        let v = language?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let new = (v?.isEmpty ?? true) ? nil : v
+        guard project.tracks[index].language != new || project.tracks[index].extra["language"] != nil else { return nil }
+        var p = project
+        p.tracks[index].language = new
+        p.tracks[index].extra["language"] = nil
+        return p
+    }
+
+    /// メニューで選べる言語(よく使うもの + プロジェクトにあるもの)。(コード, 表示名)
+    public static func menuLanguages(in project: Project) -> [(code: String, label: String)] {
+        var out: [(code: String, label: String)] = [("ja", "日本語"), ("en", "English"), ("zh", "中文"), ("ko", "한국어"), ("es", "Español"), ("fr", "Français")]
+        for l in languages(in: project) where !out.contains(where: { $0.code == l }) { out.append((l, l)) }
+        return out
     }
 }

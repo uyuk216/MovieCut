@@ -54,4 +54,22 @@ final class Wave6SubtitleTracksTests: XCTestCase {
         XCTAssertNil(back.tracks[2].language)
         XCTAssertEqual(back, p)
     }
+
+    /// 精査で追加: 同じ言語のレイヤーが複数あれば、まとめて開始順に出す。
+    func testSameLanguageLayersAreMerged() {
+        var p = project()
+        p.tracks[3].language = "ja"
+        XCTAssertEqual(SubtitleTracks.cues(in: p, language: "ja").map(\.text), ["こんにちは", "言語なし", "世界"])
+    }
+
+    /// 精査で追加: 言語の設定(空白を落とす・空で外す・変わらなければ nil)。
+    func testSetLanguage() throws {
+        let p = project()
+        let set = try XCTUnwrap(SubtitleTracks.setLanguage(in: p, index: 3, language: " ko "))
+        XCTAssertEqual(set.tracks[3].language, "ko")
+        XCTAssertNil(SubtitleTracks.setLanguage(in: set, index: 3, language: "ko"), "同じなら変えない")
+        XCTAssertNil(try XCTUnwrap(SubtitleTracks.setLanguage(in: set, index: 3, language: "")).tracks[3].language, "空は外す")
+        XCTAssertNil(SubtitleTracks.setLanguage(in: p, index: 99, language: "en"))
+        XCTAssertTrue(SubtitleTracks.menuLanguages(in: set).contains { $0.code == "ko" })
+    }
 }
