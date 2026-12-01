@@ -152,6 +152,16 @@ public struct Project: Codable, Equatable {
         if reviewComments.isEmpty, let raw: JSONValue = l.value("reviewComments"), raw != .array([]) { extra["reviewComments"] = raw }
         if transcriptScripts.isEmpty, let raw: JSONValue = l.value("transcriptScripts"), raw != .array([]) { extra["transcriptScripts"] = raw }
         if scriptText.isEmpty, let raw: JSONValue = l.value("scriptText"), raw != .string("") { extra["scriptText"] = raw }
+        // 素材の手がかり(再リンク・プロキシ)・マーカー・範囲・字幕位置も、1 要素の型違いで全件が消えないよう退避する
+        if mediaHints.isEmpty, let raw: JSONValue = l.value("mediaHints"), raw != .object([:]) { extra["mediaHints"] = raw }
+        if mediaFingerprints.isEmpty, let raw: JSONValue = l.value("mediaFingerprints"), raw != .object([:]) { extra["mediaFingerprints"] = raw }
+        if proxyLinks.isEmpty, let raw: JSONValue = l.value("proxyLinks"), raw != .object([:]) { extra["proxyLinks"] = raw }
+        if proxyAssets.isEmpty, let raw: JSONValue = l.value("proxyAssets"), raw != .object([:]) { extra["proxyAssets"] = raw }
+        if mediaPool.isEmpty, let raw: JSONValue = l.value("mediaPool"), raw != .array([]) { extra["mediaPool"] = raw }
+        if markers.isEmpty, let raw: JSONValue = l.value("markers"), raw != .array([]) { extra["markers"] = raw }
+        if rangeIn == nil, let raw: JSONValue = l.value("rangeIn"), raw != .null { extra["rangeIn"] = raw }
+        if rangeOut == nil, let raw: JSONValue = l.value("rangeOut"), raw != .null { extra["rangeOut"] = raw }
+        if subtitleY == nil, let raw: JSONValue = l.value("subtitleY"), raw != .null { extra["subtitleY"] = raw }
     }
 
     public func encode(to encoder: Encoder) throws {

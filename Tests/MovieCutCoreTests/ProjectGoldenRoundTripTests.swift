@@ -386,24 +386,26 @@ final class ProjectGoldenRoundTripTests: XCTestCase {
     }
 
     /// 現状の挙動の固定(懸念 N-1): 退避の仕組みを持たない既知キー(クリップの text など)の型違いは、読み込みで値が失われる。
-    /// 将来 extra への退避を足したら、このテストを更新する。
+    /// (プロジェクト直下の rangeIn・mediaPool などは N-2 で extra へ退避するようになった)
     func testCharacterizationWrongTypedKeysWithoutSalvageAreDropped() throws {
         let src = #"{"rangeIn":"x","mediaPool":5,"tracks":[{"id":"t","name":"L","hidden":"yes","clips":[{"id":"k","type":"text","text":5}]}]}"#
         let o = try object(Project.decode(from: Data(src.utf8)))
-        XCTAssertNil(o["rangeIn"])
-        XCTAssertNil(o["mediaPool"])
+        XCTAssertEqual(o["rangeIn"] as? String, "x", "N-2: 型違いの rangeIn は extra へ退避され保存で残る")
+        XCTAssertEqual(o["mediaPool"] as? Int, 5, "N-2: 型違いの mediaPool も同様")
         let t = try XCTUnwrap((o["tracks"] as? [[String: Any]])?.first)
         XCTAssertNil(t["hidden"])
         XCTAssertNil((t["clips"] as? [[String: Any]])?.first?["text"])
     }
 
-    /// 現状の挙動の固定(懸念 N-2): mediaFingerprints は 1 件でも壊れていると、辞書ごと読まれない(extra にも残らない)。
-    func testCharacterizationBrokenFingerprintEntryDropsWholeDictionary() throws {
+    /// 現状の挙動の固定(懸念 N-2): mediaFingerprints は 1 件でも壊れていると辞書ごと読まれないが、元の値は extra へ退避して保存で残す。
+    func testBrokenFingerprintEntryIsSalvagedToExtra() throws {
         let good = String(repeating: "a", count: 64)
         let src = "{\"mediaFingerprints\":{\"/a\":{\"fileName\":\"a\",\"size\":1,\"sha256\":\"\(good)\"},\"/b\":{\"fileName\":\"b\"}}}"
         let p = try Project.decode(from: Data(src.utf8))
         XCTAssertTrue(p.mediaFingerprints.isEmpty)
-        XCTAssertNil(p.extra["mediaFingerprints"])
+        XCTAssertNotNil(p.extra["mediaFingerprints"], "壊れた辞書は extra へ退避される")
+        let again = try Project.decode(from: p.encoded())
+        XCTAssertEqual(again.extra["mediaFingerprints"], p.extra["mediaFingerprints"], "往復で失われない")
     }
 
     /// 保持の範囲(型ごと): extra を持つ型は未知キーを保持し、持たない型(Crop・Bubble・MediaHint の値・Keyframe)は捨てる。
