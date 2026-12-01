@@ -115,7 +115,7 @@ public struct AudioFx: Codable, Equatable, Sendable {
             if e.hasCustomShape { parts.append("eqf=\(e.lowFreqHz),\(String(describing: e.lowQCustom)),\(e.midFreqHz),\(e.midQValue),\(e.highFreqHz),\(String(describing: e.highQCustom))") }
         }
         if let c = compressor, c.isActive { parts.append("comp=\(c.thresholdDb),\(c.ratioValue),\(c.attackMs),\(c.releaseMs),\(String(describing: c.makeupDb))") }
-        if let r = reverb, r.isActive { parts.append("rev=\(r.mix),\(r.sizeOrDefault.rawValue)") }
+        if let r = reverb, r.isActive { parts.append("rev=\(r.mix),\(r.sizeOrDefault.rawValue)" + (r.hasCustomDetail ? ",\(String(describing: r.decayValue)),\(String(describing: r.dampValue)),\(r.preDelayMs)" : "")) }
         if let n = normalize, n.isActive { parts.append("norm=\(n.targetDb),\(n.modeOrDefault.rawValue)") }
         if denoiseStrength > 0 { parts.append("dn=\(denoiseStrength)" + (spectralDenoiseOn ? ",spectral" : "")) }
         if dereverbStrength > 0 { parts.append("dereverb=\(dereverbStrength)") }
@@ -271,8 +271,16 @@ public struct AudioFx: Codable, Equatable, Sendable {
         public var mixValue: Double?
         /// "small" / "medium" / "large" / "hall"。知らない文字列は medium として鳴らし、そのまま書き戻す。
         public var size: String?
+        /// 個別パラメータ(任意。無ければ size のプリセット由来の値 = 従来と同じ音)。
+        /// `decay` は残響の長さ(コムのフィードバック。大きいほど長い)、`damp` は高域の減衰、`preDelay` は残響が始まるまでの時間(ms)。
+        public var decay: Double?
+        public var damp: Double?
+        public var preDelay: Double?
+        public static let decayRange: ClosedRange<Double> = 0.5...0.97
+        public static let dampRange: ClosedRange<Double> = 0...0.9
+        public static let preDelayRange: ClosedRange<Double> = 0...200
         public var extra: [String: JSONValue] = [:]
-        static let knownKeys: Set<String> = ["enabled", "mix", "size"]
+        static let knownKeys: Set<String> = ["enabled", "mix", "size", "decay", "damp", "preDelay"]
 
         public init(mix: Double? = nil, size: ReverbSize? = nil, enabled: Bool = true) {
             self.mixValue = mix; self.size = size?.rawValue; self.enabled = enabled
@@ -283,6 +291,17 @@ public struct AudioFx: Codable, Equatable, Sendable {
             return min(max(v, 0), 1)
         }
         public var sizeOrDefault: ReverbSize { size.flatMap(ReverbSize.init(rawValue:)) ?? .medium }
+        private static func clampOpt(_ v: Double?, _ r: ClosedRange<Double>) -> Double? {
+            guard let v, v.isFinite else { return nil }
+            return min(max(v, r.lowerBound), r.upperBound)
+        }
+        /// 個別指定の残響の長さ(範囲に収めた値)。nil = プリセットのまま。
+        public var decayValue: Double? { Self.clampOpt(decay, Self.decayRange) }
+        public var dampValue: Double? { Self.clampOpt(damp, Self.dampRange) }
+        /// プリディレイ(ms、範囲に収めた値。未設定 = 0)。
+        public var preDelayMs: Double { Self.clampOpt(preDelay, Self.preDelayRange) ?? 0 }
+        /// 個別パラメータのどれかを使っている。
+        public var hasCustomDetail: Bool { decay != nil || damp != nil || preDelay != nil }
         /// ドライだけ(mix = 0)のときは効かない。
         public var isActive: Bool { enabled && mix > 0 }
 
@@ -290,6 +309,7 @@ public struct AudioFx: Codable, Equatable, Sendable {
             let l = Lenient(c: try decoder.container(keyedBy: AnyKey.self), known: Self.knownKeys)
             enabled = l.bool("enabled") ?? true
             mixValue = l.double("mix"); size = l.string("size")
+            decay = l.double("decay"); damp = l.double("damp"); preDelay = l.double("preDelay")
             extra = l.extra()
         }
 
@@ -299,6 +319,9 @@ public struct AudioFx: Codable, Equatable, Sendable {
             if !enabled { try c.encode(false, forKey: AnyKey("enabled")) }
             try c.encodeIfPresent(mixValue, forKey: AnyKey("mix"))
             try c.encodeIfPresent(size, forKey: AnyKey("size"))
+            try c.encodeIfPresent(decay, forKey: AnyKey("decay"))
+            try c.encodeIfPresent(damp, forKey: AnyKey("damp"))
+            try c.encodeIfPresent(preDelay, forKey: AnyKey("preDelay"))
         }
     }
 

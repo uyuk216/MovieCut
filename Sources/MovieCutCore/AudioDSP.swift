@@ -177,12 +177,17 @@ final class ReverbProcessor {
 
     private let mix: Float
     private let feedback: Float, damp1: Float, damp2: Float
+    /// プリディレイ(入力をこのサンプル数だけ遅らせてからコムへ送る。0 のときは経路ごと通らない)。
+    private var preBuf: [Float], preIdx = 0
     private var combL: [Comb], combR: [Comb], apL: [AllPass], apR: [AllPass]
 
     init(_ r: AudioFx.Reverb, sr: Double) {
         mix = Float(r.mix)
         let p = Self.params(for: r.sizeOrDefault)
-        feedback = p.feedback; damp1 = p.damp; damp2 = 1 - p.damp
+        // 個別パラメータがあればプリセットの値より優先する。
+        feedback = r.decayValue.map { Float($0) } ?? p.feedback
+        damp1 = r.dampValue.map { Float($0) } ?? p.damp; damp2 = 1 - damp1
+        preBuf = [Float](repeating: 0, count: Int((r.preDelayMs * 0.001 * sr).rounded()))
         let k = sr / 44100 * p.scale
         func len(_ n: Int) -> Int { max(8, Int((Double(n) * k).rounded())) }
         combL = Self.combTunings.map { Comb(len($0)) }
@@ -195,7 +200,13 @@ final class ReverbProcessor {
         guard mix > 0 else { return }
         let dryGain = 1 - mix, wetGain = mix * 3
         for i in 0..<n {
-            let input = (l[i] + r[i]) * 0.015
+            var input = (l[i] + r[i]) * 0.015
+            if !preBuf.isEmpty {
+                let delayed = preBuf[preIdx]
+                preBuf[preIdx] = input
+                preIdx += 1; if preIdx >= preBuf.count { preIdx = 0 }
+                input = delayed
+            }
             var oL: Float = 0, oR: Float = 0
             for c in 0..<combL.count {
                 do { // 左

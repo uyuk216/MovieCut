@@ -234,6 +234,20 @@ struct AudioFxPanel: View {
                         .pickerStyle(.segmented)
                         .labelsHidden()
                     }
+                    DisclosureGroup(L10n.t("詳細")) {
+                        VStack(alignment: .leading, spacing: 6) {
+                            ForEach(AudioFxEditing.ReverbDetail.allCases, id: \.self) { p in
+                                fxSlider(p.label, value: p.value(of: k), range: p.range, step: p == .preDelay ? 1 : 0.01,
+                                         format: { p == .preDelay ? String(format: "%.0f ms", $0) : String(format: "%.2f", $0) },
+                                         undo: ProjectModel.reverbUndoName) { _ = AudioFxEditing.setReverbDetail(&$0, p, $1) }
+                            }
+                            Text(L10n.t("広さのプリセットの値から調整できます。広さを選び直すとプリセットの値に戻ります。"))
+                                .font(MCDesign.Font.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                            Button(L10n.t("詳細を初期値に戻す")) { model.setAudioFx({ _ = AudioFxEditing.resetReverbDetail(&$0) }, name: ProjectModel.reverbUndoName, clipId: clipId) }
+                                .disabled(!k.hasCustomDetail)
+                        }
+                        .padding(.top, 4)
+                    }
                 }
                 .opacity(rv?.enabled ?? false ? 1 : 0.45)
             }

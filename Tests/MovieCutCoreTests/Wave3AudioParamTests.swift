@@ -102,4 +102,75 @@ final class Wave3AudioParamTests: XCTestCase {
         XCTAssertTrue(AudioFxEditing.setParametricEQ(&c, band: .b250, db: 0))
         XCTAssertNil(c.audioFx)
     }
+
+    // MARK: 項目2: リバーブの個別パラメータ
+
+    func impulse(_ seconds: Double) -> [Float] { var x = [Float](repeating: 0, count: Int(seconds * sr)); x[0] = 1; return x }
+    func runReverb(_ r: AudioFx.Reverb, _ x: [Float]) -> [Float] {
+        let p = ReverbProcessor(r, sr: sr)
+        var l = x, rr = x
+        l.withUnsafeMutableBufferPointer { lp in rr.withUnsafeMutableBufferPointer { rp in p.process(lp.baseAddress!, rp.baseAddress!, lp.count) } }
+        return l
+    }
+    func energy(_ y: [Float], from t: Double, to u: Double? = nil) -> Double {
+        let e = u.map { Int($0 * sr) } ?? y.count
+        return y[Int(t * sr)..<e].reduce(0.0) { $0 + Double($1) * Double($1) }
+    }
+
+    func testReverbOldJSONHasNoDetailAndPresetValuesMatchExplicit() throws {
+        let old: AudioFx.Reverb = try decode(#"{"mix":0.4,"size":"large"}"#)
+        XCTAssertFalse(old.hasCustomDetail)
+        XCTAssertEqual(try encoded(old), #"{"mix":0.4,"size":"large"}"#)
+        // プリセット由来の値をそのまま個別指定しても、同じ音になる(個別指定の経路が既定を変えない)
+        let p = ReverbProcessor.params(for: .large)
+        var explicit = old; explicit.decay = Double(p.feedback); explicit.damp = Double(p.damp)
+        let x = impulse(1)
+        XCTAssertEqual(runReverb(old, x), runReverb(explicit, x))
+        XCTAssertEqual(AudioFx(reverb: old).cacheToken, "rev=0.4,large")
+    }
+
+    func testReverbDecayDampPreDelayChangeTheSound() {
+        let base = AudioFx.Reverb(mix: 1, size: .medium)
+        let x = impulse(3)
+        var long = base; long.decay = 0.96
+        var short = base; short.decay = 0.6
+        XCTAssertGreaterThan(energy(runReverb(long, x), from: 1.5), energy(runReverb(short, x), from: 1.5) * 10)
+        // ダンピングを強くすると高域が減衰して全体のエネルギーが減る
+        var dull = base; dull.damp = 0.9
+        var bright = base; bright.damp = 0
+        XCTAssertLessThan(energy(runReverb(dull, x), from: 0.1), energy(runReverb(bright, x), from: 0.1))
+        // プリディレイ: 立ち上がりが遅れる(100 ms 以内は無音、そのあと鳴る)
+        var pre = base; pre.preDelay = 100
+        let y = runReverb(pre, x), y0 = runReverb(base, x)
+        XCTAssertGreaterThan(energy(y0, from: 0.0, to: 0.1), 1e-9)
+        XCTAssertEqual(energy(y, from: 0.0, to: 0.09), 0, accuracy: 1e-12)
+        XCTAssertGreaterThan(energy(y, from: 0.1, to: 0.3), 1e-9)
+        XCTAssertTrue(y.allSatisfy { $0.isFinite })
+        // 範囲外は丸める
+        var bad = base; bad.decay = 5; bad.damp = -1; bad.preDelay = 9999
+        XCTAssertEqual(bad.decayValue, 0.97); XCTAssertEqual(bad.dampValue, 0); XCTAssertEqual(bad.preDelayMs, 200)
+        XCTAssertTrue(runReverb(bad, x).allSatisfy { $0.isFinite })
+    }
+
+    func testReverbDetailEditingAndJSONRoundTrip() throws {
+        var c = clip()
+        XCTAssertTrue(AudioFxEditing.setReverbSize(&c, .hall))
+        XCTAssertTrue(AudioFxEditing.setReverbDetail(&c, .decay, 0.9))
+        XCTAssertTrue(AudioFxEditing.setReverbDetail(&c, .preDelay, 40))
+        XCTAssertEqual(AudioFxEditing.ReverbDetail.decay.value(of: c.audioFx!.reverb!), 0.9)
+        let back: AudioFx.Reverb = try decode(try encoded(c.audioFx!.reverb!))
+        XCTAssertEqual(back, c.audioFx!.reverb!)
+        // プリセットを選び直すと残響の長さの個別指定は外れ、プリディレイは残る
+        XCTAssertTrue(AudioFxEditing.setReverbSize(&c, .small))
+        XCTAssertNil(c.audioFx!.reverb!.decay); XCTAssertEqual(c.audioFx!.reverb!.preDelay, 40)
+        XCTAssertEqual(AudioFxEditing.ReverbDetail.decay.value(of: c.audioFx!.reverb!), Double(ReverbProcessor.params(for: .small).feedback))
+        XCTAssertTrue(AudioFxEditing.resetReverbDetail(&c))
+        XCTAssertFalse(c.audioFx!.reverb!.hasCustomDetail)
+        // 個別指定は再生用の鍵に反映される
+        var a = AudioFx(reverb: AudioFx.Reverb(mix: 0.5, size: .medium)), b = a
+        b.reverb?.preDelay = 30
+        XCTAssertNotEqual(a.cacheToken, b.cacheToken)
+        a.reverb?.preDelay = 30
+        XCTAssertEqual(a.cacheToken, b.cacheToken)
+    }
 }

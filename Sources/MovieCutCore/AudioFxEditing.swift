@@ -178,9 +178,59 @@ public enum AudioFxEditing {
         return edit(&c) { fx in var k = fx.reverb ?? AudioFx.Reverb(); k.mixValue = x; fx.reverb = k }
     }
 
+    /// 広さのプリセットを選ぶ。選ぶと残響の長さ・ダンピングの個別指定は外れてプリセットの値に戻る(プリディレイはそのまま)。
     @discardableResult
     public static func setReverbSize(_ c: inout Clip, _ size: AudioFx.ReverbSize) -> Bool {
-        edit(&c) { fx in var k = fx.reverb ?? AudioFx.Reverb(); k.size = size.rawValue; fx.reverb = k }
+        edit(&c) { fx in var k = fx.reverb ?? AudioFx.Reverb(); k.size = size.rawValue; k.decay = nil; k.damp = nil; fx.reverb = k }
+    }
+
+    public enum ReverbDetail: CaseIterable, Sendable {
+        case decay, damp, preDelay
+        public var range: ClosedRange<Double> {
+            switch self {
+            case .decay: return AudioFx.Reverb.decayRange
+            case .damp: return AudioFx.Reverb.dampRange
+            case .preDelay: return AudioFx.Reverb.preDelayRange
+            }
+        }
+        public var label: String {
+            switch self { case .decay: return "残響の長さ"; case .damp: return "ダンピング（高域の減衰）"; case .preDelay: return "プリディレイ" }
+        }
+        /// 現在の値(個別指定が無ければプリセット由来の値)。
+        public func value(of r: AudioFx.Reverb) -> Double {
+            let p = ReverbProcessor.params(for: r.sizeOrDefault)
+            switch self {
+            case .decay: return r.decayValue ?? Double(p.feedback)
+            case .damp: return r.dampValue ?? Double(p.damp)
+            case .preDelay: return r.preDelayMs
+            }
+        }
+    }
+
+    /// 残響の長さ・ダンピング・プリディレイを個別に指定する(指定するとプリセット由来の値より優先)。
+    @discardableResult
+    public static func setReverbDetail(_ c: inout Clip, _ p: ReverbDetail, _ v: Double) -> Bool {
+        let r = p.range
+        let x = v.isFinite ? min(max(v, r.lowerBound), r.upperBound) : r.lowerBound
+        let rounded = p == .preDelay ? x.rounded() : (x * 100).rounded() / 100
+        return edit(&c) { fx in
+            var k = fx.reverb ?? AudioFx.Reverb()
+            switch p {
+            case .decay: k.decay = rounded
+            case .damp: k.damp = rounded
+            case .preDelay: k.preDelay = rounded == 0 ? nil : rounded
+            }
+            fx.reverb = k
+        }
+    }
+
+    /// 個別指定を全部外す(プリセットの値に戻る)。
+    @discardableResult
+    public static func resetReverbDetail(_ c: inout Clip) -> Bool {
+        edit(&c) { fx in
+            guard var k = fx.reverb else { return }
+            k.decay = nil; k.damp = nil; k.preDelay = nil; fx.reverb = k
+        }
     }
 
     // MARK: ディレイ
