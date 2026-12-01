@@ -83,9 +83,15 @@ enum AudioRemap {
 
         // 3. 速度
         if speedOverride == nil, let ramp = c.rampPoints {
-            // 速度ランプ: 出力のコマごとに、積分で決まる素材の位置を直線補間で読む(音程は速度に従って変わる)
+            // 速度ランプ: 既定は出力のコマごとに、積分で決まる素材の位置を直線補間で読む
+            // (音程は速度に従って変わる)。ランプ専用トグルがオンなら、TimePitch の
+            // rate を塊ごとに今のランプ速度へ更新して描き、音程を保つ。
             let cURL = dir.appendingPathComponent("\(id)-c.caf")
-            try resampleRamp(from: cur, to: cURL, points: ramp, outFrames: outFrames, settings: settings)
+            if c.rampKeepPitchOrDefault {
+                try stretchRamp(from: cur, to: cURL, points: ramp, outFrames: outFrames, settings: settings)
+            } else {
+                try resampleRamp(from: cur, to: cURL, points: ramp, outFrames: outFrames, settings: settings)
+            }
             try? FileManager.default.removeItem(at: cur)
             cur = cURL
         } else if abs(speed - 1) > 1e-9 {
@@ -134,6 +140,67 @@ enum AudioRemap {
             ob.frameLength = AVAudioFrameCount(n)
             try out.write(from: ob)
             o += n
+        }
+    }
+
+    /// 速度ランプ+音程保持: TimePitch の rate を、出力の塊ごとにその時刻の
+    /// ランプ速度へ更新しながらオフラインで描く。処理器の状態は塊をまたいで
+    /// 続くので、区切りで音が途切れにくい。出力は outFrames フレームちょうど
+    /// (先頭の処理遅れは捨てる。`stretch` と同じ作法)。
+    private static func stretchRamp(from inURL: URL, to outURL: URL, points: [SpeedKey], outFrames: Int, settings: [String: Any]) throws {
+        let file = try AVAudioFile(forReading: inURL)
+        let fmt = file.processingFormat
+        let engine = AVAudioEngine()
+        let player = AVAudioPlayerNode()
+        let unit = ShuttleAudio.makeRateUnit(rate: SpeedRamp.speed(points, at: 0), keepPitch: true)
+        guard let timePitch = unit as? AVAudioUnitTimePitch else { throw Failure.engine("timepitch") }
+        engine.attach(player); engine.attach(unit)
+        engine.connect(player, to: unit, format: fmt)
+        engine.connect(unit, to: engine.mainMixerNode, format: fmt)
+        let maxFrames: AVAudioFrameCount = 4096
+        do { try engine.enableManualRenderingMode(.offline, format: fmt, maximumFrameCount: maxFrames) }
+        catch { throw Failure.engine("manual rendering: \(error.localizedDescription)") }
+        engine.prepare()
+        do { try engine.start() } catch { throw Failure.engine("start: \(error.localizedDescription)") }
+        defer { player.stop(); engine.stop() }
+        var skip = Int((timePitch.latency * sampleRate).rounded())
+        player.scheduleFile(file, at: nil, completionHandler: nil)
+        player.play()
+
+        guard let buf = AVAudioPCMBuffer(pcmFormat: engine.manualRenderingFormat, frameCapacity: maxFrames) else { throw Failure.engine("buffer") }
+        let out = try AVAudioFile(forWriting: outURL, settings: settings, commonFormat: .pcmFormatFloat32, interleaved: false)
+        var written = 0
+        var stalls = 0
+        while written < outFrames {
+            // この塊の中央の時刻でのランプ速度を rate にする(遅れを捨てている間は大きな塊で進む)。
+            let tMid = (Double(written) + 512) / sampleRate
+            timePitch.rate = Float(min(max(SpeedRamp.speed(points, at: tMid), 0.25), 4))
+            let want = AVAudioFrameCount(min(Int(maxFrames), outFrames - written + skip))
+            let st: AVAudioEngineManualRenderingStatus
+            do { st = try engine.renderOffline(want, to: buf) } catch { throw Failure.engine("render: \(error.localizedDescription)") }
+            switch st {
+            case .success:
+                stalls = 0
+            case .insufficientDataFromInputNode, .cannotDoInCurrentContext:
+                stalls += 1
+                if stalls > 200 { throw Failure.engine("render stalled") }
+                Thread.sleep(forTimeInterval: 0.001)
+                continue
+            case .error: throw Failure.engine("render error")
+            @unknown default: throw Failure.engine("render status")
+            }
+            guard let ch = buf.floatChannelData else { throw Failure.engine("channels") }
+            var n = Int(buf.frameLength)
+            var from = 0
+            if skip > 0 { let d = min(skip, n); skip -= d; from = d; n -= d }
+            n = min(n, outFrames - written)
+            if n > 0 {
+                guard let ob = AVAudioPCMBuffer(pcmFormat: out.processingFormat, frameCapacity: AVAudioFrameCount(n)), let och = ob.floatChannelData else { throw Failure.engine("buffer") }
+                ob.frameLength = AVAudioFrameCount(n)
+                och[0].update(from: ch[0] + from, count: n); och[1].update(from: ch[1] + from, count: n)
+                try out.write(from: ob)
+                written += n
+            }
         }
     }
 

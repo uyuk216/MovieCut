@@ -525,6 +525,8 @@ public struct Clip: Codable, Equatable, Identifiable {
     public var reverse: Bool? = nil
     /// 速度を変えたときに音程を保つか(動画・音声)。未設定 = 保つ。false は再生速度どおりに音程も変わる。
     public var keepPitch: Bool? = nil
+    /// 速度ランプのときに音程を保つか(ランプ専用のトグル)。未設定 = 保たない(従来どおり速度に音程が付いていく)。
+    public var rampKeepPitch: Bool? = nil
     /// フリーズフレーム(動画だけ)。素材の `offset` の1コマを止めて出す静止画のクリップ。音は無音。未設定 = しない。
     public var freeze: Bool? = nil
     /// 速度ランプ(動画・音声)。時刻と速度の点の列(`SpeedRamp`)。無いときはファイルに書かない。あるときは `speed` と `reverse` は使わない。
@@ -626,7 +628,7 @@ public struct Clip: Codable, Equatable, Identifiable {
     public var hslMask: HSLMask? = nil
     public var extra: [String: JSONValue] = [:]
 
-    static let knownKeys: Set<String> = ["id", "type", "voicevoxAccent", "subtitleText", "tachieId", "mouthDrive", "speakingOnly", "followsProjectEnd", "playsAnimation", "start", "duration", "offset", "src", "srcDuration", "x", "y", "scale", "opacity", "volume", "blur", "text", "fontSize", "color", "outline", "font", "charId", "subtitle", "w", "h", "strength", "shape", "blurMode", "bokehShape", "mosaicSize", "rotation", "flipH", "flipV", "crop", "keyframes", "transitionIn", "transitionOut", "effects", "fadeIn", "fadeOut", "fadeCurve", "speed", "reverse", "keepPitch", "freeze", "speedRamp", "frameBlend", "frameFlow", "audioFx", "pan", "channelMode", "textStyle", "textAnim", "bubble", "counter", "valueRef", "duck", "visualizer", "stabilize", "stabilizeRoll", "tracks", "sceneId", "mask", "meshWarp", "puppetWarp", "blendMode", "group", "ruby", "charDecor", "figure", "note", "locked", "muted", "disabled", "treatAsVoice", "audioCategory", "tracking", "objectMask", "hslMask", "inputColorSpace", "gradeNodes"]
+    static let knownKeys: Set<String> = ["id", "type", "voicevoxAccent", "subtitleText", "tachieId", "mouthDrive", "speakingOnly", "followsProjectEnd", "playsAnimation", "start", "duration", "offset", "src", "srcDuration", "x", "y", "scale", "opacity", "volume", "blur", "text", "fontSize", "color", "outline", "font", "charId", "subtitle", "w", "h", "strength", "shape", "blurMode", "bokehShape", "mosaicSize", "rotation", "flipH", "flipV", "crop", "keyframes", "transitionIn", "transitionOut", "effects", "fadeIn", "fadeOut", "fadeCurve", "speed", "reverse", "keepPitch", "rampKeepPitch", "freeze", "speedRamp", "frameBlend", "frameFlow", "audioFx", "pan", "channelMode", "textStyle", "textAnim", "bubble", "counter", "valueRef", "duck", "visualizer", "stabilize", "stabilizeRoll", "tracks", "sceneId", "mask", "meshWarp", "puppetWarp", "blendMode", "group", "ruby", "charDecor", "figure", "note", "locked", "muted", "disabled", "treatAsVoice", "audioCategory", "tracking", "objectMask", "hslMask", "inputColorSpace", "gradeNodes"]
 
     public init() {}
 
@@ -760,18 +762,19 @@ public struct Clip: Codable, Equatable, Identifiable {
         rotation = l.double("rotation"); flipH = l.bool("flipH"); flipV = l.bool("flipV")
         crop = l.value("crop")
         fadeIn = l.double("fadeIn"); fadeOut = l.double("fadeOut"); fadeCurve = l.string("fadeCurve")
-        speed = l.double("speed"); reverse = l.bool("reverse"); keepPitch = l.bool("keepPitch"); freeze = l.bool("freeze")
+        speed = l.double("speed"); reverse = l.bool("reverse"); keepPitch = l.bool("keepPitch"); rampKeepPitch = l.bool("rampKeepPitch"); freeze = l.bool("freeze")
         speedRamp = l.value("speedRamp"); frameBlend = l.bool("frameBlend") == true ? true : nil; frameFlow = l.bool("frameFlow") == true ? true : nil
         pan = l.double("pan"); audioFx = l.value("audioFx")
         extra = l.extra()
         // 速度まわりの項目が読めない型だったら、捨てずにそのまま書き戻す
-        for key in ["speed", "reverse", "keepPitch", "freeze", "speedRamp", "pan", "audioFx"] {
+        for key in ["speed", "reverse", "keepPitch", "rampKeepPitch", "freeze", "speedRamp", "pan", "audioFx"] {
             guard let raw: JSONValue = l.value(key) else { continue }
             let typedOK: Bool
             switch key {
             case "speed": typedOK = speed != nil
             case "reverse": typedOK = reverse != nil
             case "keepPitch": typedOK = keepPitch != nil
+            case "rampKeepPitch": typedOK = rampKeepPitch != nil
             case "freeze": typedOK = freeze != nil
             case "speedRamp": typedOK = speedRamp != nil
             case "pan": typedOK = pan != nil
@@ -980,6 +983,7 @@ public struct Clip: Codable, Equatable, Identifiable {
         try c.encodeIfPresent(speed, forKey: AnyKey("speed"))
         try c.encodeIfPresent(reverse, forKey: AnyKey("reverse"))
         try c.encodeIfPresent(keepPitch, forKey: AnyKey("keepPitch"))
+        try c.encodeIfPresent(rampKeepPitch, forKey: AnyKey("rampKeepPitch"))
         try c.encodeIfPresent(freeze, forKey: AnyKey("freeze"))
         try c.encodeIfPresent(speedRamp, forKey: AnyKey("speedRamp"))
         try c.encodeIfPresent(frameBlend == true ? true : nil, forKey: AnyKey("frameBlend"))

@@ -12,6 +12,8 @@ public extension Clip {
     var speedOrDefault: Double { ClipTiming.clampSpeed(speed ?? 1) }
     var reverseOrDefault: Bool { reverse ?? false }
     var keepPitchOrDefault: Bool { keepPitch ?? true }
+    /// ランプで音程を保つか(ランプ専用トグル。未設定 = 保たない)。
+    var rampKeepPitchOrDefault: Bool { rampKeepPitch ?? false }
     /// 速度ランプの点(整えた後。ランプが無い・対応しない種類・フリーズは nil)。
     var rampPoints: [SpeedKey]? {
         guard Clip.supportsSpeed(type), !isFreeze, let r = speedRamp else { return nil }
