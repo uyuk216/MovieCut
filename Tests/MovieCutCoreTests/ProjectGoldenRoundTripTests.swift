@@ -393,7 +393,7 @@ final class ProjectGoldenRoundTripTests: XCTestCase {
         XCTAssertEqual(o["rangeIn"] as? String, "x", "N-2: 型違いの rangeIn は extra へ退避され保存で残る")
         XCTAssertEqual(o["mediaPool"] as? Int, 5, "N-2: 型違いの mediaPool も同様")
         let t = try XCTUnwrap((o["tracks"] as? [[String: Any]])?.first)
-        XCTAssertNil(t["hidden"])
+        XCTAssertEqual(t["hidden"] as? String, "yes", "A1-3: Track の型違い hidden も extra へ退避され保存で残る")
         XCTAssertNil((t["clips"] as? [[String: Any]])?.first?["text"])
     }
 

@@ -100,9 +100,15 @@ extension Project {
             }
         }
         try count(tracks)
+        // シーンの中身も同じ上限の対象にする(シーン経由で件数の上限を回避できないように)
+        for s in scenes { try count(s.tracks) }
         if width < 1 || width > InputLimits.maxPixelSide { width = min(max(width, 1), InputLimits.maxPixelSide) }
         if height < 1 || height > InputLimits.maxPixelSide { height = min(max(height, 1), InputLimits.maxPixelSide) }
         for i in tracks.indices { Self.sanitize(&tracks[i], depth: 0) }
+        // シーン内クリップも本体と同じ範囲に収める(シーン内も同じキャンバスで描かれるため)
+        for si in scenes.indices {
+            for ti in scenes[si].tracks.indices { Self.sanitize(&scenes[si].tracks[ti], depth: 0) }
+        }
         for i in markers.indices { markers[i].time = InputLimits.clamp(markers[i].time, -InputLimits.maxSeconds...InputLimits.maxSeconds) }
         // レビューコメント: 件数の上限と時刻の範囲(正常な値は変えない)
         if reviewComments.count > ReviewComment.maxCount { reviewComments = Array(reviewComments.prefix(ReviewComment.maxCount)) }
@@ -138,7 +144,9 @@ extension Project {
             fix(&c.fadeIn, T); fix(&c.fadeOut, T)
             fix(&c.volume, -1000...1000); fix(&c.opacity, -1000...1000); fix(&c.pan, -1000...1000)
             fix(&c.speed, -1000...1000)
-            if depth < 8, var sub = c.tracks {
+            // 打ち切りは JSON の深さ上限(64)と揃える。count は深さ無制限で数えるため、
+            // ここが浅いと「件数は数えるのに値は直さない」入れ子が残る
+            if depth < 64, var sub = c.tracks {
                 for j in sub.indices { sanitize(&sub[j], depth: depth + 1) }
                 c.tracks = sub
             }
