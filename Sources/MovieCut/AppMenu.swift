@@ -516,7 +516,7 @@ struct MenuState: Equatable {
         previewGuides = PreviewGuideStore.current
         previewSnapEnabled = PreviewSnapStore.current
         previewGuidesVisible = PreviewGuideStore.isVisible
-        scopePanelVisible = model?.showScopePanel ?? UserDefaults.standard.bool(forKey: "scopePanelVisible")
+        scopePanelVisible = model?.showScopePanel ?? DataLocations.current.defaults.bool(forKey: "scopePanelVisible")
         templateNames = ProjectTemplateLibrary.names
         let rc = RecentProjectsController.shared
         recentItems = rc.recents.entries.map { RecentMenuItem(path: $0.path, name: $0.name, missing: rc.isMissing($0)) }

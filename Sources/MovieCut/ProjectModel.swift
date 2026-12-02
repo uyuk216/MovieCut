@@ -283,8 +283,8 @@ final class ProjectModel: ObservableObject {
     /// 表示 ▸ スコープ…(今のプレビューのコマの波形・ヒストグラム)
     @Published var showScopeSheet = false
     /// 表示 ▸ スコープパネル(画面の下に常駐。アプリ側の設定で、プロジェクトには書かない)
-    @Published var showScopePanel: Bool = UserDefaults.standard.bool(forKey: "scopePanelVisible") {
-        didSet { UserDefaults.standard.set(showScopePanel, forKey: "scopePanelVisible") }
+    @Published var showScopePanel: Bool = DataLocations.current.defaults.bool(forKey: "scopePanelVisible") {
+        didSet { DataLocations.current.defaults.set(showScopePanel, forKey: "scopePanelVisible") }
     }
     /// 出力 ▸ 書き出しキューを表示… / 素材ブラウザ(ファイル ▸ 素材ブラウザを開く…)のシート。
     @Published var showExportQueueSheet = false
