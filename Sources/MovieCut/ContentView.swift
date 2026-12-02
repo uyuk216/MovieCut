@@ -135,7 +135,7 @@ struct ContentView: View {
             Button(L10n.t("消す"), role: .destructive) { if let id = model.pendingDeleteCharId { model.deleteCharacter(id) } }
             Button(L10n.t("キャンセル"), role: .cancel) { model.pendingDeleteCharId = nil }
         } message: { Text(L10n.t(model.pendingDeleteCharId.flatMap { model.deleteConfirmation(for: $0)?.message } ?? "")) }
-        .background(WindowAccessor { w in AppWindowPolicy.apply(to: w); model.window = w; if w.isMainWindow { ActiveDocument.shared.activate(model) } })
+        .background(WindowAccessor { w in AppWindowPolicy.apply(to: w); model.window = w; model.markRestoredAsEditedIfNeeded(); if w.isMainWindow { ActiveDocument.shared.activate(model) } })
         .onDrop(of: [.fileURL], isTargeted: nil) { providers in
             // タイムライン以外にドロップされたとき: 再生ヘッドの位置に置く(タイムライン上は TimelineCanvas が受ける)
             DropLoader.loadFileURLs(providers) { urls in

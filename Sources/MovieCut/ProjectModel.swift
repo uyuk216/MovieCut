@@ -212,6 +212,10 @@ final class ProjectModel: ObservableObject {
     var recoveryFailures = AutosaveRecovery.FailureTracker()
     /// 復元で開いた書類は、保存するまで「編集済み」扱い(写しを消さない)。
     var restoredFromRecovery = false
+    /// 復元した書類を編集済みにしたか(B1: WindowAccessor から 1 度だけ)。
+    var restoredEditedMarked = false
+    /// 復元した旧写しの削除の確認が届いたか(B2: 新写しの書き込み・実ファイルへの保存・閉じるのいずれかで 1 度だけ)。
+    var restoredCopyConfirmed = false
     /// ドラッグ中の編集の出発点(M4a。ドラッグの間は Undo に積まず、離したときに 1 回だけ登録する)。
     var gestureBase: Project?
     @Published var selectedClipId: String? {
