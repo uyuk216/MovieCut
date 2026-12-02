@@ -55,6 +55,11 @@ public struct Project: Codable, Equatable {
         get { finishingStore.first?.hdrOutput ?? .init() }
         set { var f = finishing; f.hdrOutput = newValue; finishing = f }
     }
+    /// 位置合わせガイド（マッチカット支援。仕様 06）。未設定のときはファイルに書かない。定義は `MatchGuide.swift`。
+    public var matchGuide: MatchGuide? {
+        get { finishingStore.first?.matchGuide }
+        set { var f = finishing; f.matchGuide = newValue; finishing = f }
+    }
     /// 第7波の 3 項目(バス・色管理・HDR)の実体。すべて既定のときは空配列で、`Project` の構造体サイズへは
     /// ポインタ 1 つ分(8 バイト)しか足さない(3 つを直に持つと 24 バイト増える。ProjectSizeGuardTests)。
     private var finishingStore: [ProjectFinishing] = []
@@ -129,7 +134,7 @@ public struct Project: Codable, Equatable {
     /// B-1(案B): 読み込み時に退避した既知キーの記録(ファイルには書かない。等しさにも入れない)
     public var salvageTracker = ExtraSalvageTracker()
 
-    static let knownKeys: Set<String> = ["formatVersion", "scriptText", "width", "height", "fps", "bg", "codec", "container", "voicevoxUrl", "aquestalkCommand", "characters", "tracks", "mixerBuses", "colorSettings", "hdrOutput", "markers", "reviewComments", "rangeIn", "rangeOut", "mediaHints", "mediaFingerprints", "proxyLinks", "proxyAssets", "mediaPool", "mediaMetadata", "smartCollections", "targetTrackId", "multicams", "tachies", "readingDictionary", "subtitleY", "scenes", "camera", "transcriptScripts"]
+    static let knownKeys: Set<String> = ["formatVersion", "scriptText", "width", "height", "fps", "bg", "codec", "container", "voicevoxUrl", "aquestalkCommand", "characters", "tracks", "mixerBuses", "colorSettings", "hdrOutput", "markers", "reviewComments", "rangeIn", "rangeOut", "mediaHints", "mediaFingerprints", "proxyLinks", "proxyAssets", "mediaPool", "mediaMetadata", "smartCollections", "targetTrackId", "multicams", "tachies", "readingDictionary", "subtitleY", "scenes", "camera", "transcriptScripts", "matchGuide"]
 
     public init() {}
 
@@ -154,6 +159,7 @@ public struct Project: Codable, Equatable {
         colorSettings = decodedColorSettings ?? .init()
         let decodedHdrOutput: HdrOutputSettings? = l.value("hdrOutput")
         hdrOutput = decodedHdrOutput ?? .init()
+        matchGuide = l.value("matchGuide")
         markers = l.value("markers") ?? []
         reviewComments = l.value("reviewComments") ?? []
         rangeIn = l.value("rangeIn"); rangeOut = l.value("rangeOut")
@@ -198,6 +204,8 @@ public struct Project: Codable, Equatable {
         if decodedColorSettings == nil, let raw: JSONValue = l.value("colorSettings"), raw != .object([:]) { extra["colorSettings"] = raw }
         // hdrOutput は読めなかったときだけ退避する(読めたものに未知のキーが入っていても、構造体側の extra が保つ)
         if decodedHdrOutput == nil, let raw: JSONValue = l.value("hdrOutput"), raw != .object([:]) { extra["hdrOutput"] = raw }
+        // matchGuide は読めなかったときだけ退避する（読めたものに未知のキーが入っていても、構造体側の extra が保つ）
+        if matchGuide == nil, let raw: JSONValue = l.value("matchGuide") { extra["matchGuide"] = raw }
         if markers.isEmpty, let raw: JSONValue = l.value("markers"), raw != .array([]) { extra["markers"] = raw }
         if rangeIn == nil, let raw: JSONValue = l.value("rangeIn"), raw != .null { extra["rangeIn"] = raw }
         if rangeOut == nil, let raw: JSONValue = l.value("rangeOut"), raw != .null { extra["rangeOut"] = raw }
@@ -224,6 +232,7 @@ public struct Project: Codable, Equatable {
         if !mixerBuses.isEmpty { try c.encode(mixerBuses, forKey: AnyKey("mixerBuses")) }
         if !colorSettings.isDefault { try c.encode(colorSettings, forKey: AnyKey("colorSettings")) }
         if !hdrOutput.isDefault { try c.encode(hdrOutput, forKey: AnyKey("hdrOutput")) }
+        if let g = matchGuide { try c.encode(g, forKey: AnyKey("matchGuide")) }
         if !markers.isEmpty { try c.encode(markers, forKey: AnyKey("markers")) }
         if !reviewComments.isEmpty { try c.encode(reviewComments, forKey: AnyKey("reviewComments")) }
         try c.encodeIfPresent(rangeIn, forKey: AnyKey("rangeIn"))
@@ -1262,5 +1271,7 @@ struct ProjectFinishing: Equatable {
     var mixerBuses: [MixerBus] = []
     var colorSettings: ProjectColorSettings = .init()
     var hdrOutput: HdrOutputSettings = .init()
-    var isEmpty: Bool { mixerBuses.isEmpty && colorSettings.isDefault && hdrOutput.isDefault }
+    /// 位置合わせガイド（仕様 06）。未設定は書かない。
+    var matchGuide: MatchGuide? = nil
+    var isEmpty: Bool { mixerBuses.isEmpty && colorSettings.isDefault && hdrOutput.isDefault && matchGuide == nil }
 }

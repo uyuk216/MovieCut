@@ -121,6 +121,8 @@ extension Project {
         }
         rangeIn = InputLimits.clampOpt(rangeIn, -InputLimits.maxSeconds...InputLimits.maxSeconds)
         rangeOut = InputLimits.clampOpt(rangeOut, -InputLimits.maxSeconds...InputLimits.maxSeconds)
+        // 位置合わせガイド: 線の本数・位置と枠を安全な形に整える（正常な値は変えない）
+        if let g = matchGuide { matchGuide = g.normalized }
         // 素材メタデータとスマートコレクション: 値を安全な形に整え、空の項目は落とす(正常な値は変えない)
         mediaMetadata = mediaMetadata.mapValues { $0.normalized }.filter { !$0.value.isEmpty }
         if smartCollections.count > 200 { smartCollections = Array(smartCollections.prefix(200)) }

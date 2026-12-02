@@ -80,6 +80,7 @@ struct ContentView: View {
         .sheet(isPresented: $model.showLoudnessSheet) { LoudnessSheet(model: model) }
         .sheet(isPresented: $model.showTrackMixerSheet) { TrackMixerSheet(model: model) }
         .sheet(isPresented: $model.showScopeSheet) { ScopeSheet(model: model) }
+        .sheet(isPresented: $model.showMatchGuideSheet) { MatchGuideSheet(model: model) }
         .sheet(isPresented: $model.showJumpSheet) { JumpToTimeSheet(model: model) }
         .sheet(isPresented: $model.showSubtitleSheet) { SubtitleQuickSheet(model: model) }
         .sheet(isPresented: $model.showTachieSheet) { TachieAddSheet(model: model) }

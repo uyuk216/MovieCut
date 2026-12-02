@@ -95,6 +95,8 @@ enum MenuCommand: Hashable {
     case queueExport, showExportQueue, audioLibrary
     // 出力 ▸ ラウドネスを測る…、表示 ▸ スコープ…(ショートカットは持たない)
     case measureLoudness, showScopes, toggleScopePanel
+    // 位置合わせガイド（マッチカット支援、仕様 06）: シートを開く / プレビュー表示の切り替え
+    case matchGuideSheet, matchGuideVisibilityToggle, matchGuideImageToggle
     // 出力 ▸ トラックミキサー…(レイヤーごとの音量・パン・ミュート・ソロ。ショートカットは持たない)
     case trackMixer
     // ファイル ▸ プロジェクトテンプレート(テンプレートとして保存 / テンプレートから新規作成。ショートカットは持たない)
@@ -496,6 +498,10 @@ struct MenuState: Equatable {
     var previewGuidesVisible = true
     /// 表示 ▸ スコープパネル: 常駐パネルを出しているか(アプリ全体の設定)。
     var scopePanelVisible = false
+    /// 位置合わせガイド: 登録済みか / プレビューに出しているか / 基準画像を重ねているか。
+    var hasMatchGuide = false
+    var matchGuideVisible = true
+    var matchGuideImageVisible = false
     /// プロキシ編集: 表示のチェック / 映像の素材があって作れる
     var previewProxyEnabled = false
     var proxyAutoCreateEnabled = false
@@ -517,6 +523,9 @@ struct MenuState: Equatable {
         previewSnapEnabled = PreviewSnapStore.current
         previewGuidesVisible = PreviewGuideStore.isVisible
         scopePanelVisible = model?.showScopePanel ?? DataLocations.current.defaults.bool(forKey: "scopePanelVisible")
+        hasMatchGuide = model?.project.matchGuide != nil
+        matchGuideVisible = model?.matchGuideShown ?? true
+        matchGuideImageVisible = model?.matchGuideImageShown ?? false
         templateNames = ProjectTemplateLibrary.names
         let rc = RecentProjectsController.shared
         recentItems = rc.recents.entries.map { RecentMenuItem(path: $0.path, name: $0.name, missing: rc.isMissing($0)) }
@@ -1763,6 +1772,21 @@ enum AppMenuSpec {
         PreviewGuide.allCases.map { MenuItemSpec(command: .guide($0), title: $0.title, shortcut: nil, enabled: true, checked: s.previewGuides.contains($0)) }
     }
 
+    /// 位置合わせガイド…(シートを開く。基準の登録・線と枠の編集・合わせ込み)。
+    static func matchGuideItem(_ s: MenuState) -> MenuItemSpec {
+        MenuItemSpec(command: .matchGuideSheet, title: "位置合わせガイド…", shortcut: nil, enabled: s.canEdit, checked: nil, hint: "マッチカットの位置合わせ")
+    }
+
+    /// 位置合わせガイドを表示(プレビューへの表示 ON/OFF。チェックで切り替える)。
+    static func matchGuideVisibilityItem(_ s: MenuState) -> MenuItemSpec {
+        MenuItemSpec(command: .matchGuideVisibilityToggle, title: "位置合わせガイドを表示", shortcut: nil, enabled: s.hasMatchGuide, checked: s.matchGuideVisible)
+    }
+
+    /// 基準画像を重ねる(プレビューへ基準の静止画を半透明で重ねる。チェックで切り替える)。
+    static func matchGuideImageItem(_ s: MenuState) -> MenuItemSpec {
+        MenuItemSpec(command: .matchGuideImageToggle, title: "基準画像を重ねる", shortcut: nil, enabled: s.hasMatchGuide, checked: s.matchGuideImageVisible)
+    }
+
     /// 表示 ▸ ガイド線を表示(ガイド全体の表示 ON/OFF。種類の選択とは独立。チェックで切り替える。ショートカットは持たない)。
     static func previewGuidesVisibilityItem(_ s: MenuState) -> MenuItemSpec {
         MenuItemSpec(command: .previewGuidesVisibilityToggle, title: "ガイド線を表示", shortcut: nil, enabled: true, checked: s.previewGuidesVisible)
@@ -1967,6 +1991,9 @@ enum AppMenu {
             case .measureLoudness: m.showLoudnessSheet = true
             case .trackMixer: m.showTrackMixerSheet = true
             case .showScopes: m.showScopeSheet = true
+            case .matchGuideSheet: m.showMatchGuideSheet = true
+            case .matchGuideVisibilityToggle: m.matchGuideShown.toggle()
+            case .matchGuideImageToggle: m.matchGuideImageShown.toggle()
             case .toggleScopePanel: m.showScopePanel.toggle()
             case .aiImage: m.openAIImage()
             case .generateImageAPI: m.openGenerateImageAPI()

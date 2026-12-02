@@ -346,6 +346,9 @@ struct AppCommands: Commands {
                 Menu(L10n.t("プレビュー画質")) { items(AppMenuSpec.previewTierItems(s), run) }
                 MenuItemView(spec: AppMenuSpec.previewGuidesVisibilityItem(s), perform: run)
                 Menu(L10n.t("ガイド線")) { items(AppMenuSpec.guideItems(s), run) }
+                MenuItemView(spec: AppMenuSpec.matchGuideItem(s), perform: run)
+                MenuItemView(spec: AppMenuSpec.matchGuideVisibilityItem(s), perform: run)
+                MenuItemView(spec: AppMenuSpec.matchGuideImageItem(s), perform: run)
                 MenuItemView(spec: AppMenuSpec.previewSnapItem(s), perform: run)
                 MenuItemView(spec: AppMenuSpec.previewProxy(s), perform: run)
                 MenuItemView(spec: AppMenuSpec.proxyAutoCreateItem(s), perform: run)

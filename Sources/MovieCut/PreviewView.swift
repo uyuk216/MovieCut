@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import ImageIO
 import MovieCutCore
 
 /// プレビュー本体。時刻 t のフレームを背景スレッドで描き、設定した単色の背景の上に本当の縦横比で置く。
@@ -19,12 +20,16 @@ struct PreviewView: NSViewRepresentable {
         v.setPlaceholder(project: project)
         context.coordinator.request(project: project, time: time, assets: assets, epoch: epoch)
         v.model = model; v.updateOverlay(Self.overlayTarget(model: model, project: project, time: time, assets: assets))
+        v.updateMatchGuide(guide: project.matchGuide, shown: model.matchGuideShown,
+                           imageShown: model.matchGuideImageShown, opacity: model.matchGuideImageOpacity)
         return v
     }
 
     func updateNSView(_ nsView: PreviewCanvasView, context: Context) {
         context.coordinator.request(project: project, time: time, assets: assets, epoch: epoch)
         nsView.model = model; nsView.updateOverlay(Self.overlayTarget(model: model, project: project, time: time, assets: assets))
+        nsView.updateMatchGuide(guide: project.matchGuide, shown: model.matchGuideShown,
+                                imageShown: model.matchGuideImageShown, opacity: model.matchGuideImageOpacity)
     }
 
     /// 選択クリップの枠(直接操作の取っ手)。枠で選べる種類(画像・動画・文字・複合・立ち絵)を選んでいて、再生ヘッドがその中にあり、止まっているときだけ。
@@ -162,6 +167,10 @@ final class PreviewCanvasView: NSView {
     private let guideLayer = CAShapeLayer()
     /// 分割グリッドのガイド線(点線・控えめな濃さで、実線のガイドとは別レイヤー)。
     private let gridGuideLayer = CAShapeLayer()
+    /// 位置合わせガイドの基準画像（半透明の重ね。仕様 06）。
+    private let matchRefLayer = CALayer()
+    /// 位置合わせガイドの線と被写体枠。
+    private let matchGuideLayer = CAShapeLayer()
     /// スナップ(吸着)した線をドラッグ中だけ出す専用レイヤー。
     private let snapLineLayer = CAShapeLayer()
     /// ドラッグ開始時に集めたスナップ先(ドラッグ中は固定し、再計算しない)。
@@ -200,6 +209,9 @@ final class PreviewCanvasView: NSView {
         frameLayer.shadowOffset = CGSize(width: 0, height: -2)
         frameLayer.masksToBounds = false
         root.addSublayer(frameLayer)
+        matchRefLayer.contentsGravity = .resize
+        matchRefLayer.isHidden = true
+        root.addSublayer(matchRefLayer)
         outlineLayer.fillColor = nil
         outlineLayer.strokeColor = NSColor(srgbRed: 1, green: 0.85, blue: 0.31, alpha: 1).cgColor
         outlineLayer.lineWidth = 1.5
@@ -239,6 +251,11 @@ final class PreviewCanvasView: NSView {
         penHandleLayer.isHidden = true
         root.addSublayer(guideLayer)
         root.addSublayer(gridGuideLayer)
+        matchGuideLayer.fillColor = nil
+        matchGuideLayer.strokeColor = NSColor.systemOrange.cgColor
+        matchGuideLayer.lineWidth = 1
+        matchGuideLayer.isHidden = true
+        root.addSublayer(matchGuideLayer)
         root.addSublayer(snapLineLayer)
         root.addSublayer(outlineLayer)
         root.addSublayer(handleLayer)
@@ -271,6 +288,72 @@ final class PreviewCanvasView: NSView {
 
     /// ガイド線を描き直す(枠の位置・大きさ・設定が変わったとき)。ガイドが無ければ隠す。
     /// セーフ領域と中心線は実線(guideLayer)、分割グリッド線だけ点線・控えめな濃さの別レイヤー(gridGuideLayer)。
+    // MARK: 位置合わせガイド（仕様 06）
+
+    /// プレビューに出すガイド一式と表示の状態（アプリ側の表示状態つき）。
+    private var matchGuideState: (guide: MatchGuide?, shown: Bool, imageShown: Bool, opacity: Double)?
+    /// 基準画像の読み込み済みキャッシュ（base64 文字列が鍵）。
+    private var matchRefKey: String?
+    private var matchRefImage: CGImage?
+
+    func updateMatchGuide(guide: MatchGuide?, shown: Bool, imageShown: Bool, opacity: Double) {
+        matchGuideState = (guide, shown, imageShown, opacity)
+        if let b64 = guide?.imageBase64 {
+            if b64 != matchRefKey {
+                matchRefKey = b64
+                matchRefImage = nil
+                if let data = Data(base64Encoded: b64),
+                   let srcImg = CGImageSourceCreateWithData(data as CFData, nil) {
+                    matchRefImage = CGImageSourceCreateImageAtIndex(srcImg, 0, nil)
+                }
+            }
+        } else {
+            matchRefKey = nil
+            matchRefImage = nil
+        }
+        redrawMatchGuide()
+    }
+
+    /// 線と被写体枠は画面に固定（カメラを通さない）。座標は左上原点・下向き → 画面座標は y を返す。
+    private func redrawMatchGuide() {
+        guard let st = matchGuideState, let g = st.guide, st.shown else {
+            matchGuideLayer.isHidden = true
+            matchRefLayer.isHidden = true
+            return
+        }
+        let rect = frameLayer.frame
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if st.imageShown, let img = matchRefImage {
+            matchRefLayer.isHidden = false
+            matchRefLayer.frame = rect
+            matchRefLayer.contents = img
+            matchRefLayer.opacity = Float(min(0.9, max(0.1, st.opacity)))
+        } else {
+            matchRefLayer.isHidden = true
+        }
+        let path = CGMutablePath()
+        for x in g.verticalLines {
+            let sx = rect.minX + CGFloat(x) * rect.width
+            path.move(to: CGPoint(x: sx, y: rect.minY))
+            path.addLine(to: CGPoint(x: sx, y: rect.maxY))
+        }
+        for y in g.horizontalLines {
+            let sy = rect.maxY - CGFloat(y) * rect.height
+            path.move(to: CGPoint(x: rect.minX, y: sy))
+            path.addLine(to: CGPoint(x: rect.maxX, y: sy))
+        }
+        let b = g.subjectBox
+        path.addRect(CGRect(x: rect.minX + CGFloat(b.cx - b.w / 2) * rect.width,
+                            y: rect.maxY - CGFloat(b.cy + b.h / 2) * rect.height,
+                            width: CGFloat(b.w) * rect.width,
+                            height: CGFloat(b.h) * rect.height))
+        matchGuideLayer.frame = bounds
+        matchGuideLayer.path = path
+        matchGuideLayer.isHidden = false
+        CATransaction.commit()
+    }
+
     private func redrawGuides() {
         let guides = PreviewGuide.effective(PreviewGuideStore.current, visible: PreviewGuideStore.isVisible)
         let canvas = aspect
@@ -753,5 +836,6 @@ final class PreviewCanvasView: NSView {
         CATransaction.commit()
         redrawOverlay()
         redrawGuides()
+        redrawMatchGuide()
     }
 }

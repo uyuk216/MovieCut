@@ -290,6 +290,16 @@ final class ProjectModel: ObservableObject {
     @Published var showScopePanel: Bool = DataLocations.current.defaults.bool(forKey: "scopePanelVisible") {
         didSet { DataLocations.current.defaults.set(showScopePanel, forKey: "scopePanelVisible") }
     }
+    /// 位置合わせガイド（マッチカット支援、仕様 06）のシート。
+    @Published var showMatchGuideSheet = false
+    /// 位置合わせガイドをプレビューに出すか（アプリ側の表示状態。プロジェクトには書かない）。
+    @Published var matchGuideShown = true
+    /// 基準画像をプレビューへ半透明で重ねるか（同上）。
+    @Published var matchGuideImageShown = false
+    /// 基準画像の重ねの濃さ 0...1（同上）。
+    @Published var matchGuideImageOpacity: Double = 0.5
+    /// 合わせ込み作業中の対象枠（保存しない作業中の状態。仕様 S-01）。
+    @Published var matchGuideTargetBox: MatchGuideBox? = nil
     /// 出力 ▸ 書き出しキューを表示… / 素材ブラウザ(ファイル ▸ 素材ブラウザを開く…)のシート。
     @Published var showExportQueueSheet = false
     @Published var showAudioLibrary = false
