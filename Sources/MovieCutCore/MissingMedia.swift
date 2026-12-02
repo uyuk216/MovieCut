@@ -36,6 +36,17 @@ public enum MissingMedia {
         for s in project.scenes where referenced.contains(s.id) {
             for tr in s.tracks { walk(tr.clips, trackName: "\(s.name)／\(tr.name)") }
         }
+        // グループ方式の角度の素材も対象(切り替えたとき・書き出し前に欠けに気づけるように)。
+        // タイムライン上のクリップが無いため、clipId にはグループ id、trackName にはグループ名を使う。
+        // 角度の src がタイムライン上の元クリップと同じパスだと、同じパスが 2 件(クリップ分と角度分)出る。
+        // 既存の数え方(同じパスが別のクリップにあれば別件)と揃えてあるが、重複をまとめるべきかは精査で判断すること。
+        for g in project.multicams {
+            for a in g.angles {
+                if let src = a.clip.src, !src.isEmpty, !exists(src) {
+                    out.append(Item(clipId: g.id, trackName: g.name, path: src))
+                }
+            }
+        }
         return out
     }
 
@@ -106,6 +117,24 @@ public enum MissingMedia {
         let referenced = SceneEditing.allReferencedSceneIds(in: p)
         for si in p.scenes.indices where referenced.contains(p.scenes[si].id) {
             process(&p.scenes[si].tracks)
+        }
+        // グループ方式の角度の素材も同じ場所へ直す(切り替えたとき欠けないように)。
+        // トラック側の process とは別に、グループ全体で 1 つの resolved キャッシュを共有する(同じパスは 1 件として数える)。
+        // トラック側のキャッシュはクリップごとのため、タイムライン上の元クリップと角度で同じパスでも別々に数える(既存の数え方を崩さない)。
+        var groupResolved: [String: String?] = [:]
+        func groupReplacement(for src: String) -> String? {
+            if let done = groupResolved[src] { return done }
+            let new = findReplacement(for: src, hint: project.mediaHints[src], candidates: candidates, projectDir: projectDir, exists: exists)
+            groupResolved[src] = .some(new)
+            if new != nil { relinked += 1 } else { still += 1 }
+            return new
+        }
+        for gi in p.multicams.indices {
+            for ai in p.multicams[gi].angles.indices {
+                if let src = p.multicams[gi].angles[ai].clip.src, !src.isEmpty, !exists(src), let new = groupReplacement(for: src) {
+                    p.multicams[gi].angles[ai].clip.src = new
+                }
+            }
         }
         return (p, relinked, still)
     }

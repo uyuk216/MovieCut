@@ -37,6 +37,8 @@ public enum ProxySources {
             }
         }
         walk(p.tracks, context: .topLevel, extra: [], stack: [])
+        // グループ方式の角度の素材も集める(角度は映像クリップのコピーのため .topLevel とする)。
+        for s in Multicam.groupSources(in: p) { found[s, default: []].formUnion([.topLevel]) }
         return found.keys.sorted().map { ProxySourceInfo(path: $0, contexts: found[$0] ?? []) }
     }
 
