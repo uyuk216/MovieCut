@@ -406,6 +406,12 @@ extension Renderer {
                 SubjectSample(t: smp.t, rects: smp.rects.map { CGRect(x: 1 - $0.maxX, y: $0.minY, width: $0.width, height: $0.height) })
             }
         }
+        // 上下反転も同じく、検出結果を反転後の座標へ直す(全体精査 領域10 B4)
+        if c.flipV == true {
+            out = out.map { smp in
+                SubjectSample(t: smp.t, rects: smp.rects.map { CGRect(x: $0.minX, y: 1 - $0.maxY, width: $0.width, height: $0.height) })
+            }
+        }
         return (s.w, s.h, out)
     }
 }

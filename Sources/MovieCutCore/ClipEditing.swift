@@ -177,6 +177,9 @@ public enum ClipEditing {
         }
         // キーフレームは絵に付いたまま(頭が d 進んだら、頭からの時刻は −d)
         if clip.hasKeyframes { clip.keyframes = Animation.shifted(clip.keyframes, by: -d) }
+        // オブジェクトマスクと追跡も頭基準の時刻を持つので同じくずらす(全体精査 領域10 B1)
+        if let om = clip.objectMask { clip.objectMask = om.shiftedByHead(d) }
+        if let tr = clip.tracking { clip.tracking = tr.shiftedByHead(d) }
         p.tracks[loc.track].clips[loc.index] = clip
         let guides = [sp].compactMap { $0 }.filter { abs($0 - clip.start) < 1e-9 }
         return Result(project: p, guides: guides)
@@ -225,6 +228,17 @@ public enum ClipEditing {
             let parts = Animation.split(clip.keyframes, at: cut)
             left.keyframes = parts.left
             right.keyframes = parts.right
+        }
+        // オブジェクトマスクと追跡も、時刻がクリップの頭基準なので同じく振り分ける(全体精査 領域10 B1)
+        if let om = clip.objectMask {
+            let parts = om.split(at: cut)
+            left.objectMask = parts.left
+            right.objectMask = parts.right
+        }
+        if let tr = clip.tracking {
+            let parts = tr.split(at: cut)
+            left.tracking = parts.left
+            right.tracking = parts.right
         }
         return (left, right)
     }

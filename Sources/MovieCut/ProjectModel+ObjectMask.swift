@@ -179,11 +179,22 @@ extension ProjectModel {
                 self.errorMessage = "対象が見つかりませんでした(人物や物がはっきり写っているコマで試してください)。"
                 return
             }
-            _ = self.edit(Self.objectMaskCreateUndoName) { p in
+            // 解析中にクリップが変わっていたら、古い前提のマスクは付けない(リフレームと同じ作法。全体精査 領域10 B2)
+            guard let now = self.clip(clipId), now == clip else {
+                self.errorTitle = "オブジェクトマスクを作成できませんでした"
+                self.errorMessage = "解析している間にクリップが変わったため、結果を適用しませんでした。もう一度実行してください。"
+                return
+            }
+            let applied = self.edit(Self.objectMaskCreateUndoName) { p in
                 guard let loc = ClipEditing.locate(clipId, in: p) else { return }
                 p.tracks[loc.track].clips[loc.index].objectMask = om
             }
-            self.statusText = "オブジェクトマスクを作成しました"
+            if applied {
+                self.statusText = "オブジェクトマスクを作成しました"
+            } else {
+                self.errorTitle = "オブジェクトマスクを作成できませんでした"
+                self.errorMessage = "クリップが見つからないか、編集できない状態のため適用できませんでした。"
+            }
         }
     }
 }

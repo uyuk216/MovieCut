@@ -1107,10 +1107,19 @@ public struct Renderer {
         return Stabilizer.warp(frame, dx: k.dx, dy: k.dy, zoom: s.zoom, angle: k.angle, scale: k.scale) ?? frame
     }
 
+    /// 素材ファイルの版(差し替えの検出用)。読めなければ空文字。
+    private func sourceStamp(_ path: String?) -> String {
+        guard let path, let a = try? FileManager.default.attributesOfItem(atPath: path),
+              let m = a[.modificationDate] as? Date else { return "" }
+        let size = (a[.size] as? NSNumber)?.int64Value ?? -1
+        return "\(Int(m.timeIntervalSince1970 * 1000)):\(size)"
+    }
+
     /// 顔の検出枠(0〜1・左上原点)。鍵は クリップ・時刻(ms)・配置・素材・画像の大きさ。配置や素材が変われば別の鍵になる。
     func faceRects(for c: Clip, t: Double, pose: ClipPose, image: CGImage) -> [CGRect] {
         // offset・速度・逆再生・反転・切り抜きが変わると、同じ時刻でも映るコマが変わる。鍵に含めないと古い検出枠が残る
-        let key = "\(c.id)|\(c.src ?? "")|\(Int((t * 1000).rounded()))|\(pose)|\(image.width)x\(image.height)|\(c.offset)|\(String(describing: c.speed))|\(c.effectiveReverse)|\(c.flipHOrDefault)|\(c.flipVOrDefault)|\(String(describing: c.crop))"
+        // クリップの開始位置・速度ランプ・フリーズ・フレームブレンド・手ぶれ補正・fps・素材の版も同じ理由で含める(全体精査 領域10 B3)
+        let key = "\(c.id)|\(c.src ?? "")|\(Int((t * 1000).rounded()))|\(pose)|\(image.width)x\(image.height)|\(c.offset)|\(String(describing: c.speed))|\(c.effectiveReverse)|\(c.flipHOrDefault)|\(c.flipVOrDefault)|\(String(describing: c.crop))|\(c.start)|\(String(describing: c.rampPoints))|\(String(describing: c.freeze))|\(c.frameBlendOn)|\(c.stabilizeStrength)|\(project.fps)|\(sourceStamp(c.src))"
         return FaceDetectionCache.shared.rects(key: key, image: image)
     }
 
@@ -1121,7 +1130,7 @@ public struct Renderer {
         let dets: [(time: Double, faces: [CGRect])] = FaceTrack.sampleTimes(duration: c.duration).map { s in
             let at = c.start + s
             let pose = ClipPose(c, at: at)
-            let key = "track|\(c.id)|\(c.src ?? "")|\(Int((s * 1000).rounded()))|\(pose)|\(Int(W))x\(Int(H))|\(c.offset)|\(String(describing: c.speed))|\(c.effectiveReverse)|\(c.flipHOrDefault)|\(c.flipVOrDefault)|\(String(describing: c.crop))"
+            let key = "track|\(c.id)|\(c.src ?? "")|\(Int((s * 1000).rounded()))|\(pose)|\(Int(W))x\(Int(H))|\(c.offset)|\(String(describing: c.speed))|\(c.effectiveReverse)|\(c.flipHOrDefault)|\(c.flipVOrDefault)|\(String(describing: c.crop))|\(String(describing: c.rampPoints))|\(String(describing: c.freeze))|\(c.frameBlendOn)|\(c.stabilizeStrength)|\(project.fps)|\(sourceStamp(c.src))"
             let normalized = FaceDetectionCache.shared.rects(key: key) { () -> CGImage? in
                 guard let ctx = Renderer.makeContext(width: Int(W), height: Int(H)) else { return nil }
                 ctx.translateBy(x: 0, y: CGFloat(H))

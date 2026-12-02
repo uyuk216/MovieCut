@@ -61,6 +61,9 @@ extension ClipEditing {
             c.speedRamp = SpeedRamp.split(ramp, at: cut).right
         } else if movesSource(c) && !c.effectiveReverse { c.offset += cut * c.effectiveSpeed }
         if c.hasKeyframes { c.keyframes = Animation.shifted(c.keyframes, by: -cut) }
+        // オブジェクトマスクと追跡も頭基準の時刻を持つので同じくずらす(全体精査 領域10 B1)
+        if let om = c.objectMask { c.objectMask = om.shiftedByHead(cut) }
+        if let tr = c.tracking { c.tracking = tr.shiftedByHead(cut) }
         p.tracks[loc.track].clips[loc.index] = c
         return p
     }

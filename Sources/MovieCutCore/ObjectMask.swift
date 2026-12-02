@@ -88,6 +88,27 @@ public struct ObjectMask: Codable, Equatable, Sendable {
 
     public var hasValidSamples: Bool { samples.contains { $0.rect?.isValid == true } }
 
+    /// 分割(全体精査 領域10 B1): 左は cut までのサンプル(境界を含む)、右は cut 以降を -cut して持つ。
+    /// サンプルが残らない側は nil(マスク無し)。種の時刻は右では -cut(0 未満にはしない。型の約束どおり)。
+    public func split(at cut: Double) -> (left: ObjectMask?, right: ObjectMask?) {
+        var l = self
+        l.samples = samples.filter { $0.t <= cut }
+        var r = self
+        r.samples = samples.filter { $0.t >= cut }.map { ObjectMaskSample(t: $0.t - cut, rect: $0.rect, mask: $0.mask) }
+        r.seedTime = max(0, seedTime - cut)
+        return (l.samples.isEmpty ? nil : l, r.samples.isEmpty ? nil : r)
+    }
+
+    /// 頭トリム(頭が d 進む): サンプルを -d する。新しい頭より前になるサンプルは落とす
+    /// (`normalized` が t < 0 を落とす約束と揃える。キーフレームの Animation.shifted と違い、
+    /// この型は負の時刻を持たない)。d が負(頭を前へ延ばす)なら全サンプルが残る。
+    public func shiftedByHead(_ d: Double) -> ObjectMask {
+        var o = self
+        o.samples = samples.map { ObjectMaskSample(t: $0.t - d, rect: $0.rect, mask: $0.mask) }.filter { $0.t >= 0 }
+        o.seedTime = max(0, seedTime - d)
+        return o
+    }
+
     /// 時刻・値の整え(読み込み時)。
     public var normalized: ObjectMask {
         var o = self
