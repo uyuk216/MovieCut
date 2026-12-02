@@ -121,6 +121,19 @@ public enum Multicam {
         }
     }
 
+    /// グループ方式の角度が参照する素材のパスすべて(重複・空は除く)。
+    /// 「`clip.src` だけを見る」処理(欠落検出・パッケージ化・未使用判定・プロキシ収集)が、グループの角度の素材を見落とさないための共通の列挙。
+    /// 角度は映像クリップのコピー(`isAngleCandidate` が video のみ許可)のため、型の確認は要らない。
+    public static func groupSources(in project: Project) -> [String] {
+        var out: [String] = []
+        for g in project.multicams {
+            for a in g.angles {
+                if let s = a.clip.src, !s.isEmpty, !out.contains(s) { out.append(s) }
+            }
+        }
+        return out
+    }
+
     // MARK: 切り替える
 
     public enum CutOutcome: Equatable {

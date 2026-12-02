@@ -90,6 +90,15 @@ public enum MediaPackage {
         }
         walk(&p.tracks)
         for si in p.scenes.indices { walk(&p.scenes[si].tracks) }
+        // グループ方式の角度の素材も同梱し、パッケージ内の相対パスへ書き換える(切り替えたとき開いた先で欠けないように)。
+        // packaged() を通るため mapping に載り、mediaFingerprints／mediaPool の付け替えも自動で追従する。
+        for gi in p.multicams.indices {
+            for ai in p.multicams[gi].angles.indices {
+                if let src = p.multicams[gi].angles[ai].clip.src, !src.isEmpty, let rel = packaged(src) {
+                    p.multicams[gi].angles[ai].clip.src = rel
+                }
+            }
+        }
         p.mediaHints = hints
         p.proxyAssets = assets
         // フィンガープリントと素材プールも、パッケージ後のパスへ付け替える
