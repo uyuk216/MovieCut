@@ -306,8 +306,8 @@ public enum PseudoCameraGenerator {
         var out: [PseudoCameraKeyframe] = [key(0)]
         var a = 0
         while a < n - 1 {
-            var b = min(a + 2, n - 1)
-            // a→b の直線で a+1...b-1 が収まる間は b を伸ばす（ただし 1 秒は超えない）
+            var b = a + 1
+            // a→b の直線で a+1...b-1 が収まる間は b を伸ばす（ただし 1 秒は超えない。隣のコマ同士は必ず収まる）
             while b < n - 1, times[b + 1] - times[a] <= 1.0, fits(a: a, b: b + 1, times: times, cx: cx, cy: cy, zoom: zoom) {
                 b += 1
             }

@@ -282,6 +282,16 @@ final class PseudoCameraTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(keys.count, 2)
     }
 
+    func testThinKeepsIsolatedSpikeAndMaxGap() {
+        // 1 点だけ許容を超えて外れたコマ（a+1）は間引きで落とさない。直線部分でも間隔は 1 秒を超えない
+        let times = (0..<5).map { Double($0) * 0.1 }
+        let spike = PseudoCameraGenerator.thin(times: times, cx: [0.5, 0.6, 0.5, 0.5, 0.5], cy: Array(repeating: 0.5, count: 5), zoom: Array(repeating: 1, count: 5))
+        XCTAssertTrue(spike.contains { abs($0.t - 0.1) < 1e-9 && abs($0.cx - 0.6) < 1e-9 }, "スパイクのキーが残る")
+        let flatTimes = (0..<41).map { Double($0) * 0.1 }
+        let flat = PseudoCameraGenerator.thin(times: flatTimes, cx: Array(repeating: 0.5, count: 41), cy: Array(repeating: 0.5, count: 41), zoom: Array(repeating: 1, count: 41))
+        for (a, b) in zip(flat, flat.dropFirst()) { XCTAssertLessThanOrEqual(b.t - a.t, 1.0 + 1e-9) }
+    }
+
     // MARK: 分割 / 頭トリム
 
     func testSplitKeepsContinuity() {
