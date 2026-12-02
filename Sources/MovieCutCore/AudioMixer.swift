@@ -558,8 +558,8 @@ final class MixRouting {
             if let b = outBus { busBuf(b) }
             for s in sends { busBuf(s.bus) }
             var chain: AudioFxChain? = nil
-            if let fx = t.trackFx, TrackAutomation.hasActiveFx(fx) || (vst3Provider != nil && !fx.enabledVST3Slots.isEmpty) {
-                let procs = vst3Provider.map { AudioMixer.vst3Processors(for: fx, provider: $0, sampleRate: sr) } ?? []
+            if let fx = t.trackFx, TrackAutomation.hasActiveFx(fx) || (vst3Provider != nil && !fx.enabledVST3Slots.isEmpty) || !fx.enabledAUSlots.isEmpty {
+                let procs = AudioMixer.chainProcessors(for: fx, provider: vst3Provider, sampleRate: sr)
                 if fx.hasChain || !procs.isEmpty { chain = AudioFxChain(fx, sr: sr, vst3Processors: procs) }
             }
             lanes.append((i, Lane(track: t, l: newBuf(), r: newBuf(), chain: chain, outBus: outBus, sends: sends)))
@@ -654,6 +654,16 @@ public enum AudioMixer {
         }
     }
 
+    /// クリップ(レイヤー)のエフェクトに付く VST3 と AU の処理器を、チェーンへ渡す順(VST3 → AU)で作る。
+    /// AU は識別子から直接開くのでプロバイダを要らない(開けなければバイパス)。
+    static func chainProcessors(for fx: AudioFx, provider: (any AudioEffectProviding)?, sampleRate: Double) -> [any AudioEffectProcessing] {
+        let vst3 = provider.map { vst3Processors(for: fx, provider: $0, sampleRate: sampleRate) } ?? []
+        let au = fx.enabledAUSlots.map {
+            AUEffectProvider.processor(identity: $0.identity, sampleRate: sampleRate, params: $0.params, stateData: $0.stateData)
+        }
+        return vst3 + au
+    }
+
     private struct Item {
         var clip: Clip
         var startFrame: Int
@@ -739,7 +749,7 @@ public enum AudioMixer {
                     item.equalPower = c.fadeIsEqualPower
                 }
                 if c.hasVolumeKeys { item.volumeEnv = VolumeEnvelope(c.keyframes["volume"], sr: sr) }
-                if let fx = c.audioFx, fx.isActive || (vst3Provider != nil && !fx.enabledVST3Slots.isEmpty) { item.fx = fx }
+                if let fx = c.audioFx, fx.isActive || (vst3Provider != nil && !fx.enabledVST3Slots.isEmpty) || !fx.enabledAUSlots.isEmpty { item.fx = fx }
                 if c.hasPanKeys { item.panEnv = PanEnvelope(c.keyframes[Animation.panKey], sr: sr) }
             if item.panEnv == nil, c.hasPan { item.pan = AudioPan.gains(c.panOrDefault) }
                 if c.hasDuck, Clip.supportsDuck(c), !voiceSpans.isEmpty { item.duck = c.duck }
@@ -792,7 +802,7 @@ public enum AudioMixer {
                     guard let s = try openItem(it, remapDir: remapDir) else { failed.insert(idx); continue }
                     sources[idx] = s; opened += 1; src = s
                     if let fx = it.fx {
-                        let processors = vst3Provider.map { vst3Processors(for: fx, provider: $0, sampleRate: sr) } ?? []
+                        let processors = chainProcessors(for: fx, provider: vst3Provider, sampleRate: sr)
                         if fx.hasChain || !processors.isEmpty { chains[idx] = AudioFxChain(fx, sr: sr, vst3Processors: processors) }
                         if let n = fx.normalize, n.isActive { normGains[idx] = try normalizeGain(for: it, fx: fx, normalize: n, remapDir: remapDir, tL: tL, tR: tR, vst3Provider: vst3Provider) }
                     }
@@ -874,7 +884,7 @@ public enum AudioMixer {
         m.endFrame = fullFrames
         guard let src = try openItem(m, remapDir: remapDir) else { return 1 }
         // 測定にも本番と同じ処理を通す(VST3 処理器は状態を持つので、測定用に別インスタンスを作る)
-        let processors = vst3Provider.map { vst3Processors(for: fx, provider: $0, sampleRate: mixSampleRate) } ?? []
+        let processors = chainProcessors(for: fx, provider: vst3Provider, sampleRate: mixSampleRate)
         let chain: AudioFxChain? = (fx.hasChain || !processors.isEmpty) ? AudioFxChain(fx, sr: mixSampleRate, vst3Processors: processors) : nil
         let meter = LevelMeter()
         var left = fullFrames
@@ -1031,7 +1041,7 @@ extension AudioMixer {
                 item.equalPower = c.fadeIsEqualPower
             }
             if c.hasVolumeKeys { item.volumeEnv = VolumeEnvelope(c.keyframes["volume"], sr: sr) }
-            if let fx = c.audioFx, fx.isActive || (vst3Provider != nil && !fx.enabledVST3Slots.isEmpty) { item.fx = fx }
+            if let fx = c.audioFx, fx.isActive || (vst3Provider != nil && !fx.enabledVST3Slots.isEmpty) || !fx.enabledAUSlots.isEmpty { item.fx = fx }
             if c.hasPanKeys { item.panEnv = PanEnvelope(c.keyframes[Animation.panKey], sr: sr) }
             if item.panEnv == nil, c.hasPan { item.pan = AudioPan.gains(c.panOrDefault) }
             if c.hasDuck, Clip.supportsDuck(c), !voiceSpans.isEmpty { item.duck = c.duck }
@@ -1090,7 +1100,7 @@ extension AudioMixer {
                         guard let s = try openItem(it, remapDir: remapDir) else { failed.insert(idx); continue }
                         var v: SurroundVoice = .stereo(s)
                         if let fx = it.fx {
-                            let processors = vst3Provider.map { vst3Processors(for: fx, provider: $0, sampleRate: sr) } ?? []
+                            let processors = chainProcessors(for: fx, provider: vst3Provider, sampleRate: sr)
                             if fx.hasChain || !processors.isEmpty { chains[idx] = AudioFxChain(fx, sr: sr, vst3Processors: processors) }
                             if let nz = fx.normalize, nz.isActive { normGains[idx] = try normalizeGain(for: it, fx: fx, normalize: nz, remapDir: remapDir, tL: tL, tR: tR, vst3Provider: vst3Provider) }
                         }

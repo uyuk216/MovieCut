@@ -209,7 +209,8 @@ final class AudioUnitHostTests: XCTestCase {
 
     func testProviderReturnsBypassForKnownPlugin() {
         let plugin = AUScannedPlugin(identity: delay, name: "Delay")
-        let provider = AUEffectProvider(plugins: [plugin])
+        // 描画配線の無い環境(availability: .renderNotWired)は従来どおりバイパス。配線のある環境の実処理は AUHostRenderTests
+        let provider = AUEffectProvider(plugins: [plugin], availability: .renderNotWired)
         XCTAssertEqual(provider.audioEffectDescriptors.count, 1)
         XCTAssertEqual(provider.audioEffectDescriptors.first?.id, "au.aufx.dely.appl")
         XCTAssertTrue(provider.handlesAudioEffect("au.aufx.dely.appl"))
@@ -265,6 +266,8 @@ final class AudioUnitHostTests: XCTestCase {
 
     // MARK: ミックス経由のバイト一致(音が変わらないことの保証)
 
+    /// 第7波 配線の前は「AU を指定しても音は従来とバイト一致(バイパス)」だった。配線後は、開ける AU は実処理して音が変わり、
+    /// 開けない AU(未導入)と無効のスロットは従来どおりバイト一致(バイパス)。
     func testMixdownWithAUSlotIsByteIdentical() throws {
         let srcURL = tmp.appendingPathComponent("tone.wav")
         try AudioFixture.writeSine(srcURL, sampleRate: 48000, channels: 2, frequency: 440, segments: [(2, 0.3)])
@@ -286,8 +289,13 @@ final class AudioUnitHostTests: XCTestCase {
         }
         let dry = try mix(clip(nil), "dry.caf")
         let withSlot = try mix(clip(AudioFx(au: [AudioFx.AUSlot(identity: delay, name: "Delay")])), "slot.caf")
-        XCTAssertEqual(withSlot.l, dry.l, "AU スロット(有効)でも従来とバイト一致")
-        XCTAssertEqual(withSlot.r, dry.r)
+        if (try? AUUnitInstance.open(delay)) != nil {
+            XCTAssertNotEqual(withSlot.l, dry.l, "実在の AU(有効)は音を処理する(配線後)")
+        }
+        let missing = AUComponentIdentity(type: "aufx", subtype: "zzzz", manufacturer: "zzzz")
+        let missingSlot = try mix(clip(AudioFx(au: [AudioFx.AUSlot(identity: missing, name: "None")])), "missing.caf")
+        XCTAssertEqual(missingSlot.l, dry.l, "開けない AU(未導入)は従来とバイト一致(バイパス)")
+        XCTAssertEqual(missingSlot.r, dry.r)
         let disabled = try mix(clip(AudioFx(au: [AudioFx.AUSlot(identity: delay, enabled: false)])), "off.caf")
         XCTAssertEqual(disabled.l, dry.l, "AU スロット(無効)でも従来とバイト一致")
     }

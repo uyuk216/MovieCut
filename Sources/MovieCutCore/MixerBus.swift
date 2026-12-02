@@ -176,6 +176,7 @@ public enum MixerRouting {
         outputBus(for: track, in: project) != nil
             || !resolvedSends(for: track, in: project).isEmpty
             || TrackAutomation.hasActiveFx(track.trackFx)
+            || !(track.trackFx?.enabledAUSlots.isEmpty ?? true)
             || TrackAutomation.hasAutomation(track.trackAutomation)
     }
 
@@ -187,6 +188,7 @@ public enum MixerRouting {
             if let b = outputBus(for: t, in: project) { s += "|out=\(b.id),\(b.busGainOrDefault),\(b.busPanOrDefault)" }
             for x in resolvedSends(for: t, in: project) { s += "|send=\(x.bus.id),\(x.bus.busGainOrDefault),\(x.bus.busPanOrDefault),\(x.level),\(x.preFader ? 1 : 0)" }
             if let fx = t.trackFx, fx.isActive { s += "|fx=\(fx.cacheToken)" }
+            if let fx = t.trackFx, !fx.auCacheToken.isEmpty { s += "|au=\(fx.auCacheToken)" }
             let ks = t.trackAutomation.filter { !$0.value.isEmpty }.sorted { $0.key < $1.key }
             for (k, v) in ks { s += "|auto.\(k)=" + v.map { "\($0.t):\($0.v):\($0.ease.token)" }.joined(separator: ",") }
             parts.append(s)

@@ -232,7 +232,7 @@ public enum AUHostAvailability: Equatable, Sendable {
     case renderAvailable
 
     /// この環境の到達状態。描画配線が入るまでは従来どおり未実装 = バイパス。
-    public static var current: AUHostAvailability { .renderNotWired }
+    public static var current: AUHostAvailability { .renderAvailable }
 
     /// 音声を実際に処理できるか。
     public var canProcessAudio: Bool {
@@ -303,6 +303,8 @@ public final class AUUnitInstance {
     /// 開いたコンポーネントの識別子。
     public let identity: AUComponentIdentity
     private let unit: AudioUnit
+    /// オフライン処理の準備(`prepareOffline`)で作る入力の受け渡し。準備前は nil。
+    fileprivate var offline: AUOfflineContext?
 
     private init(identity: AUComponentIdentity, unit: AudioUnit) {
         self.identity = identity; self.unit = unit
@@ -419,6 +421,143 @@ public final class AUUnitInstance {
     /// 状態を初期化する(クリップの頭から掛け直すときに使う)。
     public func reset() {
         AudioUnitReset(unit, kAudioUnitScope_Global, 0)
+    }
+}
+
+// MARK: - オフライン処理(第7波 配線)
+
+/// AU の入力コールバックへ、いまのブロックの入力を渡すための箱。
+fileprivate final class AUOfflineContext {
+    var inL: UnsafeMutablePointer<Float>?
+    var inR: UnsafeMutablePointer<Float>?
+    var frames = 0
+    var sampleTime = 0.0
+    let maxFrames: Int
+    let outL: UnsafeMutablePointer<Float>
+    let outR: UnsafeMutablePointer<Float>
+    init(maxFrames: Int) {
+        self.maxFrames = maxFrames
+        outL = .allocate(capacity: maxFrames); outR = .allocate(capacity: maxFrames)
+    }
+    deinit { outL.deallocate(); outR.deallocate() }
+}
+
+/// AU が入力を要求したときに呼ばれる。いまのブロックの入力をそのまま渡す。
+fileprivate func auOfflineInput(_ refCon: UnsafeMutableRawPointer, _ flags: UnsafeMutablePointer<AudioUnitRenderActionFlags>,
+                                _ ts: UnsafePointer<AudioTimeStamp>, _ bus: UInt32, _ frames: UInt32,
+                                _ ioData: UnsafeMutablePointer<AudioBufferList>?) -> OSStatus {
+    let ctx = Unmanaged<AUOfflineContext>.fromOpaque(refCon).takeUnretainedValue()
+    guard let ioData, let l = ctx.inL, let r = ctx.inR, Int(frames) <= ctx.frames else { return kAudioUnitErr_InvalidParameter }
+    let abl = UnsafeMutableAudioBufferListPointer(ioData)
+    guard abl.count >= 2 else { return kAudioUnitErr_FormatNotSupported }
+    let bytes = Int(frames) * MemoryLayout<Float>.size
+    if let d = abl[0].mData { memcpy(d, l, bytes) } else { abl[0].mData = UnsafeMutableRawPointer(l) }
+    if let d = abl[1].mData { memcpy(d, r, bytes) } else { abl[1].mData = UnsafeMutableRawPointer(r) }
+    abl[0].mDataByteSize = UInt32(bytes); abl[1].mDataByteSize = UInt32(bytes)
+    return noErr
+}
+
+extension AUUnitInstance {
+    /// 左右別の Float32(ステレオ・非インターリーブ)で、`sampleRate` のオフライン処理ができるように整える。
+    /// 初期化済みの unit は、形式を変える前に解除して、整えてから初期化し直す。形式に対応しない AU は投げる。
+    public func prepareOffline(sampleRate: Double, maxFrames: Int = 4096) throws {
+        guard sampleRate.isFinite, sampleRate > 0, maxFrames > 0 else { throw AUHostError.initializeFailed(kAudioUnitErr_InvalidParameter) }
+        AudioUnitUninitialize(unit)
+        var asbd = AudioStreamBasicDescription(mSampleRate: sampleRate, mFormatID: kAudioFormatLinearPCM,
+                                               mFormatFlags: kAudioFormatFlagsNativeFloatPacked | kAudioFormatFlagIsNonInterleaved,
+                                               mBytesPerPacket: 4, mFramesPerPacket: 1, mBytesPerFrame: 4,
+                                               mChannelsPerFrame: 2, mBitsPerChannel: 32, mReserved: 0)
+        let size = UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
+        for scope in [kAudioUnitScope_Input, kAudioUnitScope_Output] {
+            let st = AudioUnitSetProperty(unit, kAudioUnitProperty_StreamFormat, scope, 0, &asbd, size)
+            guard st == noErr else { throw AUHostError.initializeFailed(st) }
+        }
+        var maxF = UInt32(maxFrames)
+        _ = AudioUnitSetProperty(unit, kAudioUnitProperty_MaximumFramesPerSlice, kAudioUnitScope_Global, 0, &maxF, UInt32(MemoryLayout<UInt32>.size))
+        let ctx = AUOfflineContext(maxFrames: maxFrames)
+        var cb = AURenderCallbackStruct(inputProc: { refCon, flags, ts, bus, frames, ioData in
+            auOfflineInput(refCon, flags, ts, bus, frames, ioData)
+        }, inputProcRefCon: Unmanaged.passUnretained(ctx).toOpaque())
+        let st = AudioUnitSetProperty(unit, kAudioUnitProperty_SetRenderCallback, kAudioUnitScope_Input, 0, &cb, UInt32(MemoryLayout<AURenderCallbackStruct>.size))
+        guard st == noErr else { throw AUHostError.initializeFailed(st) }
+        let initStatus = AudioUnitInitialize(unit)
+        guard initStatus == noErr else { throw AUHostError.initializeFailed(initStatus) }
+        offline = ctx
+    }
+
+    /// 左右のバッファをその場で処理する。`prepareOffline` の前・描画に失敗したブロックは元の音のまま(false を返す)。
+    @discardableResult
+    public func processStereo(left: UnsafeMutablePointer<Float>, right: UnsafeMutablePointer<Float>, frames: Int) -> Bool {
+        guard let ctx = offline, frames > 0 else { return false }
+        var ok = true
+        var done = 0
+        while done < frames {
+            let n = min(ctx.maxFrames, frames - done)
+            ctx.inL = left + done; ctx.inR = right + done; ctx.frames = n
+            var flags = AudioUnitRenderActionFlags()
+            var ts = AudioTimeStamp()
+            ts.mSampleTime = ctx.sampleTime
+            ts.mFlags = .sampleTimeValid
+            let bytes = UInt32(n * MemoryLayout<Float>.size)
+            let listSize = MemoryLayout<AudioBufferList>.size + MemoryLayout<AudioBuffer>.size
+            let raw = UnsafeMutableRawPointer.allocate(byteCount: listSize, alignment: MemoryLayout<AudioBufferList>.alignment)
+            defer { raw.deallocate() }
+            let list = raw.bindMemory(to: AudioBufferList.self, capacity: 1)
+            list.pointee.mNumberBuffers = 2
+            let abl = UnsafeMutableAudioBufferListPointer(list)
+            abl[0] = AudioBuffer(mNumberChannels: 1, mDataByteSize: bytes, mData: UnsafeMutableRawPointer(ctx.outL))
+            abl[1] = AudioBuffer(mNumberChannels: 1, mDataByteSize: bytes, mData: UnsafeMutableRawPointer(ctx.outR))
+            let st = AudioUnitRender(unit, &flags, &ts, 0, UInt32(n), list)
+            if st == noErr, let l0 = abl[0].mData, let r0 = abl[1].mData {
+                memcpy(left + done, l0, Int(bytes)); memcpy(right + done, r0, Int(bytes))
+            } else {
+                ok = false   // このブロックは元の音のまま
+            }
+            ctx.sampleTime += Double(n)
+            done += n
+        }
+        ctx.inL = nil; ctx.inR = nil; ctx.frames = 0
+        return ok
+    }
+
+    /// 処理の時間の位置を頭へ戻す(`reset` と合わせて、クリップの頭から掛け直すときに使う)。
+    public func rewindOffline() { offline?.sampleTime = 0 }
+}
+
+/// 実 AU を処理器にしたもの。作れなかった・描画に失敗したブロックは元の音のまま(バイパス)で、失敗した数を数える。
+public final class AUProcessor: AudioEffectProcessing {
+    public let effectID: String
+    private let unit: AUUnitInstance
+    /// 描画に失敗したブロックの数(検証用)。
+    public private(set) var failedBlocks = 0
+
+    init(effectID: String, unit: AUUnitInstance) { self.effectID = effectID; self.unit = unit }
+
+    public func process(left: UnsafeMutablePointer<Float>, right: UnsafeMutablePointer<Float>, frames: Int) {
+        if !unit.processStereo(left: left, right: right, frames: frames) { failedBlocks += 1 }
+    }
+
+    public func reset() { unit.reset(); unit.rewindOffline() }
+}
+
+extension AUEffectProvider {
+    /// 識別子の AU を開き、状態(あれば)→ パラメータの順に復元して、実処理器にする。
+    /// 開けない・形式に対応しない・状態が壊れているときは、バイパスにする(音は変えない。理由は標準エラーへ)。
+    /// パラメータのキーは AU のパラメータ ID の 10 進文字列。読めないキーは飛ばす。
+    public static func processor(identity: AUComponentIdentity, sampleRate: Double, params: [String: Double]?, stateData: Data?) -> any AudioEffectProcessing {
+        let id = identity.audioEffectID
+        do {
+            let unit = try AUUnitInstance.open(identity)
+            try unit.prepareOffline(sampleRate: sampleRate)
+            if let stateData { try unit.restoreState(stateData) }
+            for (k, v) in (params ?? [:]).sorted(by: { $0.key < $1.key }) {
+                if let pid = UInt32(k), v.isFinite { try? unit.setParameterValue(id: pid, value: v) }
+            }
+            return AUProcessor(effectID: id, unit: unit)
+        } catch {
+            FileHandle.standardError.write(Data("AU「\(id)」を処理器にできないためバイパスします: \(error)\n".utf8))
+            return BypassAudioEffectProcessor(effectID: id, reason: AUHostAvailability.current.bypassReason)
+        }
     }
 }
 
@@ -705,7 +844,9 @@ public struct AUEffectProvider: AudioEffectProviding {
     /// (nil は「担当外」のときだけ。音声経路が止まることはない)。
     public func makeProcessor(effectID: String, sampleRate: Double, values: [String: Double]) -> (any AudioEffectProcessing)? {
         guard descriptor(forAudioEffectID: effectID) != nil,
-              plugins.contains(where: { $0.identity.audioEffectID.lowercased() == effectID.lowercased() }) else { return nil }
-        return BypassAudioEffectProcessor(effectID: effectID, reason: availability.bypassReason)
+              let plugin = plugins.first(where: { $0.identity.audioEffectID.lowercased() == effectID.lowercased() }) else { return nil }
+        // 描画配線のある環境では実処理器(開けなければバイパス)。配線なしの環境は従来どおりバイパス
+        guard availability.canProcessAudio else { return BypassAudioEffectProcessor(effectID: effectID, reason: availability.bypassReason) }
+        return Self.processor(identity: plugin.identity, sampleRate: sampleRate, params: values, stateData: nil)
     }
 }

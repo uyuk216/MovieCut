@@ -24,6 +24,8 @@ struct AudioCacheKey: Hashable {
             if let fx = c.audioFx, fx.isActive { extras += "|fx=\(fx.cacheToken)" }
             // VST3 は従来の cacheToken には含めない設計のまま、鍵材料 vst3CacheToken をここで足す
             if let fx = c.audioFx, !fx.vst3CacheToken.isEmpty { extras += "|vst3=\(fx.vst3CacheToken)" }
+            // AU(第7波 配線で音に効くようになった): 識別子・パラメータ・状態で鍵が変わる
+            if let fx = c.audioFx, !fx.auCacheToken.isEmpty { extras += "|au=\(fx.auCacheToken)" }
             if c.hasPan { extras += "|pan=\(c.panOrDefault)" }
             if c.hasDuck, Clip.supportsDuck(c) { extras += "|duck=\(c.duck!.cacheToken)" }
             if c.type == .audio, c.isTreatedAsVoice { extras += "|voice" }   // 声の指定は BGM のダッキングを変えるので鍵に入れる
