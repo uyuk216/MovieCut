@@ -43,7 +43,7 @@ struct SourceEditSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(L10n.t("素材を挿入・上書き")).font(.title3.bold())
+            Text(L10n.t("素材を挿入・上書き・置換")).font(.title3.bold())
             Text(String(format: L10n.t("再生位置 %.2f 秒に、レイヤー「%@」へ置きます。挿入は後ろ(と同期ロックのレイヤー)をずらし、上書きはその範囲を置き換えます。"), model.currentTime, trackName))
                 .font(.caption).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -81,6 +81,10 @@ struct SourceEditSheet: View {
             HStack {
                 Spacer()
                 Button(L10n.t("閉じる")) { close() }.keyboardShortcut(.cancelAction)
+                Button(L10n.t("置換")) { replace() }.disabled(!canPlace || useLength)
+                    .help(L10n.t("再生位置のクリップを、この素材で置き換えます(範囲は元のまま。素材の開始位置のコマを再生位置に合わせます)"))
+                Button(L10n.t("3点編集")) { threePoint() }.disabled(!canPlace || useLength || !hasTimeline || model.project.rangeIn == nil || model.project.rangeOut == nil)
+                    .help(L10n.t("素材の開始位置と、タイムラインのイン・アウトの範囲で、上書きで置きます"))
                 Button(L10n.t("上書き")) { place(.overwrite) }.disabled(!canPlace)
                 Button(L10n.t("挿入")) { place(.insert) }.keyboardShortcut(.defaultAction).disabled(!canPlace)
             }
@@ -117,6 +121,26 @@ struct SourceEditSheet: View {
         Task { @MainActor in
             let ok = await model.placeSource(path: path, sourceIn: hasTimeline ? inPoint : 0, duration: useLength ? length : nil,
                                              mode: mode, sourceDuration: sourceDuration)
+            busy = false
+            if ok { close() }
+        }
+    }
+
+    private func replace() {
+        guard let path = selected else { return }
+        busy = true
+        Task { @MainActor in
+            let ok = await model.replaceUnderPlayhead(path: path, sourceIn: hasTimeline ? inPoint : 0, sourceDuration: sourceDuration)
+            busy = false
+            if ok { close() }
+        }
+    }
+
+    private func threePoint() {
+        guard let path = selected else { return }
+        busy = true
+        Task { @MainActor in
+            let ok = await model.placeSourceThreePoint(path: path, sourceIn: inPoint, sourceDuration: sourceDuration)
             busy = false
             if ok { close() }
         }

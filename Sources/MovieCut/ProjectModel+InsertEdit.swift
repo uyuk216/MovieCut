@@ -129,3 +129,58 @@ extension ProjectModel {
         }
     }
 }
+
+// MARK: 置換編集・3点編集(第7波 配線)
+
+extension ProjectModel {
+    /// 再生ヘッドの下にあるクリップ(行き先のレイヤー)を、素材 `path` で置き換える。範囲は元のクリップのまま。
+    /// 素材の `sourceIn` 秒のコマを、タイムラインの再生ヘッドのコマに合わせる。1 回の Undo。置けたら true。
+    @discardableResult
+    func replaceUnderPlayhead(path: String, sourceIn: Double, sourceDuration knownDuration: Double? = nil) async -> Bool {
+        guard !isLocked, !project.tracks.isEmpty else { return false }
+        let kind = ClipEditing.kindOf(path: path)
+        let full: Double
+        if let knownDuration { full = knownDuration } else { full = await ClipEditing.probeDuration(url: URL(fileURLWithPath: path), kind: kind) }
+        guard !isLocked, let source = InsertEditing.makeSourceClip(path: path, kind: kind, sourceDuration: full, sourceIn: 0, duration: nil) else {
+            statusText = "素材を読めません"
+            return false
+        }
+        let ti = min(max(0, sourcePlacementTrack), project.tracks.count - 1)
+        let at = max(0, currentTime)
+        guard let out = SourceEditing.replace(in: project, source: source, sourcePlayhead: ClipEditing.hasSourceTimeline(kind) ? sourceIn : nil, trackIndex: ti, at: at) else {
+            statusText = "置換できません(再生位置にクリップが無い・レイヤーがロック中・素材が足りない)"
+            return false
+        }
+        guard edit("置換編集", { p in p = out; UnusedMedia.register([path], in: &p) }) else { return false }
+        statusText = String(format: L10n.t("%@ で %.2f 秒のクリップを置き換えました"), (path as NSString).lastPathComponent, at)
+        return true
+    }
+
+    /// 3点編集: 素材の開始位置 `sourceIn` と、タイムラインの範囲(イン〜アウト)で置く範囲を決め、上書きで置く。1 回の Undo。
+    /// タイムラインの範囲は、プロジェクトのイン・アウト(`rangeIn` / `rangeOut`)。無ければ置けない。
+    @discardableResult
+    func placeSourceThreePoint(path: String, sourceIn: Double, sourceDuration knownDuration: Double? = nil) async -> Bool {
+        guard !isLocked, let tin = project.rangeIn, let tout = project.rangeOut, tout > tin else {
+            statusText = "3点編集: タイムラインのイン・アウトを先に決めてください"
+            return false
+        }
+        let kind = ClipEditing.kindOf(path: path)
+        guard ClipEditing.hasSourceTimeline(kind) else { statusText = "3点編集: 動画・音声の素材を選んでください"; return false }
+        let full: Double
+        if let knownDuration { full = knownDuration } else { full = await ClipEditing.probeDuration(url: URL(fileURLWithPath: path), kind: kind) }
+        guard !isLocked, let source = InsertEditing.makeSourceClip(path: path, kind: kind, sourceDuration: full, sourceIn: 0, duration: nil) else {
+            statusText = "素材を読めません"
+            return false
+        }
+        var base = project
+        if base.tracks.isEmpty { base.tracks.append(Track(name: "レイヤー1")) }
+        let ti = min(max(0, sourcePlacementTrack), base.tracks.count - 1)
+        guard let out = SourceEditing.threePoint(in: base, source: source, sourceIn: sourceIn, trackIndex: ti, timelineIn: tin, timelineOut: tout) else {
+            statusText = "3点編集できません(素材が足りない・レイヤーがロック中)"
+            return false
+        }
+        guard edit("3点編集", { p in p = out; UnusedMedia.register([path], in: &p) }) else { return false }
+        statusText = String(format: L10n.t("%@ をイン・アウトの範囲(%.2f〜%.2f 秒)へ置きました"), (path as NSString).lastPathComponent, tin, tout)
+        return true
+    }
+}
