@@ -286,8 +286,6 @@ final class PreviewCanvasView: NSView {
 
     @objc private func guidesChanged() { redrawGuides() }
 
-    /// ガイド線を描き直す(枠の位置・大きさ・設定が変わったとき)。ガイドが無ければ隠す。
-    /// セーフ領域と中心線は実線(guideLayer)、分割グリッド線だけ点線・控えめな濃さの別レイヤー(gridGuideLayer)。
     // MARK: 位置合わせガイド（仕様 06）
 
     /// プレビューに出すガイド一式と表示の状態（アプリ側の表示状態つき）。
@@ -354,6 +352,8 @@ final class PreviewCanvasView: NSView {
         CATransaction.commit()
     }
 
+    /// ガイド線を描き直す(枠の位置・大きさ・設定が変わったとき)。ガイドが無ければ隠す。
+    /// セーフ領域と中心線は実線(guideLayer)、分割グリッド線だけ点線・控えめな濃さの別レイヤー(gridGuideLayer)。
     private func redrawGuides() {
         let guides = PreviewGuide.effective(PreviewGuideStore.current, visible: PreviewGuideStore.isVisible)
         let canvas = aspect

@@ -236,7 +236,7 @@ struct MatchGuideSheet: View {
     }
 
     private func commit() {
-        guard let d = draft else { return }
+        guard let d = draft, d.normalized != model.matchGuide else { return }   // 変化が無ければ Undo を積まない
         model.updateMatchGuide("位置合わせガイドの変更") { $0 = d }
         draft = model.matchGuide
     }
