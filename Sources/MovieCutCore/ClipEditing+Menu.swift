@@ -64,6 +64,7 @@ extension ClipEditing {
         // オブジェクトマスクと追跡も頭基準の時刻を持つので同じくずらす(全体精査 領域10 B1)
         if let om = c.objectMask { c.objectMask = om.shiftedByHead(cut) }
         if let tr = c.tracking { c.tracking = tr.shiftedByHead(cut) }
+        if let pc = c.pseudoCamera { c.pseudoCamera = pc.shiftedByHead(cut) }
         p.tracks[loc.track].clips[loc.index] = c
         return p
     }

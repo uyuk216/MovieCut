@@ -180,6 +180,7 @@ public enum ClipEditing {
         // オブジェクトマスクと追跡も頭基準の時刻を持つので同じくずらす(全体精査 領域10 B1)
         if let om = clip.objectMask { clip.objectMask = om.shiftedByHead(d) }
         if let tr = clip.tracking { clip.tracking = tr.shiftedByHead(d) }
+        if let pc = clip.pseudoCamera { clip.pseudoCamera = pc.shiftedByHead(d) }
         p.tracks[loc.track].clips[loc.index] = clip
         let guides = [sp].compactMap { $0 }.filter { abs($0 - clip.start) < 1e-9 }
         return Result(project: p, guides: guides)
@@ -239,6 +240,12 @@ public enum ClipEditing {
             let parts = tr.split(at: cut)
             left.tracking = parts.left
             right.tracking = parts.right
+        }
+        // 擬似カメラロールのカメラキーフレームも頭基準の時刻なので同じく振り分ける
+        if let pc = clip.pseudoCamera {
+            let parts = pc.split(at: cut)
+            left.pseudoCamera = parts.left
+            right.pseudoCamera = parts.right
         }
         return (left, right)
     }

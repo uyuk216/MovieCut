@@ -97,6 +97,8 @@ enum MenuCommand: Hashable {
     case measureLoudness, showScopes, toggleScopePanel
     // 位置合わせガイド（マッチカット支援、仕様 06）: シートを開く / プレビュー表示の切り替え
     case matchGuideSheet, matchGuideVisibilityToggle, matchGuideImageToggle
+    // 擬似カメラロール（仕様 07）: シートを開く
+    case pseudoCameraSheet
     // 出力 ▸ トラックミキサー…(レイヤーごとの音量・パン・ミュート・ソロ。ショートカットは持たない)
     case trackMixer
     // ファイル ▸ プロジェクトテンプレート(テンプレートとして保存 / テンプレートから新規作成。ショートカットは持たない)
@@ -1164,6 +1166,7 @@ enum AppMenuSpec {
          MenuItemSpec(command: .stabilizeToggle, title: "手ぶれ補正（映像を滑らかにする）", shortcut: nil, enabled: s.canEdit && s.canStabilize, checked: s.canStabilize ? s.isStabilized : nil),
          MenuItemSpec(command: .autoReframe, title: "縦動画に自動リフレーム", shortcut: nil, enabled: s.canEdit && s.canAutoReframe, checked: nil),
          MenuItemSpec(command: .motionTrack, title: "動きに追従させる", shortcut: nil, enabled: s.canEdit && s.canMotionTrack, checked: nil),
+         MenuItemSpec(command: .pseudoCameraSheet, title: "擬似カメラロール…", shortcut: nil, enabled: s.canEdit && s.hasSelection, checked: nil, hint: "被写体を追う仮想カメラ"),
          MenuItemSpec(command: .compoundGroup, title: "複合クリップにまとめる", shortcut: nil, enabled: s.canEdit && s.canCompoundGroup, checked: nil),
          MenuItemSpec(command: .compoundUngroup, title: "複合クリップを解除", shortcut: nil, enabled: s.canEdit && s.canCompoundUngroup, checked: nil),
          MenuItemSpec(command: .compoundEnter, title: "複合クリップの中を編集", shortcut: nil, enabled: s.canEdit && s.canCompoundEnter, checked: nil, hint: "タイムラインで複合クリップをダブルクリックしても入れます"),
@@ -1992,6 +1995,7 @@ enum AppMenu {
             case .trackMixer: m.showTrackMixerSheet = true
             case .showScopes: m.showScopeSheet = true
             case .matchGuideSheet: m.showMatchGuideSheet = true
+            case .pseudoCameraSheet: m.showPseudoCameraSheet = true
             case .matchGuideVisibilityToggle: m.matchGuideShown.toggle()
             case .matchGuideImageToggle: m.matchGuideImageShown.toggle()
             case .toggleScopePanel: m.showScopePanel.toggle()

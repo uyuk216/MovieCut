@@ -706,6 +706,16 @@ public struct Renderer {
             let w0 = Double(im.width), h0 = Double(im.height)
             let fit = min(W / w0, H / h0) * pose.scale
             if let crop = c.crop, !crop.isEmpty, let cut = Renderer.cropped(im, crop) { im = cut }
+            // 擬似カメラロール（仕様 07。映像のみ）: クロップ後の絵へ仮想カメラの窓を適用する。
+            // 描画サイズはカメラ適用前の寸法 × fit（窓の中身が元の絵の枠いっぱいに表示される）。
+            var camBase: (w: Double, h: Double)? = nil
+            if c.type == .video, let pc = c.pseudoCamera, pc.enabled {
+                let st = pc.state(at: t - c.start)
+                if !st.isIdentity, let cam = PseudoCameraRenderer.frame(im, state: st) {
+                    camBase = (Double(im.width), Double(im.height))
+                    im = cam
+                }
+            }
             // 平面トラッキング(第7波): 追跡した四角形へコーナーピンで貼る(位置・拡大・回転は四角形が決める)。
             // 時刻が追跡の範囲外・見失い以降・四角形が使えないときは、通常の描き方のまま
             if c.type == .image || c.type == .video, let pt = c.planarTrack, let quad = pt.quad(at: t - c.start),
@@ -716,7 +726,7 @@ public struct Renderer {
                 ctx.restoreGState()
                 return
             }
-            let w = Double(im.width) * fit, h = Double(im.height) * fit
+            let w = (camBase?.w ?? Double(im.width)) * fit, h = (camBase?.h ?? Double(im.height)) * fit
             if pose.isPlain(c) {
                 let r = CGRect(x: pose.x * W - w / 2, y: pose.y * H - h / 2, width: w, height: h)
                 if fadeAlpha > 0, fadeAlpha < 1, fastFade {

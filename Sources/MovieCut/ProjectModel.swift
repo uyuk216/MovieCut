@@ -300,6 +300,12 @@ final class ProjectModel: ObservableObject {
     @Published var matchGuideImageOpacity: Double = 0.5
     /// 合わせ込み作業中の対象枠（保存しない作業中の状態。仕様 S-01）。
     @Published var matchGuideTargetBox: MatchGuideBox? = nil
+    /// 擬似カメラロール（仕様 07）のシート。
+    @Published var showPseudoCameraSheet = false
+    /// 擬似カメラロールの追従生成の進捗（実行中だけ 0〜1）。
+    @Published var pseudoCameraProgress: Double? = nil
+    /// 擬似カメラロールの生成セッション（キャンセル旗）。
+    var pseudoCameraSession: ObjectTrackingSession? = nil
     /// 出力 ▸ 書き出しキューを表示… / 素材ブラウザ(ファイル ▸ 素材ブラウザを開く…)のシート。
     @Published var showExportQueueSheet = false
     @Published var showAudioLibrary = false
