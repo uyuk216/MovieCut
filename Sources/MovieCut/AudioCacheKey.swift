@@ -6,8 +6,9 @@ import MovieCutCore
 /// ファイルの更新日時を POSIX の stat で読む。
 /// FileManager.attributesOfItem は拡張属性(getxattr)まで読みに行くため、環境によっては
 /// 呼び出しが長く止まることがある(BC2-03: 起動時の復元でメインスレッドが止まった)。
-/// 更新日時だけなら stat で足り、拡張属性には触れない。返す日時は attributesOfItem の
-/// modificationDate と同じ値。
+/// 更新日時だけなら stat で足り、拡張属性には触れない。返す日時は通常ファイルでは
+/// attributesOfItem の modificationDate と同じ値(シンボリックリンクではリンク先を辿る。
+/// リンク先の差し替えを検出できるので、その方が意図に合う)。
 enum FileStamp {
     static func modificationDate(ofPath path: String) -> Date? {
         var st = stat()
