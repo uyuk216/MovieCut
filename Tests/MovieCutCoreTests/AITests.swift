@@ -185,6 +185,82 @@ final class AITests: XCTestCase {
         XCTAssertTrue(s.destinationDescription.contains("/bin/cat"))
     }
 
+    // MARK: CLI 種別(仕様08)
+    func testToolResolutionAndArguments() {
+        XCTAssertEqual(AICommandTool.claudeCode.arguments, ["-p"])
+        XCTAssertEqual(AICommandTool.codex.arguments, ["exec", "--skip-git-repo-check", "--sandbox", "read-only", "-"])
+        XCTAssertNil(AICommandTool.claudeCode.resolvedPath(override: "/nonexistent/claude"))
+        XCTAssertEqual(AICommandTool.claudeCode.resolvedPath(override: "/bin/cat"), "/bin/cat")
+        XCTAssertEqual(AIProviderKind.claudeCode.tool, .claudeCode)
+        XCTAssertNil(AIProviderKind.command.tool)
+    }
+
+    func testCLIProviderEchoAndArgs() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
+        let argsFile = dir.appendingPathComponent("args.txt").path
+        let path = try script("printf '%s' \"$*\" > '\(argsFile)'\ncat\n")
+        // 標準入力をそのまま返す偽 CLI(cat は EOF で終わる = 標準入力が閉じられる確認も兼ねる)
+        let claude = try CLIAIProvider(tool: .claudeCode, pathOverride: path, timeout: 10)
+        let out1 = try await claude.complete("こんにちは")
+        XCTAssertEqual(out1, "こんにちは")
+        XCTAssertEqual(try String(contentsOfFile: argsFile, encoding: .utf8), "-p")
+        let codex = try CLIAIProvider(tool: .codex, pathOverride: path, timeout: 10)
+        let out2 = try await codex.complete("abc")
+        XCTAssertEqual(out2, "abc")
+        XCTAssertEqual(try String(contentsOfFile: argsFile, encoding: .utf8), "exec --skip-git-repo-check --sandbox read-only -")
+    }
+
+    func testCLINotInstalled() {
+        XCTAssertThrowsError(try CLIAIProvider(tool: .codex, pathOverride: "/nonexistent/codex")) {
+            XCTAssertEqual($0 as? AIError, .cliNotInstalled(.codex))
+        }
+        var s = AISettings(); s.kind = .claudeCode; s.claudeCodePath = "/nonexistent/claude"
+        XCTAssertThrowsError(try s.makeProvider()) { XCTAssertEqual($0 as? AIError, .cliNotInstalled(.claudeCode)) }
+        XCTAssertTrue(AIError.cliNotInstalled(.claudeCode).localizedDescription.contains("見つかりません"))
+    }
+
+    func testCLILoginErrorMapping() async throws {
+        let path = try script("echo 'Not logged in. Please log in.' >&2\nexit 3\n")
+        let p = try CLIAIProvider(tool: .claudeCode, pathOverride: path, timeout: 10)
+        do { _ = try await p.complete("x"); XCTFail() } catch {
+            guard case AIError.cliNotLoggedIn(.claudeCode, _) = error else { return XCTFail("\(error)") }
+            XCTAssertTrue(error.localizedDescription.contains("ログインしていないようです"))
+        }
+    }
+
+    func testCLIErrorLineExtraction() {
+        let err = "banner\nERROR: The 'x' model is not supported.\nERROR: The 'x' model is not supported.\n"
+        XCTAssertEqual(CLIAIProvider.lastErrorLine(err), "ERROR: The 'x' model is not supported.")
+        XCTAssertNil(CLIAIProvider.lastErrorLine("just a warning\n"))
+        XCTAssertEqual(CLIAIProvider.mapExit(tool: .codex, code: 1, stderr: err),
+                       .nonZeroExit(1, "ERROR: The 'x' model is not supported."))
+        XCTAssertFalse(CLIAIProvider.looksLikeLoginError("some other failure"))
+    }
+
+    func testCLISettingsRoundTrip() throws {
+        let d = UserDefaults(suiteName: "ai-cli-test-\(UUID().uuidString)")!
+        var s = AISettings(); s.kind = .codex; s.codexPath = "/opt/homebrew/bin/codex"; s.claudeCodePath = "/x/claude"
+        s.save(to: d)
+        XCTAssertEqual(AISettings.load(from: d), s)
+        XCTAssertEqual(AISettings.load(from: d).pathOverride(for: .codex), "/opt/homebrew/bin/codex")
+    }
+
+    func testConnectionWithCat() async throws {
+        var s = AISettings(); s.kind = .command; s.command = "/bin/cat"; s.timeoutSeconds = 10
+        let reply = try await s.testConnection()
+        XCTAssertTrue(reply.contains("OK"))
+    }
+
+    /// 実物の Claude Code との疎通(環境変数 MOVIECUT_TEST_REAL_CLI があるときだけ)。
+    func testRealClaudeCodeCLI() async throws {
+        guard ProcessInfo.processInfo.environment["MOVIECUT_TEST_REAL_CLI"] != nil else { return }
+        var s = AISettings(); s.kind = .claudeCode; s.timeoutSeconds = 120
+        let reply = try await s.makeProvider().complete("接続テストです。「OK」とだけ答えてください。")
+        XCTAssertFalse(reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+    }
+
     // MARK: project-info
     func testProjectInfoJSON() async throws {
         var p = Project.new()

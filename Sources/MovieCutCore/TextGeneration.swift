@@ -263,6 +263,50 @@ return try DialogueSuggestionPrompt.parse(text, characterNames: request.characte
 }
 }
 
+/// セリフ案の接続先(仕様08 §6)。http は従来の OpenAI 互換。CLI は運搬だけを
+/// 差し替え、プロンプトの組み立てと返事の解釈は HTTP のときと共通にする。
+public enum TextGenerationBackend: String, CaseIterable, Sendable {
+case http, claudeCode, codex
+public var title: String {
+switch self {
+case .http: return "HTTP (OpenAI互換)"
+case .claudeCode: return "Claude Code"
+case .codex: return "Codex"
+}
+}
+/// CLI の種類(HTTP なら nil)。
+public var tool: AICommandTool? {
+switch self {
+case .claudeCode: return .claudeCode
+case .codex: return .codex
+case .http: return nil
+}
+}
+}
+
+/// CLI を運搬に使うセリフ案プロバイダ(仕様08 §6)。パス手動指定は AI 連携の
+/// 設定と共有する(呼び出し側が渡す)。エラーは AI 側の日本語文面をそのまま運ぶ。
+public struct CLITextGenerationProvider: TextGenerationProvider {
+public let tool: AICommandTool
+public let pathOverride: String
+public let timeout: TimeInterval
+public init(tool: AICommandTool, pathOverride: String = "", timeout: TimeInterval = 120) {
+self.tool = tool
+self.pathOverride = pathOverride
+self.timeout = timeout
+}
+public func generateDialogue(_ request: DialogueGenerationRequest) async throws -> [DialogueSuggestion] {
+let cli: CLIAIProvider
+do { cli = try CLIAIProvider(tool: tool, pathOverride: pathOverride, timeout: timeout) }
+catch let e as AIError { throw TextGenerationError.transport(e.errorDescription ?? "AI を呼べませんでした") }
+let text: String
+do { text = try await cli.complete(DialogueSuggestionPrompt.build(request)) }
+catch let e as AIError { throw TextGenerationError.transport(e.errorDescription ?? "AI を呼べませんでした") }
+guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw TextGenerationError.emptyResponse }
+return try DialogueSuggestionPrompt.parse(text, characterNames: request.characterNames)
+}
+}
+
 // MARK: - 設定(ユーザーがアプリ設定で入れる。プロジェクトには書かない)
 
 public struct TextGenerationSettings: Equatable, Sendable {
@@ -273,10 +317,12 @@ public var model: String = ""
 /// APIキー。ユーザー自身が設定画面で入れたものだけが入る。この Mac のアプリ設定にだけ保存し、
 /// プロジェクトファイル・ログ・送信前の確認文には出さない。ローカルなサービスでは空でよい。
 public var apiKey: String = ""
+/// 接続先(仕様08 §6)。http は従来の OpenAI 互換、CLI は運搬だけ差し替える。
+public var backend: TextGenerationBackend = .http
 public var timeoutSeconds: Int = 120
 
 public static let timeoutRange = 5...900
-static let endpointKey = "textgen.endpoint", modelKey = "textgen.model", apiKeyKey = "textgen.apiKey", timeoutKey = "textgen.timeout"
+static let endpointKey = "textgen.endpoint", modelKey = "textgen.model", apiKeyKey = "textgen.apiKey", timeoutKey = "textgen.timeout", backendKey = "textgen.backend"
 
 public init() {}
 
@@ -287,6 +333,7 @@ s.model = d.string(forKey: modelKey) ??  ""
 s.apiKey = secrets.load(account: apiKeyKey, migratingFrom: d)
 let t = d.integer(forKey: timeoutKey)
 s.timeoutSeconds = t == 0 ? 120: min(max(t, timeoutRange.lowerBound), timeoutRange.upperBound)
+s.backend = d.string(forKey: backendKey).flatMap(TextGenerationBackend.init(rawValue:)) ?? .http
 return s
 }
 
@@ -296,6 +343,7 @@ d.set(model, forKey: Self.modelKey)
 secrets.set(apiKey, account: Self.apiKeyKey)
 d.removeObject(forKey: Self.apiKeyKey)
 d.set(timeoutSeconds, forKey: Self.timeoutKey)
+d.set(backend.rawValue, forKey: Self.backendKey)
 }
 
 /// エンドポイントが使える形か(検証結果)。https は可。http はこの Mac 自身(localhost)宛てだけ可
@@ -318,11 +366,19 @@ return "https(または localhost 宛ての http)の URL を指定してくだ�
 
 /// 設定がそろっていて機能が有効か。未設定・不正なら false で、画面はその旨を出す。
 public var isConfigured: Bool {
-!model.trimmingCharacters(in: .whitespaces).isEmpty && Self.endpointProblem(endpoint) == nil
+if let tool = backend.tool {
+return tool.resolvedPath(override: AISettings.load().pathOverride(for: tool)) != nil
+}
+return !model.trimmingCharacters(in: .whitespaces).isEmpty && Self.endpointProblem(endpoint) == nil
 }
 
 /// 設定からプロバイダを作る。未設定・不正なら日本語のエラー。
 public func makeProvider(transport: TextGenerationTransport = URLSessionTextTransport()) throws -> TextGenerationProvider {
+if let tool = backend.tool {
+let override = AISettings.load().pathOverride(for: tool)
+guard tool.resolvedPath(override: override) != nil else { throw TextGenerationError.notConfigured }
+return CLITextGenerationProvider(tool: tool, pathOverride: override, timeout: TimeInterval(timeoutSeconds))
+}
 if let problem = Self.endpointProblem(endpoint) {
 if endpoint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { throw TextGenerationError.notConfigured}
 throw TextGenerationError.invalidEndpoint(problem)
@@ -337,7 +393,11 @@ apiKey: apiKey, timeout: TimeInterval(timeoutSeconds), transport: transport)
 
 /// 送信先の説明(画面に出す。キーは含めない)。
 public var destinationDescription: String {
-guard isConfigured else { return "(未設定)"}
+if let tool = backend.tool {
+if let p = tool.resolvedPath(override: AISettings.load().pathOverride(for: tool)) { return "\(tool.displayName): \(p)" }
+return "\(tool.displayName): 見つかりません"
+}
+guard isConfigured else { return "(未設定)" }
 return "\(endpoint) / モデル: \(model)"
 }
 }
