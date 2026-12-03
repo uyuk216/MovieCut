@@ -152,6 +152,9 @@ public enum YmmpImporter {
         }
         project.mediaPool = conv.mediaPool
         report.notes.append(contentsOf: conv.notes)
+        // 他の取り込み(FCPXML／Prproj／OTIO)と同様、読み込み直後の整えを通す(BC4-08)。
+        // 細工した .ymmp の巨大な長さ・速度や無制限のレイヤー数を素通ししないため。
+        try project.sanitizeLoaded()
         return Output(project: project, report: report)
     }
 
