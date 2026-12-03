@@ -68,4 +68,66 @@ final class Wave6StemExportTests: XCTestCase {
         let after = try AudioFixture.peak(bgm.file, from: 1.2, to: 1.45)
         XCTAssertLessThan(during, after * 0.3, "声の区間で BGM が下がる: during \(during) / after \(after)")
     }
+
+    /// BC4-10 回帰: 変換に失敗しても、前回の正常なステム(最終パスの既存ファイル)は消えない。
+    /// 旧実装は最終パスへ直接 convertToWav16 を呼び、変換側が書き始めに既存ファイルを
+    /// 消していたため、失敗時に前回のステムが失われていた。
+    /// これは入力検査(ステレオでない)で落ちる経路の確認で、変換が既存を消す前に失敗する。
+    /// 書き始めてから落ちる経路は testMidWriteFailureKeepsExistingStem で見る。
+    func testFailedConversionKeepsExistingStem() throws {
+        let folder = tmp.appendingPathComponent("keep")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let out = folder.appendingPathComponent("ボイス.wav")
+        let sentinel = Data("PREVIOUS-GOOD-STEM".utf8)
+        try sentinel.write(to: out)
+        // 変換できない入力(モノラル: convertToWav16 はステレオ Float32 のみ受け付ける)。
+        let bad = tmp.appendingPathComponent("bad.wav")
+        try AudioFixture.writeSine(bad, sampleRate: 24000, channels: 1, frequency: 440, segments: [(0.5, 0.5)])
+        XCTAssertThrowsError(try StemExport.convertAndPlace(input: bad, output: out))
+        XCTAssertEqual(try Data(contentsOf: out), sentinel, "失敗しても前回のステムがそのまま残る")
+        let leftovers = try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { $0.contains(".part") }
+        XCTAssertTrue(leftovers.isEmpty, ".part が残らない: \(leftovers)")
+    }
+
+    /// BC4-10 回帰(精査 R1 対応): 変換が「書き始めてから」失敗するケース。
+    /// convertToWav16 は output を消してから書き込むため、この失敗が最終パスで起きると
+    /// 前回のステムが消える(ディスク満杯・読み取りエラー等)。差し替えた変換器で再現し、
+    /// .part 経由なら既存が無傷で途中ファイルも残らないことを確かめる。
+    func testMidWriteFailureKeepsExistingStem() throws {
+        let folder = tmp.appendingPathComponent("keep2")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let out = folder.appendingPathComponent("ボイス.wav")
+        let sentinel = Data("PREVIOUS-GOOD-STEM".utf8)
+        try sentinel.write(to: out)
+        let input = tmp.appendingPathComponent("any.wav")   // 差し替え変換器は中身を使わない
+        try Data().write(to: input)
+        let failing: (URL, URL) throws -> Void = { _, part in
+            FileManager.default.createFile(atPath: part.path, contents: Data([0x52, 0x49, 0x46, 0x46]))
+            throw ExportError.audioReadFailed(nil)
+        }
+        XCTAssertThrowsError(try StemExport.convertAndPlace(input: input, output: out, convert: failing))
+        XCTAssertEqual(try Data(contentsOf: out), sentinel, "書き始めてから失敗しても前回のステムが残る")
+        let leftovers = try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { $0.contains(".part") }
+        XCTAssertTrue(leftovers.isEmpty, ".part が残らない: \(leftovers)")
+    }
+
+    /// BC4-10: 正常な再書き出しでは新しい内容に置き換わり、.part が残らない。
+    func testReExportReplacesStemWithoutPartLeftovers() throws {
+        var c = Clip(); c.type = .audio; c.start = 0; c.duration = 1
+        let wavA = tmp.appendingPathComponent("ra.wav")
+        try AudioFixture.writeSine(wavA, sampleRate: 24000, channels: 1, frequency: 440, segments: [(1.0, 0.5)])
+        var p = Project(); p.tracks = [Track(name: "ボイス")]
+        c.src = wavA.path; p.tracks[0].clips = [c]
+        let folder = tmp.appendingPathComponent("re")
+        let first = try StemExport.exportStems(project: p, to: folder)
+        XCTAssertEqual(first.count, 1)
+        let wavB = tmp.appendingPathComponent("rb.wav")
+        try AudioFixture.writeSine(wavB, sampleRate: 24000, channels: 1, frequency: 440, segments: [(1.0, 0.05)])
+        c.src = wavB.path; p.tracks[0].clips = [c]
+        let second = try StemExport.exportStems(project: p, to: folder)
+        XCTAssertEqual(second.count, 1)
+        XCTAssertLessThan(try AudioFixture.peak(second[0].file, from: 0.1, to: 0.9), 0.2, "新しい(静かな)内容に置き換わる")
+        let leftovers = try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { $0.contains(".part") }
+        XCTAssertTrue(leftovers.isEmpty, ".part が残らない: \(leftovers)")
+    }
 }
