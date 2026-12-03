@@ -13,11 +13,13 @@ final class FakeBackend: AudioBackend {
     var shuttleStarts: [(time: Double, rate: Double, keepPitch: Bool)] = []
     var pauses = 0
     var time: Double?
+    /// load と start の呼ばれる順序(競合テストで「読み込みが先・再生開始が後」を確かめるため)
+    var events: [String] = []
     var onConfigurationChange: (() -> Void)?
     var isRunning: Bool { running }
-    func load(url: URL) throws -> Double { loaded.append(url); return 10 }
+    func load(url: URL) throws -> Double { loaded.append(url); events.append("load"); return 10 }
     func unload() {}
-    func start(at t: Double) throws { starts.append(t); running = true }
+    func start(at t: Double) throws { starts.append(t); events.append("start"); running = true }
     func startShuttle(at t: Double, rate: Double, keepPitch: Bool) throws { shuttleStarts.append((t, rate, keepPitch)); running = true }
     func pause() { pauses += 1; running = false }
     func currentTime() -> Double? { time }
@@ -358,6 +360,13 @@ final class PlaybackTests: XCTestCase {
         // 編集後のミックス(2つ目)ができてから再生が始まっている
         XCTAssertTrue(c.isPlaying)
         XCTAssertEqual(b.loaded.count, 2, "編集後のミックスで始める(編集前のミックスで始めない)")
+        // 順序も見る: 2つ目の読み込みが、再生開始より前に起きている
+        let loadIndices = b.events.indices.filter { b.events[$0] == "load" }
+        if let firstStart = b.events.firstIndex(of: "start"), loadIndices.count >= 2 {
+            XCTAssertLessThan(loadIndices[1], firstStart, "編集後のミックスが読み込まれてから再生が始まる")
+        } else {
+            XCTFail("読み込み2回と再生開始が記録されているはず: \(b.events)")
+        }
     }
 
     // MARK: キー操作
