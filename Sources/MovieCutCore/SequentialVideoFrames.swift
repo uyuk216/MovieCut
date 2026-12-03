@@ -73,6 +73,7 @@ final class SequentialVideoFrames {
             var img: CGImage?
             VTCreateCGImageFromCVPixelBuffer(pb, options: nil, imageOut: &img)
             if let img = img {
+                let img = FrameColorSpace.normalized(img, sourceTaggedBT601: FrameColorSpace.bufferTaggedBT601(pb))   // 601 素材の色ずれ防止(M-1)
                 let kept = scale < 1 ? Self.downscaled(img, scale: scale) : img
                 return (kept, CMSampleBufferGetPresentationTimeStamp(sb).seconds)
             }

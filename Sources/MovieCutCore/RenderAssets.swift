@@ -502,6 +502,28 @@ public final class RenderAssets {
         return false
     }
 
+    /// 素材の色タグが BT.601 かどうか(形式記述の拡張から読む)。M-1 の付け替え判定用。
+    /// タグが両方とも無い素材は、デコーダがピクセルバッファへ付ける既定と揃えるため
+    /// 解像度で決める。既定の境界は実測で「長辺が 720 以上なら 709、それ未満は 601」
+    /// (720×480 や 854×480 も 709)。バッファ側の判定と食い違うと、書き出しと
+    /// プレビューで色がずれる(OpticalFlowTests の書き出し比較で実測)。
+    /// 寸法が取れないときは付け替えない側(false)に倒す。
+    static func assetTaggedBT601(_ asset: AVAsset) -> Bool {
+        guard let track = asset.tracks(withMediaType: .video).first else { return false }
+        var matrix: String?, primaries: String?
+        if let fd = track.formatDescriptions.first,
+           let ext = CMFormatDescriptionGetExtensions(fd as! CMFormatDescription) as? [String: Any] {
+            matrix = ext[kCVImageBufferYCbCrMatrixKey as String] as? String
+            primaries = ext[kCVImageBufferColorPrimariesKey as String] as? String
+        }
+        if matrix == nil && primaries == nil {
+            let size = track.naturalSize
+            guard size.width > 0, size.height > 0 else { return false }
+            return max(size.width, size.height) < 720
+        }
+        return FrameColorSpace.isBT601(matrix: matrix, primaries: primaries)
+    }
+
     /// AVAssetImageGenerator で任意時刻のフレームを取る(正確・低速)。
     func generatorFrame(path: String, time: Double, exact: Bool = false) -> CGImage? {
         lock.lock()
@@ -538,7 +560,9 @@ public final class RenderAssets {
         let first = firstFrameTime(path: path, asset: g.asset)
         if first > 0 { clamped = max(clamped, first + 0.001) }
         let t = CMTime(seconds: clamped, preferredTimescale: 600)
-        if let img = try? g.copyCGImage(at: t, actualTime: nil) { return img }
+        if let img = try? g.copyCGImage(at: t, actualTime: nil) {
+            return FrameColorSpace.normalized(img, sourceTaggedBT601: Self.assetTaggedBT601(g.asset))   // M-1
+        }
         // 「読めない」記録は映像トラック自体が無い(開けない)ときだけ。特定の時刻の失敗でファイル全体を
         // 記録すると、書き出しの順次読みまで止まって以後全コマが黒くなる
         if g.asset.tracks(withMediaType: .video).isEmpty {
