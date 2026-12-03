@@ -248,11 +248,10 @@ final class PlaybackController {
         // 鍵の計算(素材ファイルの更新日時を読む)は背景で行う。メインスレッドで同期的に読むと、
         // ファイルアクセスが止まったときに画面全体が固まる(BC2-03)。
         isPreparing = true
-        let p = model.project
         preparation = Task { [weak self] in
             guard let self else { return }
-            let key = await self.computeKey(for: p)
-            guard !Task.isCancelled else { self.isPreparing = false; self.preparation = nil; return }
+            // 計算中に編集が入っていないことが確認できた鍵で判定する(古い版の鍵で始めない)
+            guard let (p, key) = await self.freshKey() else { self.isPreparing = false; self.preparation = nil; return }
             if key == self.cacheKey || key == self.failedKey {
                 self.isPreparing = false
                 self.preparation = nil
@@ -265,9 +264,7 @@ final class PlaybackController {
             self.preparation = nil
             if self.model?.statusText == "音声を準備しています…" { self.model?.statusText = "" }
             // 待っている間に編集されていたら、その版の音で始める(鍵が合わなければ無音で始めるより作り直す)
-            guard let current = self.model?.project else { return }
-            let nowKey = await self.computeKey(for: current)
-            if nowKey == self.cacheKey || nowKey == self.failedKey { self.begin() }
+            if let (_, nowKey) = await self.freshKey(), nowKey == self.cacheKey || nowKey == self.failedKey { self.begin() }
         }
     }
 
@@ -506,6 +503,19 @@ final class PlaybackController {
         return await Task.detached(priority: .userInitiated) { maker(project) }.value
     }
 
+    /// 現在のプロジェクトの鍵を、計算中に編集が入っていないことを確認して返す。
+    /// 鍵の計算は背景で非同期に行うため、計算している間に編集が入ると、計算した鍵が
+    /// 今のプロジェクトと対応しなくなる。計算後にプロジェクトが変わっていないことを確認し、
+    /// 変わっていたら計算し直す(古い版の鍵・古い版のミックスで再生を始めないため)。
+    private func freshKey() async -> (project: Project, key: AudioCacheKey)? {
+        while !Task.isCancelled {
+            guard let current = model?.project else { return nil }
+            let key = await computeKey(for: current)
+            if model?.project == current { return (current, key) }
+        }
+        return nil
+    }
+
     private func scheduleRebuildIfNeeded() {
         guard armed, model != nil else { return }
         debounceTask?.cancel()
@@ -517,6 +527,8 @@ final class PlaybackController {
             // 鍵の計算(素材ファイルの更新日時を読む)は背景で。比較と世代の扱いは従来どおり
             let key = await self.computeKey(for: p)
             guard !Task.isCancelled else { return }
+            // 計算中にさらに編集が入っていたら、その編集側のタスクに任せる(古い版で作り直さない)
+            guard model.project == p else { return }
             if key == self.cacheKey || key == self.failedKey || key == self.buildingKey {
                 // キャッシュ済みの音に戻ったときは、作りかけの別のミックスが後から読み込まれないよう世代を進める
                 if key == self.cacheKey || key == self.failedKey { self.generation += 1 }

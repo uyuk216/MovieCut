@@ -326,6 +326,40 @@ final class PlaybackTests: XCTestCase {
         XCTAssertEqual(recorder.wasMainThread, false, "再生開始時の鍵の計算もメインスレッドで行わない(BC2-03)")
     }
 
+    /// 鍵の計算を最初の1回だけ止める門(精査で見つかった競合の再現用)。
+    private final class KeyGate: @unchecked Sendable {
+        let semaphore = DispatchSemaphore(value: 0)
+        private let lock = NSLock()
+        private var calls = 0
+        func run(_ p: Project) -> AudioCacheKey {
+            lock.lock(); calls += 1; let n = calls; lock.unlock()
+            if n == 1 { semaphore.wait() }
+            return AudioCacheKey.make(for: p, fileDate: { _ in nil })
+        }
+    }
+
+    /// 再生開始の鍵の計算中に編集が入ったら、編集前のミックスでは始めず、
+    /// 編集後のミックスができてから始める(精査の確定バグの回帰テスト)。
+    func testPlayDoesNotBeginWithStaleMixWhenEditedDuringKeyComputation() async {
+        let (m, c, b, _) = make()
+        // まずキャッシュ(編集前のミックス)を作る
+        c.warmUp()
+        for _ in 0..<100 where c.rebuildCount < 1 { try? await Task.sleep(nanoseconds: 20_000_000) }
+        XCTAssertEqual(b.loaded.count, 1)
+        // 鍵の計算を最初の1回だけ止められるようにしてから再生を押す
+        let gate = KeyGate()
+        c.keyMaker = { gate.run($0) }
+        c.play()
+        // 鍵の計算が止まっている間に編集する
+        try? await Task.sleep(nanoseconds: 100_000_000)
+        m.edit("消音") { $0.tracks[0].muted = true }
+        gate.semaphore.signal()
+        await c.preparation?.value
+        // 編集後のミックス(2つ目)ができてから再生が始まっている
+        XCTAssertTrue(c.isPlaying)
+        XCTAssertEqual(b.loaded.count, 2, "編集後のミックスで始める(編集前のミックスで始めない)")
+    }
+
     // MARK: キー操作
 
     func testKeyRouterIgnoresTextInputs() {
