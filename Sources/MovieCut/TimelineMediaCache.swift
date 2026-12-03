@@ -38,10 +38,12 @@ final class TimelineMediaCache {
     // MARK: キー
 
     /// 素材ファイルの更新日時(秒)。stat は 5 秒に 1 回だけ(描画のたびに呼ばれるので)。
+    /// 読み取りは FileStamp(stat)で行う。attributesOfItem は拡張属性まで読みに行って
+    /// 止まることがあり、描画(メインスレッド)を止めてしまうため(BC2-03)。
     func fileStamp(_ path: String) -> Double {
         let now = CACurrentMediaTime()
         if let c = mtimeCache[path], now - c.checked < 5 { return c.date }
-        let d = ((try? FileManager.default.attributesOfItem(atPath: path)[.modificationDate]) as? Date)?.timeIntervalSinceReferenceDate ?? -1
+        let d = FileStamp.modificationDate(ofPath: path)?.timeIntervalSinceReferenceDate ?? -1
         mtimeCache[path] = (d, now)
         return d
     }

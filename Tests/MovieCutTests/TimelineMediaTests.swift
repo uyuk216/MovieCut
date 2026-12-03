@@ -249,3 +249,29 @@ final class TimelineMediaCacheBoundTests: XCTestCase {
         XCTAssertGreaterThan(c.failedCount, 0)
     }
 }
+
+/// BC2-03: 更新日時の読み取り(FileStamp)は attributesOfItem と同じ値を返し、
+/// ファイルの差し替え(更新日時の変化)を検出できる。
+@MainActor
+final class FileStampTests: XCTestCase {
+    func testFileStampMatchesAttributesAndTracksReplacement() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("filestamp-\(UUID().uuidString).bin")
+        try Data("a".utf8).write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let d1 = Date(timeIntervalSince1970: 1_700_000_000)
+        try FileManager.default.setAttributes([.modificationDate: d1], ofItemAtPath: url.path)
+        let cache = TimelineMediaCache()
+        XCTAssertEqual(cache.fileStamp(url.path), d1.timeIntervalSinceReferenceDate, accuracy: 0.001)
+        XCTAssertEqual(FileStamp.modificationDate(ofPath: url.path)?.timeIntervalSince1970 ?? -1,
+                       ((try FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate]) as? Date)?.timeIntervalSince1970 ?? -2,
+                       accuracy: 0.001, "attributesOfItem と同じ値")
+        // 差し替え(更新日時が変わる)と、覚えを消せば新しい日時になる
+        let d2 = Date(timeIntervalSince1970: 1_700_000_100)
+        try FileManager.default.setAttributes([.modificationDate: d2], ofItemAtPath: url.path)
+        cache.removeAll()
+        XCTAssertEqual(cache.fileStamp(url.path), d2.timeIntervalSinceReferenceDate, accuracy: 0.001)
+        // 無いファイルは -1
+        XCTAssertEqual(cache.fileStamp("/nonexistent/x.bin"), -1)
+        XCTAssertNil(FileStamp.modificationDate(ofPath: "/nonexistent/x.bin"))
+    }
+}
