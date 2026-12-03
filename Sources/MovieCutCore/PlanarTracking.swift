@@ -79,11 +79,16 @@ public enum PlanarTracking {
                     if isPlausible(q, previous: current) { accepted = q }
                 }
                 let ok = gate.evaluate(index: k, rect: accepted.map { _ in CGRect(x: 0, y: 0, width: 1, height: 1) }, confidence: accepted == nil ? 0 : 1)
-                if ok, let q = accepted { current = q; quads.append(q) } else { quads.append(nil) }
+                if ok, let q = accepted {
+                    current = q; quads.append(q)
+                    // 採用したコマだけを次の計測基準にする(BC4-03)。棄却したコマを基準にすると、
+                    // 次の移動量が「棄てたコマ→次コマ」で測られて棄却区間の動きが欠落し、遅れが残る。
+                    prevImage = img
+                } else { quads.append(nil) }
             } else {
                 quads.append(current)
+                prevImage = img
             }
-            prevImage = img
             progress?(Double(k + 1) / Double(n))
             if gate.isLost { break }
         }
