@@ -177,6 +177,40 @@ final class BroadcastSubtitleTests: XCTestCase {
         XCTAssertEqual(EBUSTLExporter.parse(data), [cue(0, 10, long)])
     }
 
+    /// BC3-01 回帰: 途中にコメントブロック(CF=1)がある EBU-STL で、前後の字幕が結合しない。
+    /// コメントの EBN=0xFF は読み飛ばされるため、字幕番号(SN)の変化でも区切る。
+    func testSTLCommentBlockDoesNotMergeSubtitles() throws {
+        func tti(sn: Int, ebn: UInt8, cf: UInt8, start: (UInt8, UInt8, UInt8, UInt8), end: (UInt8, UInt8, UInt8, UInt8), text: String) -> [UInt8] {
+            var b = [UInt8](repeating: 0x8F, count: 128)
+            b[1] = UInt8(sn & 0xFF); b[2] = UInt8((sn >> 8) & 0xFF)
+            b[3] = ebn
+            b[5] = start.0; b[6] = start.1; b[7] = start.2; b[8] = start.3
+            b[9] = end.0; b[10] = end.1; b[11] = end.2; b[12] = end.3
+            b[15] = cf
+            for (i, ch) in text.utf8.enumerated() { b[16 + i] = ch }
+            return b
+        }
+        var gsi = [UInt8](repeating: 0, count: 1024)
+        for (i, ch) in "STL25.01".utf8.enumerated() { gsi[3 + i] = ch }
+        let a = tti(sn: 0, ebn: 0, cf: 0, start: (0, 0, 1, 0), end: (0, 0, 2, 0), text: "AAAA")
+        let comment = tti(sn: 0, ebn: 0xFF, cf: 1, start: (0, 0, 2, 0), end: (0, 0, 2, 0), text: "COMMENT")
+        let b = tti(sn: 1, ebn: 0xFF, cf: 0, start: (0, 0, 3, 0), end: (0, 0, 4, 0), text: "BBBB")
+        let cues = try XCTUnwrap(EBUSTLExporter.parse(Data(gsi + a + comment + b)))
+        XCTAssertEqual(cues.map(\.text), ["AAAA", "BBBB"], "コメント前後の字幕が結合しない")
+        XCTAssertEqual(cues.first?.start, 1)
+        XCTAssertEqual(cues.last?.start, 3)
+        // 同じ SN の継続ブロック(EBN の並び)は従来どおり結合する
+        let a1 = tti(sn: 5, ebn: 0, cf: 0, start: (0, 0, 1, 0), end: (0, 0, 2, 0), text: "AA")
+        let a2 = tti(sn: 5, ebn: 0xFF, cf: 0, start: (0, 0, 1, 0), end: (0, 0, 2, 0), text: "AA")
+        let merged = try XCTUnwrap(EBUSTLExporter.parse(Data(gsi + a1 + a2)))
+        XCTAssertEqual(merged.map(\.text), ["AAAA"], "同じ字幕の継続は結合する")
+        // SN の上位バイトも見る: SN=0 の次に SN=256(下位バイトは同じ 0)が来たら別字幕
+        let hi1 = tti(sn: 0, ebn: 0, cf: 0, start: (0, 0, 1, 0), end: (0, 0, 2, 0), text: "AAAA")
+        let hi2 = tti(sn: 256, ebn: 0xFF, cf: 0, start: (0, 0, 3, 0), end: (0, 0, 4, 0), text: "BBBB")
+        let hiCues = try XCTUnwrap(EBUSTLExporter.parse(Data(gsi + hi1 + hi2)))
+        XCTAssertEqual(hiCues.map(\.text), ["AAAA", "BBBB"], "SN の上位バイトの変化でも区切る")
+    }
+
     func testSTLParseRejectsNonSTL() {
         XCTAssertNil(EBUSTLExporter.parse(Data()))
         XCTAssertNil(EBUSTLExporter.parse(Data(repeating: 0, count: 1024)))
