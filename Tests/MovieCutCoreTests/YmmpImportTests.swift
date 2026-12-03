@@ -150,6 +150,24 @@ final class YmmpImportTests: XCTestCase {
 
     // MARK: エラー(部分変換でごまかさない)
 
+    /// BC4-08 回帰: 細工した .ymmp の巨大な Length が sanitizeLoaded で丸められる。
+    /// 旧実装は YmmpImport だけ出口の整えを通しておらず、巨大値がそのまま Project に入った
+    /// (他の取り込み FCPXML／Prproj／OTIO は全て通している)。
+    func testHugeLengthIsSanitizedOnImport() throws {
+        let json = """
+        {"SelectedTimelineIndex": 0, "Timelines": [{"Name": "t",
+          "VideoInfo": {"FPS": 60, "Width": 1920, "Height": 1080, "Hz": 48000},
+          "Items": [{"$type": "YukkuriMovieMaker.Project.Items.VoiceItem, YukkuriMovieMaker",
+                     "Frame": 0, "Length": 60000000000, "Layer": 0,
+                     "Serif": "テスト", "Hatsuon": "テスト"}]}]}
+        """
+        let out = try YmmpImporter.convert(data: Data(json.utf8))
+        let clip = try XCTUnwrap(out.project.allClips.first)
+        XCTAssertLessThanOrEqual(clip.duration, InputLimits.maxSeconds,
+                                 "巨大な長さが上限へ丸められる: \(clip.duration)")
+        XCTAssertGreaterThan(clip.duration, 0)
+    }
+
     func testErrors() {
         XCTAssertThrowsError(try YmmpImporter.convert(data: Data("not json".utf8))) {
             XCTAssertEqual($0 as? YmmpImporter.Failure, .notJSON)

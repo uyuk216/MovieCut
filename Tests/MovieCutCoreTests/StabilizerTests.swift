@@ -408,4 +408,63 @@ final class StabilizerCacheKeyRampTests: XCTestCase {
         XCTAssertEqual(a.effectiveSpeed, b.effectiveSpeed, accuracy: 1e-9, "平均速度は同じ")
         XCTAssertNotEqual(a.stabilizeCacheKey(src: "s"), b.stabilizeCacheKey(src: "s"), "形が違えば鍵も違う")
     }
+
+    // MARK: BC4-04／BC4-05(修正ラインB)
+
+    /// BC4-04 回帰: 手ぶれ補正のキャッシュ鍵に素材の版(更新日時・サイズ)が入る。
+    /// 同じパスの素材を差し替えると鍵が変わり、旧素材の補正量が使い回されない。
+    func testStabilizeCacheKeyChangesWithSourceStamp() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("bc404-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let src = dir.appendingPathComponent("clip.mp4")
+        try Data(count: 100).write(to: src)
+        var c = Clip(); c.type = .video; c.src = src.path; c.duration = 2
+        let key1 = c.stabilizeCacheKey(src: src.path)
+        XCTAssertEqual(c.stabilizeCacheKey(src: src.path), key1, "同じ素材では鍵は安定する")
+        // 素材を差し替える(サイズと更新日時を変える)
+        try Data(count: 200).write(to: src)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_700_000_000)], ofItemAtPath: src.path)
+        let key2 = c.stabilizeCacheKey(src: src.path)
+        XCTAssertNotEqual(key1, key2, "素材の差し替えで鍵が変わる")
+        // サイズだけ変えても鍵が変わる(更新日時は key2 と同じに戻す)
+        try Data(count: 300).write(to: src)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_700_000_000)], ofItemAtPath: src.path)
+        let key3 = c.stabilizeCacheKey(src: src.path)
+        XCTAssertNotEqual(key2, key3, "サイズだけの変更でも鍵が変わる")
+        // 更新日時だけ変えても鍵が変わる
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_700_000_100)], ofItemAtPath: src.path)
+        XCTAssertNotEqual(key3, c.stabilizeCacheKey(src: src.path), "更新日時だけの変更でも鍵が変わる")
+    }
+
+    /// BC4-05 回帰: lazyValue の解析失敗が恒久化されず、間隔を過ぎれば再試行される。
+    /// ただし間隔内は再解析しない(解析できない素材を描くたびに解析し直さない設計は維持)。
+    func testLazyValueRetriesAfterFailureInterval() {
+        let cache = StabilizationCache()
+        // まず大きな間隔で「間隔内は再解析しない」を確かめる(短い間隔だと、検証までの
+        // 遅延で間隔を過ぎてしまうタイミング依存になるため。精査の指摘で変更)
+        cache.failureRetryInterval = 5
+        var builds = 0
+        let buildsLock = NSLock()
+        func buildCount() -> Int { buildsLock.lock(); defer { buildsLock.unlock() }; return builds }
+        func countingBuild(_ v: Stabilization?) -> () -> Stabilization? {
+            { buildsLock.lock(); builds += 1; buildsLock.unlock(); return v }
+        }
+        // 1回目: 失敗(nil)が記録される
+        let done1 = expectation(description: "first build")
+        _ = cache.lazyValue(key: "k", build: countingBuild(nil), onReady: { done1.fulfill() })
+        wait(for: [done1], timeout: 5)
+        // 間隔内: 再試行しない
+        _ = cache.lazyValue(key: "k", build: countingBuild(nil), onReady: nil)
+        XCTAssertEqual(buildCount(), 1, "間隔内は再解析しない")
+        // 間隔を短くして過ぎたことにすると、再試行される
+        cache.failureRetryInterval = 0.05
+        Thread.sleep(forTimeInterval: 0.15)
+        let dummy = Stabilization(step: 0.1, dx: [0], dy: [0], zoom: 1)
+        let done2 = expectation(description: "retry build")
+        _ = cache.lazyValue(key: "k", build: countingBuild(dummy), onReady: { done2.fulfill() })
+        wait(for: [done2], timeout: 5)
+        XCTAssertEqual(buildCount(), 2, "間隔を過ぎたら再試行する")
+        XCTAssertEqual(cache.lazyValue(key: "k", build: countingBuild(nil), onReady: nil), dummy, "成功した値が返る")
+    }
 }

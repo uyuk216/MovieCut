@@ -189,6 +189,9 @@ public enum ImageSequenceExporter {
         let p = plan(project: project, range: range, base: base, format: format)
         guard p.frames > 0 else { throw ExportError.emptyProject }
         guard project.width > 0, project.height > 0 else { throw ExportError.noOutputSize(width: project.width, height: project.height) }
+        // 素材が見つからない区間が真っ黒のまま書かれないよう、開始前に検出する(B-1)
+        let missingSeq = MissingMediaPlaceholder.missingFileNames(in: project, from: range?.start ?? 0, to: range?.end ?? project.endTime)
+        guard missingSeq.isEmpty else { throw ExportError.missingMedia(missingSeq) }
         do { try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true) }
         catch { throw ExportError.cannotCreateWriter(error) }
         let rate = project.frameRate
@@ -203,13 +206,15 @@ public enum ImageSequenceExporter {
             for i in 0..<p.frames {
                 if isCancelled() { cleanup(); throw CancellationError() }
                 let name = ImageSequenceNaming.fileName(base: base, index: i + 1, digits: p.digits, format: format)
+                // 書き込む前に記録する(BC4-11)。writeImage は最終名へ直接書くため、書き込みに
+                // 失敗したコマの途中ファイルが written 未登録だと cleanup で消し残る。
+                written.append(name)
                 do {
                     try autoreleasepool {
                         guard let img = renderer.renderImage(t: t0 + rate.time(ofFrame: i)) else { throw ExportError.pixelBufferFailed(-1) }
                         try StillExporter.writeImage(img, format: format, to: directory.appendingPathComponent(name))
                     }
                 } catch { cleanup(); throw error }
-                written.append(name)
                 let v = Double(i + 1) / Double(p.frames)
                 if v - last >= 0.001 || i + 1 == p.frames { last = v; progress?(v) }
             }

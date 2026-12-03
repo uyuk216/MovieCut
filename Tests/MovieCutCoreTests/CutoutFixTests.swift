@@ -58,7 +58,11 @@ final class CutoutFixTests: XCTestCase {
                        "同じ作業解像度なら反復回数は同じ(プレビューと書き出しで仕上がりが揃う)")
     }
 
-    /// 1920×1080 で画面の半分ほどが穴。上限なし(nil)でも作業量は上限つきなので数秒以内に終わる。
+    /// 1920×1080 で画面の半分ほどが穴。上限なし(nil)でも作業量は上限つきなので終わる。
+    /// 時間の上限は「固まらない・フル解像度で埋め戻す退行をしない」ための番人であり、
+    /// 性能の仕様ではない。単独実行では約4秒だが、全体テストの並行負荷では実時間が
+    /// 大きく伸びるため、余裕を持たせている(ライン6の監査を受けた調整)。
+    /// 上限なしで埋めると作業量は桁違い(長辺比で反復増+面積比)になり、この上限でも検出できる。
     func testLargeImageWithBigHoleFinishesInBoundedTime() throws {
         let ext = CGRect(x: 0, y: 0, width: 1920, height: 1080)
         let img = CIImage(color: CIColor(red: 0.2, green: 0.4, blue: 0.8)).cropped(to: ext)
@@ -66,7 +70,7 @@ final class CutoutFixTests: XCTestCase {
         let t0 = Date()
         let out = Inpainting.apply(img, holeMask: mask, maxSide: nil)
         let px = try pixels(out, CGRect(x: 900, y: 500, width: 4, height: 4))
-        XCTAssertLessThan(Date().timeIntervalSince(t0), 5, "フル解像度で埋めない(作業量は入力の大きさに比例しない)")
+        XCTAssertLessThan(Date().timeIntervalSince(t0), 20, "フル解像度で埋めない(作業量は入力の大きさに比例しない)")
         XCTAssertEqual(Int(px[0]), 51, accuracy: 6); XCTAssertEqual(Int(px[2]), 204, accuracy: 6)
     }
 

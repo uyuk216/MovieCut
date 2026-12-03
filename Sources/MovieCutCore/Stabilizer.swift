@@ -258,7 +258,13 @@ public final class StabilizationCache: @unchecked Sendable {
     private let lock = NSLock()
     private var store: [String: Stabilization] = [:]
     private var inFlight: Set<String> = []
-    private var failed: Set<String> = []
+    /// 解析に失敗した鍵とその時刻。一定時間は再解析しない(解析できない素材を描くたびに
+    /// 解析し直さないため)が、時間がたてば再試行する。一時的な読み取り失敗を
+    /// 恒久化しないため(BC4-05)。
+    private var failedAt: [String: Date] = [:]
+
+    /// 失敗した鍵を再試行するまでの間隔(秒)。
+    var failureRetryInterval: TimeInterval = 30
 
     public init() {}
 
@@ -281,7 +287,11 @@ public final class StabilizationCache: @unchecked Sendable {
     public func lazyValue(key: String, build: @escaping () -> Stabilization?, onReady: (() -> Void)?) -> Stabilization? {
         lock.lock()
         if let v = store[key] { lock.unlock(); return v }
-        if failed.contains(key) || inFlight.contains(key) { lock.unlock(); return nil }
+        if let t = failedAt[key] {
+            if Date().timeIntervalSince(t) < failureRetryInterval { lock.unlock(); return nil }
+            failedAt[key] = nil   // 間隔を過ぎたら再試行する
+        }
+        if inFlight.contains(key) { lock.unlock(); return nil }
         inFlight.insert(key)
         lock.unlock()
         DispatchQueue.global(qos: .utility).async { [self] in
@@ -292,7 +302,7 @@ public final class StabilizationCache: @unchecked Sendable {
                 if store.count >= Self.capacity { store.removeAll(keepingCapacity: true) }
                 store[key] = v
             } else {
-                failed.insert(key)   // 解析できない素材は、描くたびに解析し直さない
+                failedAt[key] = Date()   // 解析できない素材は、描くたびに解析し直さない(再試行は間隔を空ける)
             }
             lock.unlock()
             onReady?()
@@ -301,7 +311,7 @@ public final class StabilizationCache: @unchecked Sendable {
     }
 
     public var count: Int { lock.lock(); defer { lock.unlock() }; return store.count }
-    public func clear() { lock.lock(); store.removeAll(); failed.removeAll(); lock.unlock() }
+    public func clear() { lock.lock(); store.removeAll(); failedAt.removeAll(); lock.unlock() }
 }
 
 // MARK: - クリップ側
@@ -352,6 +362,12 @@ public extension Clip {
     func stabilizeCacheKey(src: String) -> String {
         // 平均速度が同じでも、ランプの形が違えば解析するコマが違う。点列そのものを鍵に含める
         let ramp = (speedRamp ?? []).map { "\($0.t):\($0.v)" }.joined(separator: ",")
-        return "\(id)|\(src)|\(offset)|\(duration)|\(effectiveSpeed)|\(effectiveReverse)|\(hasTimeRemap)|\(stabilizeStrength)|ramp:\(ramp)" + (stabilizeRollOn ? "|roll" : "")
+        // 素材の版(更新日時・サイズ)も鍵に入れる(BC4-04)。同じパスの素材を差し替えると
+        // 旧素材の補正量が再利用されてしまうため。顔検出側の sourceStamp(全体精査 A10-B3)と同じ形式。
+        let stamp: String = {
+            guard let st = MediaFingerprintCache.fileStamp(atPath: src), let m = st.modified else { return "" }
+            return "\(Int(m.timeIntervalSince1970 * 1000)):\(st.size)"
+        }()
+        return "\(id)|\(src)|\(offset)|\(duration)|\(effectiveSpeed)|\(effectiveReverse)|\(hasTimeRemap)|\(stabilizeStrength)|ramp:\(ramp)" + (stabilizeRollOn ? "|roll" : "") + "|stamp:\(stamp)"
     }
 }

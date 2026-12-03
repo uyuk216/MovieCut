@@ -181,6 +181,8 @@ public enum ClipEditing {
         if let om = clip.objectMask { clip.objectMask = om.shiftedByHead(d) }
         if let tr = clip.tracking { clip.tracking = tr.shiftedByHead(d) }
         if let pc = clip.pseudoCamera { clip.pseudoCamera = pc.shiftedByHead(d) }
+        if let pt = clip.planarTrack { clip.planarTrack = pt.shiftedByHead(d) }
+        if let st = clip.screenText { clip.screenText = st.shiftedByHead(d) }
         p.tracks[loc.track].clips[loc.index] = clip
         let guides = [sp].compactMap { $0 }.filter { abs($0 - clip.start) < 1e-9 }
         return Result(project: p, guides: guides)
@@ -246,6 +248,17 @@ public enum ClipEditing {
             let parts = pc.split(at: cut)
             left.pseudoCamera = parts.left
             right.pseudoCamera = parts.right
+        }
+        // 平面トラッキングと画面内文字も頭基準の時刻を持つので同じく振り分ける(BC4-01／BC4-02)
+        if let pt = clip.planarTrack {
+            let parts = pt.split(at: cut)
+            left.planarTrack = parts.left
+            right.planarTrack = parts.right
+        }
+        if let st = clip.screenText {
+            let parts = st.split(at: cut)
+            left.screenText = parts.left
+            right.screenText = parts.right
         }
         return (left, right)
     }

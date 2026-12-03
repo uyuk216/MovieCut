@@ -97,6 +97,9 @@ public enum PngWavExporter {
         let p = plan(project: project, range: range, options: options)
         guard p.frameCount > 0 else { throw ExportError.emptyProject }
         guard project.width > 0, project.height > 0 else { throw ExportError.noOutputSize(width: project.width, height: project.height) }
+        // 素材が見つからない区間が真っ黒のまま書かれないよう、開始前に検出する(B-1)
+        let missingPng = MissingMediaPlaceholder.missingFileNames(in: project, from: range?.start ?? 0, to: range?.end ?? project.endTime)
+        guard missingPng.isEmpty else { throw ExportError.missingMedia(missingPng) }
         do { try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true) }
         catch { throw ExportError.cannotCreateWriter(error) }
         let rate = project.frameRate
@@ -124,11 +127,12 @@ public enum PngWavExporter {
                 for i in 0..<p.frameCount {
                     if isCancelled() { throw CancellationError() }
                     let name = fileName(base: options.base, index: i + 1, digits: p.digits)
+                    // 書き込む前に記録する(BC4-11、ImageSequenceExporter と同じ理由)
+                    written.append(name)
                     try autoreleasepool {
                         guard let img = renderer.renderImage(t: t0 + rate.time(ofFrame: i)) else { throw ExportError.pixelBufferFailed(-1) }
                         try StillExporter.writeImage(img, format: .png, to: directory.appendingPathComponent(name))
                     }
-                    written.append(name)
                     let v = Double(i + 1) / Double(p.frameCount) * 0.9
                     if v - last >= 0.001 || i + 1 == p.frameCount { last = v; progress?(v) }
                 }

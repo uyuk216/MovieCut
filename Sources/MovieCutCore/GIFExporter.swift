@@ -88,6 +88,9 @@ public enum GIFExporter {
         let p = plan(project: project, range: range, options: options)
         guard p.frames > 0 else { throw ExportError.emptyProject }
         guard p.width > 0, p.height > 0 else { throw ExportError.noOutputSize(width: project.width, height: project.height) }
+        // 素材が見つからない区間が黒のまま書かれないよう、開始前に検出する(B-1)
+        let missing = MissingMediaPlaceholder.missingFileNames(in: project, from: range?.start ?? 0, to: range?.end ?? project.endTime)
+        guard missing.isEmpty else { throw ExportError.missingMedia(missing) }
         let t0 = range?.start ?? 0
         let fps = options.fps
         let part = url.deletingLastPathComponent().appendingPathComponent(".moviecut-\(UUID().uuidString).gif.part")

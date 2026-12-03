@@ -86,6 +86,31 @@ final class AudioUnitHostTests: XCTestCase {
         XCTAssertNil(bypass.effectParamSpec())
     }
 
+    /// BC4-07 回帰: minValue > maxValue の記述子で検証自体が落ちない(旧実装は
+    /// ClosedRange の生成でトラップし、「範囲が潰れている」の報告に到達できなかった)。
+    func testParameterDescriptorValidationHandlesInvertedRange() {
+        let p = AUParameterDescriptor(id: 9, title: "Inverted", minValue: 10, maxValue: 0, defaultValue: 5)
+        let issues = [p].auValidationIssues()
+        XCTAssertEqual(issues.count, 1, "報告は「範囲が潰れている」の1件だけ: \(issues)")
+        XCTAssertTrue(issues[0].contains("範囲が潰れている"))
+    }
+
+    /// BC4-07 回帰: 範囲端が有限でない記述子でも落ちず、潰れた範囲として報告される。
+    func testParameterDescriptorValidationHandlesNonFiniteRange() {
+        let p = AUParameterDescriptor(id: 10, title: "NaNRange", minValue: .nan, maxValue: 1, defaultValue: 0.5)
+        let issues = [p].auValidationIssues()
+        XCTAssertEqual(issues.count, 1, "報告は「範囲が潰れている」の1件だけ: \(issues)")
+        XCTAssertTrue(issues[0].contains("範囲が潰れている"))
+    }
+
+    /// BC4-07: 正常な範囲で既定値が外れている場合は、従来どおり「既定値が範囲外」が出る。
+    func testParameterDescriptorValidationStillFindsOutOfRangeDefault() {
+        let p = AUParameterDescriptor(id: 11, title: "Out", minValue: 0, maxValue: 1, defaultValue: 2)
+        let issues = [p].auValidationIssues()
+        XCTAssertEqual(issues.count, 1)
+        XCTAssertTrue(issues[0].contains("既定値が範囲外"))
+    }
+
     func testParameterDescriptorValidationFindsDuplicates() {
         let a = AUParameterDescriptor(id: 1, title: "A", minValue: 0, maxValue: 1, defaultValue: 0.5)
         let b = AUParameterDescriptor(id: 1, title: "B", minValue: 0, maxValue: 1, defaultValue: 0.5)

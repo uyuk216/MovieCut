@@ -50,10 +50,29 @@ public enum SubtitleEmbed {
     /// 本文をサイドカーと同じ作法で整え、重なりは前の件の終わりを次の開始に詰めて解消する。
     /// ルビは mov_text の平文には載せない(親文字だけ)。範囲の外・空の件は出さない。開始順。
     public static func cues(from project: Project, range: ExportRange?) -> [SubtitleCue] {
+        cuesWithReport(from: project, range: range).cues
+    }
+
+    /// 切り詰め・除外が起きたときの開示文(件数は別々に数える)。起きていなければ nil。
+    public static func trimDisclosure(shortened: Int, dropped: Int) -> String? {
+        guard shortened > 0 || dropped > 0 else { return nil }
+        var parts: [String] = []
+        if shortened > 0 { parts.append("\(shortened) 件を短くし") }
+        if dropped > 0 { parts.append("\(dropped) 件を省き") }
+        return "字幕の重なりを解消するため、" + parts.joined(separator: "、") + "ました"
+    }
+
+    /// `cues(from:range:)` の結果に加え、重なりの解消で短くなった件数と、短くなりすぎて
+    /// 落ちた件数を返す(ライン8 M-4: 黙って切り詰めず、書き出し側で開示するため)。
+    /// 範囲の端での切り詰めは数えない(通常の範囲指定どおりの扱いのため)。
+    public static func cuesWithReport(from project: Project, range: ExportRange?)
+        -> (cues: [SubtitleCue], shortened: Int, dropped: Int) {
         let offset = -(range?.start ?? 0)
         let limit = range?.duration ?? project.endTime
-        guard limit > 0 else { return [] }
+        guard limit > 0 else { return ([], 0, 0) }
         var out: [SubtitleCue] = []
+        var shortened = 0
+        var dropped = 0
         for raw in SubtitleFile.cues(from: project) {
             let text = SubtitleFile.cleanBody(raw.text)
             guard !text.isEmpty else { continue }
@@ -66,13 +85,14 @@ public enum SubtitleEmbed {
             while let last = out.last, last.end > s {
                 var prev = last
                 prev.end = s
-                if prev.end - prev.start >= minDuration { out[out.count - 1] = prev; break }
+                if prev.end - prev.start >= minDuration { out[out.count - 1] = prev; shortened += 1; break }
                 out.removeLast()
+                dropped += 1
             }
-            if let last = out.last, last.end > s { continue }
+            if let last = out.last, last.end > s { dropped += 1; continue }
             out.append(SubtitleCue(start: s, end: e, text: text))
         }
-        return out
+        return (out, shortened, dropped)
     }
 
     /// トラックへ渡すサンプルの並び: 件の後に、隙間(次の件の開始まで。最後の件はトラックの終わりまで)を

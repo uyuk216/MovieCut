@@ -18,6 +18,7 @@ public enum ExportError: LocalizedError {
     case writerFailed(Error?)
     case noAudio
     case invalidSize(String)
+    case missingMedia([String])
 
     public var errorDescription: String? {
         func tail(_ e: Error?) -> String { e.map { "(\($0.localizedDescription))" } ?? "" }
@@ -33,6 +34,11 @@ public enum ExportError: LocalizedError {
         case .audioReadFailed(let e): return "ミックスした音声を読み込めませんでした" + tail(e)
         case .writerFailed(let e): return "書き出しに失敗しました" + tail(e)
         case .invalidSize(let m): return m
+        case .missingMedia(let names):
+            let shown = names.prefix(5).joined(separator: ", ")
+            return names.count > 5
+                ? "素材が見つからないため書き出しを中止しました: \(shown) ほか \(names.count - 5) 件"
+                : "素材が見つからないため書き出しを中止しました: \(shown)"
         case .noAudio: return "音声がありません(音声・ボイス・動画の音が 1 つも無いので、音声だけの書き出しはできません)"
         }
     }
@@ -151,6 +157,11 @@ public final class Exporter {
         let N = totalFrames
         let t0 = range?.start ?? 0
         guard N > 0 else { throw ExportError.emptyProject }
+        // 素材が見つからないクリップがあるまま書き出すと、その区間が真っ黒なのに
+        // 「成功」になってしまう(ライン8 B-1)。書き出す範囲にかかる分だけ、開始前に
+        // 検出して失敗にする(プレビューでは札が出るが、書き出しには札は入らない)。
+        let missing = MissingMediaPlaceholder.missingFileNames(in: project, from: t0, to: t0 + Double(N) / fpsValue)
+        guard missing.isEmpty else { throw ExportError.missingMedia(missing) }
         let plan = self.plan
         if let msg = plan.error { throw ExportError.invalidSize(msg) }
         let (ew, eh) = (plan.width, plan.height)
@@ -215,7 +226,19 @@ public final class Exporter {
         try? FileManager.default.removeItem(at: url)
         // writer を作った後のどの失敗(canAdd・音声読み込み・startWriting など)でも一時ファイルだけは残さない。
         // 成功時は AtomicReplace で移動済みなので何もしない(最終の出力先には触らない)
-        defer { try? FileManager.default.removeItem(at: url) }
+        // あわせて、shouldOptimizeForNetworkUse の書き出しで AVAssetWriter が一時ファイルの隣に
+        // 残す「<一時ファイル名>.sb-…」の隠しファイルも消す(実測で確認。ライン8 M-2)。
+        // 一時ファイル名には UUID が入っているため、他の書き出しのものには一致しない。
+        let partName = url.lastPathComponent
+        let partDir = url.deletingLastPathComponent()
+        defer {
+            try? FileManager.default.removeItem(at: url)
+            if let names = try? FileManager.default.contentsOfDirectory(atPath: partDir.path) {
+                for name in names where name.hasPrefix(partName + ".sb-") {
+                    try? FileManager.default.removeItem(at: partDir.appendingPathComponent(name))
+                }
+            }
+        }
         nonisolated(unsafe) let writer: AVAssetWriter
         let isProRes = plan.isProRes
         do { writer = try AVAssetWriter(outputURL: url, fileType: plan.container == .mov ? .mov : .mp4) }
@@ -223,9 +246,17 @@ public final class Exporter {
         if !isProRes { writer.shouldOptimizeForNetworkUse = true }
 
         // 字幕の埋め込み(選んだときだけ・MP4 のときだけ・載せる字幕があるときだけ。それ以外は従来どおり)
-        let embedSamples: [SubtitleCue] = subtitleEmbed.enabled && !isProRes && plan.container == .mp4
-            ? SubtitleEmbed.samples(from: SubtitleEmbed.cues(from: project, range: range), trackDuration: range?.duration ?? project.endTime)
-            : []
+        // 重なりの解消で字幕が短くなった・落ちたときは、黙らず件数を知らせる(M-4)
+        let embedSamples: [SubtitleCue]
+        if subtitleEmbed.enabled && !isProRes && plan.container == .mp4 {
+            let report = SubtitleEmbed.cuesWithReport(from: project, range: range)
+            if let msg = SubtitleEmbed.trimDisclosure(shortened: report.shortened, dropped: report.dropped) {
+                FileHandle.standardError.write(Data((msg + "\n").utf8))
+            }
+            embedSamples = SubtitleEmbed.samples(from: report.cues, trackDuration: range?.duration ?? project.endTime)
+        } else {
+            embedSamples = []
+        }
 
         // 映像入力
         let isHEVC = plan.codec == "hevc"

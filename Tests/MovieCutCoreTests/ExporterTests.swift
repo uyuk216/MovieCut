@@ -64,6 +64,57 @@ final class ExporterTests: XCTestCase {
         XCTAssertEqual(i.total, 2.0, accuracy: 0.05)
     }
 
+    /// M-2 回帰(ライン8): 書き出し後に、書き出し先へ隠し一時ファイル(.sb-…)が残らない。
+    /// shouldOptimizeForNetworkUse の書き出しで AVAssetWriter が残していたもの。
+    func testExportLeavesNoTempFilesBehind() async throws {
+        let p = try twoSecondProject()
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("m2-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let out = dir.appendingPathComponent("movie.mp4")
+        try await Exporter(project: p, assets: RenderAssets()).export(to: out, progress: nil)
+        let names = try FileManager.default.contentsOfDirectory(atPath: dir.path)
+        XCTAssertEqual(names, ["movie.mp4"], "書き出し先に残るのは完成品だけ: \(names)")
+    }
+
+    /// B-1 回帰(ライン8): 素材が見つからないプロジェクトの書き出しは、真っ黒なまま
+    /// 「成功」せず、開始前に失敗する。出力ファイルも作られない。
+    func testExportFailsWhenMediaIsMissing() async throws {
+        var p = Project.new()
+        p.width = 320; p.height = 180; p.fps = 30
+        var c = Clip(); c.type = .video; c.src = "/nonexistent/gone.mp4"; c.start = 0; c.duration = 2
+        p.tracks[0].clips.append(c)
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("b1-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let out = dir.appendingPathComponent("movie.mp4")
+        do {
+            try await Exporter(project: p, assets: RenderAssets()).export(to: out, progress: nil)
+            XCTFail("素材が無ければ失敗するはず")
+        } catch let e as ExportError {
+            guard case .missingMedia(let names) = e else { return XCTFail("missingMedia のはず: \(e)") }
+            XCTAssertEqual(names, ["gone.mp4"])
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: out.path), "出力ファイルは作られない")
+    }
+
+    /// M-2 補足(精査の要確認): キャンセル経路でも .part／.sb- が残らない。
+    /// キャンセルが書き込み中に間に合っても、最後まで書けてしまっても、どちらでも
+    /// 書き出し先に一時ファイルが無いことだけを見る(成否は問わない)。
+    func testCancelledExportLeavesNoTempFilesBehind() async throws {
+        let p = try twoSecondProject()
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("m2c-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let out = dir.appendingPathComponent("movie.mp4")
+        let task = Task { try await Exporter(project: p, assets: RenderAssets()).export(to: out, progress: nil) }
+        try await Task.sleep(nanoseconds: 100_000_000)
+        task.cancel()
+        _ = await task.result
+        let names = try FileManager.default.contentsOfDirectory(atPath: dir.path)
+        XCTAssertTrue(names.allSatisfy { !$0.contains(".sb-") && !$0.contains(".part.") }, "一時ファイルが残らない: \(names)")
+    }
+
     func testExportHEVCUsesHvc1() async throws {
         let p = try twoSecondProject(codec: "hevc")
         let out = tmp.appendingPathComponent("h.mp4")
