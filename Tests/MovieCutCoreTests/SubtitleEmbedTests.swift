@@ -88,6 +88,48 @@ final class SubtitleEmbedTests: XCTestCase {
         XCTAssertEqual(cues[1].end, 3.0, accuracy: 1e-9)
     }
 
+    /// M-4 回帰(ライン8): 重なりの解消で短くなった件数と落ちた件数が開示される。
+    /// ライン8の実測例(0.5–2.0／1.0–3.0／2.25–3.5 → 0.5–1.0／1.0–2.25／2.25–3.5)で検証する。
+    func testCuesWithReportCountsShortenedCues() {
+        var p = Project.new()
+        var layer = Track(name: SubtitleFile.layerName)
+        var c1 = Clip(); c1.type = .text; c1.text = "一"; c1.start = 0.5; c1.duration = 1.5
+        var c2 = Clip(); c2.type = .text; c2.text = "二"; c2.start = 1.0; c2.duration = 2.0
+        var c3 = Clip(); c3.type = .text; c3.text = "三"; c3.start = 2.25; c3.duration = 1.25
+        layer.clips = [c1, c2, c3]
+        p.tracks.append(layer)
+        let r = SubtitleEmbed.cuesWithReport(from: p, range: nil)
+        XCTAssertEqual(r.cues.map { [$0.start, $0.end] }, [[0.5, 1.0], [1.0, 2.25], [2.25, 3.5]], "詰めた結果は従来どおり")
+        XCTAssertEqual(r.shortened, 2, "短くなったのは 1 件目と 2 件目")
+        XCTAssertEqual(r.dropped, 0)
+        // 重なりが無ければ 0 件
+        let clean = SubtitleEmbed.cuesWithReport(from: subtitleProject(), range: nil)
+        XCTAssertEqual(clean.shortened, 0)
+        XCTAssertEqual(clean.dropped, 0)
+    }
+
+    /// M-4 補足(精査): 詰めた結果が短すぎて落ちる件も dropped に数える。
+    func testCuesWithReportCountsDroppedCues() {
+        var p = Project.new()
+        var layer = Track(name: SubtitleFile.layerName)
+        var c1 = Clip(); c1.type = .text; c1.text = "一"; c1.start = 0; c1.duration = 1.0
+        var c2 = Clip(); c2.type = .text; c2.text = "二"; c2.start = 0.0005; c2.duration = 2.0
+        layer.clips = [c1, c2]
+        p.tracks.append(layer)
+        let r = SubtitleEmbed.cuesWithReport(from: p, range: nil)
+        XCTAssertEqual(r.cues.map(\.text), ["二"], "1件目は詰めた結果が短すぎて落ちる")
+        XCTAssertEqual(r.shortened, 0)
+        XCTAssertEqual(r.dropped, 1)
+    }
+
+    /// M-4 再精査: 開示文の3パターン(短くのみ／省きのみ／両方)と、無い場合は nil。
+    func testTrimDisclosureWording() {
+        XCTAssertEqual(SubtitleEmbed.trimDisclosure(shortened: 2, dropped: 0), "字幕の重なりを解消するため、2 件を短くしました")
+        XCTAssertEqual(SubtitleEmbed.trimDisclosure(shortened: 0, dropped: 1), "字幕の重なりを解消するため、1 件を省きました")
+        XCTAssertEqual(SubtitleEmbed.trimDisclosure(shortened: 3, dropped: 1), "字幕の重なりを解消するため、3 件を短くし、1 件を省きました")
+        XCTAssertNil(SubtitleEmbed.trimDisclosure(shortened: 0, dropped: 0))
+    }
+
     func testCuesCleanBodyAndDropEmpty() {
         var p = Project.new()
         var layer = Track(name: SubtitleFile.layerName)

@@ -246,9 +246,17 @@ public final class Exporter {
         if !isProRes { writer.shouldOptimizeForNetworkUse = true }
 
         // 字幕の埋め込み(選んだときだけ・MP4 のときだけ・載せる字幕があるときだけ。それ以外は従来どおり)
-        let embedSamples: [SubtitleCue] = subtitleEmbed.enabled && !isProRes && plan.container == .mp4
-            ? SubtitleEmbed.samples(from: SubtitleEmbed.cues(from: project, range: range), trackDuration: range?.duration ?? project.endTime)
-            : []
+        // 重なりの解消で字幕が短くなった・落ちたときは、黙らず件数を知らせる(M-4)
+        let embedSamples: [SubtitleCue]
+        if subtitleEmbed.enabled && !isProRes && plan.container == .mp4 {
+            let report = SubtitleEmbed.cuesWithReport(from: project, range: range)
+            if let msg = SubtitleEmbed.trimDisclosure(shortened: report.shortened, dropped: report.dropped) {
+                FileHandle.standardError.write(Data((msg + "\n").utf8))
+            }
+            embedSamples = SubtitleEmbed.samples(from: report.cues, trackDuration: range?.duration ?? project.endTime)
+        } else {
+            embedSamples = []
+        }
 
         // 映像入力
         let isHEVC = plan.codec == "hevc"
