@@ -319,6 +319,15 @@ public var model: String = ""
 public var apiKey: String = ""
 /// 接続先(仕様08 §6)。http は従来の OpenAI 互換、CLI は運搬だけ差し替える。
 public var backend: TextGenerationBackend = .http
+/// 読み込み時に AI 連携の設定から拾った CLI のパス(この設定自体には保存しない。
+/// AI の設定で変えた内容は、次に読み込んだときに反映される)
+public var cliPathOverrides: [AICommandTool: String] = [:]
+
+/// CLI のパス指定(読み込み時に拾った値を優先し、無ければ AI 連携の設定を見る)
+public func pathOverride(for tool: AICommandTool) -> String {
+if let v = cliPathOverrides[tool], !v.trimmingCharacters(in: .whitespaces).isEmpty { return v }
+return AISettings.load().pathOverride(for: tool)
+}
 public var timeoutSeconds: Int = 120
 
 public static let timeoutRange = 5...900
@@ -334,6 +343,10 @@ s.apiKey = secrets.load(account: apiKeyKey, migratingFrom: d)
 let t = d.integer(forKey: timeoutKey)
 s.timeoutSeconds = t == 0 ? 120: min(max(t, timeoutRange.lowerBound), timeoutRange.upperBound)
 s.backend = d.string(forKey: backendKey).flatMap(TextGenerationBackend.init(rawValue:)) ?? .http
+var overrides: [AICommandTool: String] = [:]
+if let p = d.string(forKey: AISettings.claudeCodePathKey), !p.isEmpty { overrides[.claudeCode] = p }
+if let p = d.string(forKey: AISettings.codexPathKey), !p.isEmpty { overrides[.codex] = p }
+s.cliPathOverrides = overrides
 return s
 }
 
@@ -367,7 +380,7 @@ return "https(または localhost 宛ての http)の URL を指定してくだ�
 /// 設定がそろっていて機能が有効か。未設定・不正なら false で、画面はその旨を出す。
 public var isConfigured: Bool {
 if let tool = backend.tool {
-return tool.resolvedPath(override: AISettings.load().pathOverride(for: tool)) != nil
+return tool.resolvedPath(override: pathOverride(for: tool)) != nil
 }
 return !model.trimmingCharacters(in: .whitespaces).isEmpty && Self.endpointProblem(endpoint) == nil
 }
@@ -375,7 +388,7 @@ return !model.trimmingCharacters(in: .whitespaces).isEmpty && Self.endpointProbl
 /// 設定からプロバイダを作る。未設定・不正なら日本語のエラー。
 public func makeProvider(transport: TextGenerationTransport = URLSessionTextTransport()) throws -> TextGenerationProvider {
 if let tool = backend.tool {
-let override = AISettings.load().pathOverride(for: tool)
+let override = pathOverride(for: tool)
 guard tool.resolvedPath(override: override) != nil else { throw TextGenerationError.notConfigured }
 return CLITextGenerationProvider(tool: tool, pathOverride: override, timeout: TimeInterval(timeoutSeconds))
 }
@@ -394,7 +407,7 @@ apiKey: apiKey, timeout: TimeInterval(timeoutSeconds), transport: transport)
 /// 送信先の説明(画面に出す。キーは含めない)。
 public var destinationDescription: String {
 if let tool = backend.tool {
-if let p = tool.resolvedPath(override: AISettings.load().pathOverride(for: tool)) { return "\(tool.displayName): \(p)" }
+if let p = tool.resolvedPath(override: pathOverride(for: tool)) { return "\(tool.displayName): \(p)" }
 return "\(tool.displayName): 見つかりません"
 }
 guard isConfigured else { return "(未設定)" }

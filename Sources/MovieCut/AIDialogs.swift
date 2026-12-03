@@ -216,9 +216,9 @@ private final class AISettingsDialogController: NSObject {
         slots[kind] = field.stringValue
         var s = base
         s.kind = kind
-        s.command = slots[.command] ?? ""
-        s.claudeCodePath = slots[.claudeCode] ?? ""
-        s.codexPath = slots[.codex] ?? ""
+        s.command = (slots[.command] ?? "").trimmingCharacters(in: .whitespaces)
+        s.claudeCodePath = (slots[.claudeCode] ?? "").trimmingCharacters(in: .whitespaces)
+        s.codexPath = (slots[.codex] ?? "").trimmingCharacters(in: .whitespaces)
         s.timeoutSeconds = min(max(Int(timeoutField.stringValue) ?? 120, AISettings.timeoutRange.lowerBound), AISettings.timeoutRange.upperBound)
         return s
     }

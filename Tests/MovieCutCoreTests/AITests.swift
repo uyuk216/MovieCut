@@ -230,6 +230,27 @@ final class AITests: XCTestCase {
         }
     }
 
+    func testCommandStderrKeepsTail() async throws {
+        // 4000 バイト超の前置きの後に来る ERROR 行が、切り捨てで消えないこと(精査 B2)
+        let path = try script("i=0; while [ $i -lt 500 ]; do printf 'aaaaaaaaaa'; i=$((i+1)); done >&2\necho >&2\necho 'ERROR: tail-marker' >&2\nexit 1\n")
+        let p = try CommandAIProvider(commandLine: quoted(path))
+        do { _ = try await p.complete("x"); XCTFail("失敗するはず") } catch let e as AIError {
+            guard case .nonZeroExit(_, let err) = e else { return XCTFail("nonZeroExit のはず: \(e)") }
+            XCTAssertTrue(err.contains("ERROR: tail-marker"), "末尾の ERROR 行が残るはず")
+            XCTAssertTrue(err.contains("中略"), "長い stderr は先頭+末尾になるはず")
+        } catch { XCTFail("AIError のはず: \(error)") }
+    }
+
+    func testCLILoginCheckIgnoresPromptEcho() async throws {
+        // プロンプトの写し(先頭)に「ログイン」があっても、末尾の本物のエラーで判定すること(精査 B2)
+        let path = try script("echo 'ログイン画面のセリフを考えて' >&2\ni=0; while [ $i -lt 500 ]; do printf 'aaaaaaaaaa'; i=$((i+1)); done >&2\necho >&2\necho 'ERROR: The model is not supported' >&2\nexit 1\n")
+        let p = try CLIAIProvider(tool: .codex, pathOverride: path, timeout: 10)
+        do { _ = try await p.complete("x"); XCTFail("失敗するはず") } catch let e as AIError {
+            if case .cliNotLoggedIn = e { XCTFail("プロンプトの写しでログイン未済と誤判定した") }
+            XCTAssertTrue(e.localizedDescription.contains("ERROR: The model is not supported"), "末尾の ERROR 行が出るはず: \(e.localizedDescription)")
+        } catch { XCTFail("AIError のはず: \(error)") }
+    }
+
     func testCLIErrorLineExtraction() {
         let err = "banner\nERROR: The 'x' model is not supported.\nERROR: The 'x' model is not supported.\n"
         XCTAssertEqual(CLIAIProvider.lastErrorLine(err), "ERROR: The 'x' model is not supported.")

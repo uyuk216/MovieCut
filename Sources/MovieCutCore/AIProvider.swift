@@ -307,7 +307,8 @@ public struct CLIAIProvider: AIProvider {
 
     /// CLI の標準エラーを画面向けに読み替える(純粋関数・テスト対象)。
     public static func mapExit(tool: AICommandTool, code: Int32, stderr: String) -> AIError {
-        if looksLikeLoginError(stderr) { return .cliNotLoggedIn(tool, String(stderr.suffix(500))) }
+        // ログイン判定は末尾だけを見る(先頭にはプロンプトの写し等が入り、誤判定の元になる)
+        if looksLikeLoginError(String(stderr.suffix(1500))) { return .cliNotLoggedIn(tool, String(stderr.suffix(500))) }
         if let line = lastErrorLine(stderr) { return .nonZeroExit(code, line) }
         return .nonZeroExit(code, stderr)
     }
@@ -315,7 +316,7 @@ public struct CLIAIProvider: AIProvider {
     /// 未ログインらしい文面か(大文字小文字は見ない)。
     public static func looksLikeLoginError(_ stderr: String) -> Bool {
         let s = stderr.lowercased()
-        return ["not logged in", "login required", "please log in", "please login", "unauthorized", "authentication", "ログイン", "認証"]
+        return ["not logged in", "login required", "please log in", "please login", "/login", "unauthorized", "authentication", "authenticate", "invalid api key", "oauth token", "ログイン", "認証"]
             .contains { s.contains($0) }
     }
 
@@ -324,7 +325,7 @@ public struct CLIAIProvider: AIProvider {
         var found: String? = nil
         for raw in stderr.components(separatedBy: .newlines) {
             let line = raw.trimmingCharacters(in: .whitespaces)
-            if line.hasPrefix("ERROR") || line.contains(" ERROR: ") { found = line }
+            if line.hasPrefix("ERROR") || line.contains(" ERROR: ") || line.contains(" ERROR ") { found = line }
         }
         return found
     }
@@ -334,7 +335,9 @@ public struct CLIAIProvider: AIProvider {
 final class ProcessRun: @unchecked Sendable {
     private let process = Process()
     private let lock = NSLock()
-    private var out = Data(), err = Data()
+    private var out = Data(), err = Data()   // err は先頭 2000 バイトまで
+    private var errTail = Data()             // 末尾 2000 バイト(常時更新。エラー行は末尾に出る)
+    private var errTotal = 0
     private var outcome: AIError?          // 先に決まった理由(時間切れ・キャンセル・大きすぎ)
     private var finished = false
     private let input: Data, timeout: TimeInterval, cap: Int
@@ -399,7 +402,12 @@ final class ProcessRun: @unchecked Sendable {
             let d = h.availableData
             guard let self else { return }
             if d.isEmpty { h.readabilityHandler = nil; return }
-            self.lock.lock(); if self.err.count < 4000 { self.err.append(d.prefix(4000 - self.err.count)) }; self.lock.unlock()
+            self.lock.lock()
+            self.errTotal += d.count
+            if self.err.count < 2000 { self.err.append(d.prefix(2000 - self.err.count)) }
+            self.errTail.append(d)
+            if self.errTail.count > 2000 { self.errTail.removeFirst(self.errTail.count - 2000) }
+            self.lock.unlock()
         }
         let status: Int32 = try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Int32, Error>) in
             process.terminationHandler = { p in cont.resume(returning: p.terminationStatus) }
@@ -432,7 +440,11 @@ final class ProcessRun: @unchecked Sendable {
         let (why, o, e) = lock.withLock { () -> (AIError?, Data, Data) in
             finished = true
             if out.count <= cap { out.append(rest.prefix(max(0, cap + 1 - out.count))) }
-            return (outcome, out, err)
+            // stderr は先頭+末尾(合計 4000 バイトまで)。全体が収まる場合は重なりを除いてつなぐ
+            let combined: Data = errTotal <= 4000
+                ? err + errTail.dropFirst(max(0, err.count + errTail.count - errTotal))
+                : err + Data("\n…(中略)…\n".utf8) + errTail
+            return (outcome, out, combined)
         }
         if let why { throw why }
         if o.count > cap { throw AIError.outputTooLarge(cap) }
