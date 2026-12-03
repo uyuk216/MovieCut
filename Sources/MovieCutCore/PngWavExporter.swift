@@ -97,6 +97,9 @@ public enum PngWavExporter {
         let p = plan(project: project, range: range, options: options)
         guard p.frameCount > 0 else { throw ExportError.emptyProject }
         guard project.width > 0, project.height > 0 else { throw ExportError.noOutputSize(width: project.width, height: project.height) }
+        // 素材が見つからない区間が真っ黒のまま書かれないよう、開始前に検出する(B-1)
+        let missingPng = MissingMediaPlaceholder.missingFileNames(in: project, from: range?.start ?? 0, to: range?.end ?? project.endTime)
+        guard missingPng.isEmpty else { throw ExportError.missingMedia(missingPng) }
         do { try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true) }
         catch { throw ExportError.cannotCreateWriter(error) }
         let rate = project.frameRate

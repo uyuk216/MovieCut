@@ -18,6 +18,7 @@ public enum ExportError: LocalizedError {
     case writerFailed(Error?)
     case noAudio
     case invalidSize(String)
+    case missingMedia([String])
 
     public var errorDescription: String? {
         func tail(_ e: Error?) -> String { e.map { "(\($0.localizedDescription))" } ?? "" }
@@ -33,6 +34,11 @@ public enum ExportError: LocalizedError {
         case .audioReadFailed(let e): return "ミックスした音声を読み込めませんでした" + tail(e)
         case .writerFailed(let e): return "書き出しに失敗しました" + tail(e)
         case .invalidSize(let m): return m
+        case .missingMedia(let names):
+            let shown = names.prefix(5).joined(separator: ", ")
+            return names.count > 5
+                ? "素材が見つからないため書き出しを中止しました: \(shown) ほか \(names.count - 5) 件"
+                : "素材が見つからないため書き出しを中止しました: \(shown)"
         case .noAudio: return "音声がありません(音声・ボイス・動画の音が 1 つも無いので、音声だけの書き出しはできません)"
         }
     }
@@ -151,6 +157,11 @@ public final class Exporter {
         let N = totalFrames
         let t0 = range?.start ?? 0
         guard N > 0 else { throw ExportError.emptyProject }
+        // 素材が見つからないクリップがあるまま書き出すと、その区間が真っ黒なのに
+        // 「成功」になってしまう(ライン8 B-1)。書き出す範囲にかかる分だけ、開始前に
+        // 検出して失敗にする(プレビューでは札が出るが、書き出しには札は入らない)。
+        let missing = MissingMediaPlaceholder.missingFileNames(in: project, from: t0, to: t0 + Double(N) / fpsValue)
+        guard missing.isEmpty else { throw ExportError.missingMedia(missing) }
         let plan = self.plan
         if let msg = plan.error { throw ExportError.invalidSize(msg) }
         let (ew, eh) = (plan.width, plan.height)

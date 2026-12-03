@@ -220,6 +220,21 @@ final class ExportRangeTests: XCTestCase {
         XCTAssertTrue(leftovers.isEmpty, "失敗時にファイルが残らない: \(leftovers)")
     }
 
+    /// B-1: 連番画像の書き出しでも、素材が見つからなければ開始前に失敗する。
+    func testSequenceExportFailsWhenMediaIsMissing() async throws {
+        var p = Project.new()
+        p.width = 320; p.height = 180; p.fps = 10
+        var c = Clip(); c.type = .video; c.src = "/nonexistent/gone.mp4"; c.start = 0; c.duration = 1
+        p.tracks[0].clips.append(c)
+        do {
+            _ = try await ImageSequenceExporter.export(project: p, range: nil, to: tmp.appendingPathComponent("seqb1"), base: "q", format: .png)
+            XCTFail("素材が無ければ失敗するはず")
+        } catch let e as ExportError {
+            guard case .missingMedia(let names) = e else { return XCTFail("missingMedia のはず: \(e)") }
+            XCTAssertEqual(names, ["gone.mp4"])
+        }
+    }
+
     func testSequenceWritesExactFrameCountAndNames() async throws {
         var p = project(fps: 10, duration: 4)
         // 時間で変わる絵: 2 秒目から文字が出る
