@@ -25,6 +25,33 @@ final class MixerBusTests: XCTestCase {
         XCTAssertEqual(MixerRouting.effectiveGains(.identity, for: p2.tracks[0], in: p2), .identity)
     }
 
+    /// BC4-06 回帰: VST3 のみ有効なトラックFXでもルーティング対象になる(AU と同じ扱い)。
+    /// 旧実装は needsRouting が AU スロットしか見ておらず、VST3 のみのレイヤーは
+    /// ミックス段の VST3 分岐に到達できず、効果が一切かからなかった。
+    func testVST3OnlyTrackFxNeedsRouting() {
+        var p = Project()
+        XCTAssertFalse(MixerRouting.needsRouting(p.tracks[0], in: p), "素のレイヤーは対象外")
+        p.tracks[0].trackFx = AudioFx(vst3: [AudioFx.VST3Slot(bundleID: "com.example.fakegain", name: "FakeGain")])
+        XCTAssertTrue(MixerRouting.needsRouting(p.tracks[0], in: p), "VST3 のみでも対象になる")
+        // 無効化したスロットだけなら対象外(AU と同じ規則)
+        p.tracks[0].trackFx = AudioFx(vst3: [AudioFx.VST3Slot(bundleID: "com.example.fakegain", name: "FakeGain", enabled: false)])
+        XCTAssertFalse(MixerRouting.needsRouting(p.tracks[0], in: p), "無効な VST3 だけなら対象外")
+    }
+
+    /// BC4-06 回帰: 再生キャッシュ鍵に VST3 の材料が入り、パラメータを変えると鍵が変わる。
+    /// 旧実装は cacheToken に vst3CacheToken が無く、VST3 の設定を変えても古い音が使い回された。
+    func testCacheTokenIncludesVST3Material() {
+        var p = Project()
+        XCTAssertEqual(MixerRouting.cacheToken(in: p), "", "何も無ければ空(既存の鍵を変えない)")
+        p.tracks[0].trackFx = AudioFx(vst3: [AudioFx.VST3Slot(bundleID: "com.example.fakegain", name: "FakeGain", params: ["0": 0.5])])
+        let token1 = MixerRouting.cacheToken(in: p)
+        XCTAssertTrue(token1.contains("vst3="), "VST3 の材料が入る: \(token1)")
+        XCTAssertTrue(token1.contains("com.example.fakegain"), "バンドル ID が入る: \(token1)")
+        p.tracks[0].trackFx = AudioFx(vst3: [AudioFx.VST3Slot(bundleID: "com.example.fakegain", name: "FakeGain", params: ["0": 0.75])])
+        let token2 = MixerRouting.cacheToken(in: p)
+        XCTAssertNotEqual(token1, token2, "パラメータを変えると鍵が変わる")
+    }
+
     func testUnknownOutputBusFallsBackToMaster() {
         var p = Project()
         p.tracks[0].outputBusId = "no-such-bus"
