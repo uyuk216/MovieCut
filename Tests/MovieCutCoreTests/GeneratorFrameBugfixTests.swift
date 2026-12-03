@@ -191,7 +191,7 @@ final class GeneratorFrameBugfixTests: XCTestCase {
     /// 再精査 R-1: ファイルに書く経路(静止画書き出し・サムネイル等。fallbackToLastGood を
     /// 立てない経路)は、コマ取得に失敗しても別時刻のコマでごまかさない。
     /// 停止プレビュー経路(フラグあり)は同じ失敗でも直前の正常コマで受ける。
-    /// 同じ大きさのまま中身を潰し、更新日時を戻して指紋を保つ(直前コマが使える条件を揃える)。
+
     /// 映像に「穴」(サンプルの無い時間帯)がある mp4。0〜1 秒と 2〜3 秒にだけ映像があり、1〜2 秒は空。
     /// BC2-01 の素材(セグメント連結 mp4)と同じ構造で、穴の時刻は通常取得が失敗する。
     private func writeGapVideo(_ name: String = "gap.mp4") async throws -> URL {
