@@ -201,6 +201,25 @@ final class ExportRangeTests: XCTestCase {
         }
     }
 
+    /// BC4-11 回帰: 書き込みに失敗したコマの途中ファイルも含め、失敗時に何も残らない。
+    /// 2コマ目の保存先にフォルダを置いて書き込みを失敗させる。旧実装は成功済みリスト
+    /// だけを消すため、失敗したコマのファイル(ここでは同名フォルダ)が残った。
+    func testSequenceFailureCleansUpFailedFrameToo() async throws {
+        let p = project(fps: 10, duration: 0.3)   // 3 コマ
+        let seq = tmp.appendingPathComponent("seqfail")
+        try FileManager.default.createDirectory(at: seq, withIntermediateDirectories: true)
+        let plan = ImageSequenceExporter.plan(project: p, range: nil, base: "q", format: .png)
+        XCTAssertEqual(plan.frames, 3)
+        let second = ImageSequenceNaming.fileName(base: "q", index: 2, digits: plan.digits, format: .png)
+        try FileManager.default.createDirectory(at: seq.appendingPathComponent(second), withIntermediateDirectories: false)
+        do {
+            _ = try await ImageSequenceExporter.export(project: p, range: nil, to: seq, base: "q", format: .png)
+            XCTFail("書き込みに失敗するはず")
+        } catch { /* 失敗が正しい */ }
+        let leftovers = try FileManager.default.contentsOfDirectory(atPath: seq.path)
+        XCTAssertTrue(leftovers.isEmpty, "失敗時にファイルが残らない: \(leftovers)")
+    }
+
     func testSequenceWritesExactFrameCountAndNames() async throws {
         var p = project(fps: 10, duration: 4)
         // 時間で変わる絵: 2 秒目から文字が出る

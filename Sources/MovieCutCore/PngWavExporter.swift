@@ -124,11 +124,12 @@ public enum PngWavExporter {
                 for i in 0..<p.frameCount {
                     if isCancelled() { throw CancellationError() }
                     let name = fileName(base: options.base, index: i + 1, digits: p.digits)
+                    // 書き込む前に記録する(BC4-11、ImageSequenceExporter と同じ理由)
+                    written.append(name)
                     try autoreleasepool {
                         guard let img = renderer.renderImage(t: t0 + rate.time(ofFrame: i)) else { throw ExportError.pixelBufferFailed(-1) }
                         try StillExporter.writeImage(img, format: .png, to: directory.appendingPathComponent(name))
                     }
-                    written.append(name)
                     let v = Double(i + 1) / Double(p.frameCount) * 0.9
                     if v - last >= 0.001 || i + 1 == p.frameCount { last = v; progress?(v) }
                 }

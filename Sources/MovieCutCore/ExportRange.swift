@@ -203,13 +203,15 @@ public enum ImageSequenceExporter {
             for i in 0..<p.frames {
                 if isCancelled() { cleanup(); throw CancellationError() }
                 let name = ImageSequenceNaming.fileName(base: base, index: i + 1, digits: p.digits, format: format)
+                // 書き込む前に記録する(BC4-11)。writeImage は最終名へ直接書くため、書き込みに
+                // 失敗したコマの途中ファイルが written 未登録だと cleanup で消し残る。
+                written.append(name)
                 do {
                     try autoreleasepool {
                         guard let img = renderer.renderImage(t: t0 + rate.time(ofFrame: i)) else { throw ExportError.pixelBufferFailed(-1) }
                         try StillExporter.writeImage(img, format: format, to: directory.appendingPathComponent(name))
                     }
                 } catch { cleanup(); throw error }
-                written.append(name)
                 let v = Double(i + 1) / Double(p.frames)
                 if v - last >= 0.001 || i + 1 == p.frames { last = v; progress?(v) }
             }
