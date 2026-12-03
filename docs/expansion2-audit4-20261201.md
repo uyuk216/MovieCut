@@ -1,7 +1,7 @@
 # 棚卸し4(候補G):スマホ版の現状とモバイル対比
 
 - 調査日: 2026-12-01 / クローン: `audit/expansion2-20261201`(起点 10bafc5) / コード変更: なし(読み取りのみ。ビルドも実行していない)
-- 調べた範囲: 本家 `/Users/uyu/開発/アプリケーション/MovieCut`(全ブランチ名・リモート・Package.swift・Sources・Tests・docs・README/AGENTS/ROADMAP)、`/Users/uyu/開発/` 配下(深さ4まで、名前に MovieCut / ios / android / mobile を含むもの)、`/Users/uyu/開発/アプリ/作業中/`、`/Users/uyu/開発/作業履歴.yaml`
+- 調べた範囲: 本家 `(ローカルの作業フォルダ)/MovieCut`(全ブランチ名・リモート・Package.swift・Sources・Tests・docs・README/AGENTS/ROADMAP)、`(ローカルの作業フォルダ)/` 配下(深さ4まで、名前に MovieCut / ios / android / mobile を含むもの)、`(ローカルの作業フォルダ)/`、`(ローカルの作業フォルダ)/作業履歴.yaml`
 - 確定度の書き分け: 【確認】= ファイルやコードで見た / 【未確認】= 推測・見ていない
 
 ---
@@ -20,16 +20,16 @@
 | 本家ソース内の iOS/Android 分岐 | `iOS`/`iPhone`/`Android`/`UIKit` で Sources を検索 → ヒット無し(コマンドは glob エラーで一度失敗したが、`ls Sources`・`find` と README/AGENTS/ROADMAP/docs の grep では該当なし。UIKit 分岐の網羅 grep は**未確認**) | 【一部未確認】 |
 | 本家の文書 | README/AGENTS/DESIGN/ROADMAP/docs のモバイル言及は「SubtitleForAndroid の実装解説を参照した」(`docs/放送・配信用字幕形式.md:63`)だけ。スマホ版の計画・方針の記述なし | grep【確認】 |
 | git ブランチ | ローカル/リモート(forgejo・core・fonts・bugfix)に ios/android/mobile/phone を含む名前なし。コミットメッセージ検索で iOS/Android/スマホ/mobile にヒットしたのは `5c63de6`(文字起こし関連のバグ修正)1件のみで無関係と思われる(中身は**未確認**) | `git branch -a`, `git log --grep`【確認】 |
-| `/Users/uyu/開発/` 配下の MovieCut 系 | `アプリケーション/MovieCut-{genmedia,media-metadata,paper-edit,prores,prproj}-work`、`作業用/MovieCut/` 配下の各作業クローン(約40)、`アプリ/作業中/MovieCutWindows`。名前に ios/android/mobile を含む MovieCut 系は **無し** | `find -maxdepth 4`【確認】 |
+| `(ローカルの作業フォルダ)/` 配下の MovieCut 系 | `アプリケーション/MovieCut-{genmedia,media-metadata,paper-edit,prores,prproj}-work`、`作業用/MovieCut/` 配下の各作業クローン(約40)、`アプリ/作業中/MovieCutWindows`。名前に ios/android/mobile を含む MovieCut 系は **無し** | `find -maxdepth 4`【確認】 |
 | ゼロから別名で作られている可能性 | `アプリ/作業中/` のうち `Ready2GoAndroid`・`Android-no-shutter` は Android アプリだが別目的(名前から MovieCut とは無関係。中身は**未確認**) | `ls`【確認:存在のみ】 |
 
 ### 1-2. 近縁物(スマホ版ではないが、土台の設計材料になる)
 
-1. **MovieCutWindows**(`/Users/uyu/開発/アプリ/作業中/MovieCutWindows`)【確認】
+1. **MovieCutWindows**(`(ローカルの作業フォルダ)/MovieCutWindows`)【確認】
    - Node.js ローカルサーバー+ブラウザ UI(`server.js`・`src/project.js`・`src/exporter.js`・`ui/`)。`.mcpjc` を読み書きし、素材・文字・複数レイヤー・トリム・分割・複製・移動・MP4(H.264/AAC)書き出し。
    - 未知フィールドを保存時に保持。Mac 版の高度な効果・未対応クリップを含むと**書き出し時にエラーで知らせる**。
    - 意味: 「Swift Core を共有せず、`.mcpjc` を別実装で読み書きする」方式の**実例が既にある**。スマホ版も同じ型(Swift/Kotlin で再実装+プロジェクト形式を共有)が最小の道筋。往復で落ちる情報の扱い(未知フィールド保持)の先行設計として使える。
-2. **SEAD-native**(`/Users/uyu/開発/SEAD-native/{ios,android}`)【確認】
+2. **SEAD-native**(`(ローカルの作業フォルダ)/SEAD-native/{ios,android}`)【確認】
    - SEAD(ファイル転送 Web)の WebView ラッパー(iOS=Swift/WKWebView、Android=Kotlin/WebView)。2026-12-01 01:17 時点でビルド〜起動確認まで済み(`PROGRESS.md`)。動画編集とは無関係。
    - 意味: **この Mac で iOS/Android の CLI ビルド環境が通っている**証拠(Xcode 27.2・iPhoneSimulator 27.2 SDK、JDK 21、Android SDK = `/opt/homebrew/share/android-commandlinetools`、android-35/36)。ただし同 PROGRESS.md の注記どおり ANDROID_HOME 未設定・cmdline-tools 配置に警告あり(実害は未確認)。MovieCut スマホ版の立ち上げ自体を邪魔する要因は見当たらない。
 

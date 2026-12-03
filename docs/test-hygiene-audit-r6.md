@@ -142,7 +142,7 @@ swift test --filter MenuTests
 
 ## Mac での検証結果(統括側で実施、2026-11-21)
 
-- 検証クローン `/Users/uyu/moviecut-r5-work`(ブランチ先端 30d4306)で実施。アプリ本体は起動していない。テスト後に `openAndSavePanelService` / MovieCut.app プロセスの残留なしを確認。
+- 検証クローン `(ローカルの作業フォルダ)/moviecut-r5-work`(ブランチ先端 30d4306)で実施。アプリ本体は起動していない。テスト後に `openAndSavePanelService` / MovieCut.app プロセスの残留なしを確認。
 - `swift test --filter MenuTests`: **3回連続、各45件・0失敗**。
 - 状態共有しやすい関連スイート(`PreviewGuideAppTests`・`PreviewSnapAppTests`・`PreviewTierAppTests`・`InspectorSectionDisclosureAppTests`・`InspectorSectionCatalogTests`、および `PlaybackTests`・`VoiceRippleAppTests`・`TrimLoopAppTests`): いずれも 0 失敗。
 - **F1 の復元を実証**: テストホストの defaults ドメイン(`com.uyu.moviecut.test`)の `recentCustomFrameRates` に番兵値 `["11.11", "22.22"]` を入れて対象テスト単体を実行 → 通過し、実行後も番兵値がそのまま残った(旧コードの末尾 `clear()` では消えていた経路)。番兵値は検証後に削除し、元の「キー無し」状態に戻した。
