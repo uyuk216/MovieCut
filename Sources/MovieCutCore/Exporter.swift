@@ -215,7 +215,19 @@ public final class Exporter {
         try? FileManager.default.removeItem(at: url)
         // writer を作った後のどの失敗(canAdd・音声読み込み・startWriting など)でも一時ファイルだけは残さない。
         // 成功時は AtomicReplace で移動済みなので何もしない(最終の出力先には触らない)
-        defer { try? FileManager.default.removeItem(at: url) }
+        // あわせて、shouldOptimizeForNetworkUse の書き出しで AVAssetWriter が一時ファイルの隣に
+        // 残す「<一時ファイル名>.sb-…」の隠しファイルも消す(実測で確認。ライン8 M-2)。
+        // 一時ファイル名には UUID が入っているため、他の書き出しのものには一致しない。
+        let partName = url.lastPathComponent
+        let partDir = url.deletingLastPathComponent()
+        defer {
+            try? FileManager.default.removeItem(at: url)
+            if let names = try? FileManager.default.contentsOfDirectory(atPath: partDir.path) {
+                for name in names where name.hasPrefix(partName + ".sb-") {
+                    try? FileManager.default.removeItem(at: partDir.appendingPathComponent(name))
+                }
+            }
+        }
         nonisolated(unsafe) let writer: AVAssetWriter
         let isProRes = plan.isProRes
         do { writer = try AVAssetWriter(outputURL: url, fileType: plan.container == .mov ? .mov : .mp4) }
