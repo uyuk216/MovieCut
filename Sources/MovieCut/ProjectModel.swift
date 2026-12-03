@@ -302,6 +302,8 @@ final class ProjectModel: ObservableObject {
     @Published var matchGuideTargetBox: MatchGuideBox? = nil
     /// 擬似カメラロール（仕様 07）のシート。
     @Published var showPseudoCameraSheet = false
+    /// 擬似カメラロールの窓を主プレビューへ重ねて出すか（アプリ側の表示状態。プロジェクトには書かない）。
+    @Published var pseudoCameraWindowShown = true
     /// 擬似カメラロールの追従生成の進捗（実行中だけ 0〜1）。
     @Published var pseudoCameraProgress: Double? = nil
     /// 擬似カメラロールの生成セッション（キャンセル旗）。

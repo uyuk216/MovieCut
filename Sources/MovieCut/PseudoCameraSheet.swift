@@ -84,6 +84,7 @@ struct PseudoCameraSheet: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 16) {
                 Toggle("有効", isOn: enabledBinding)
+                Toggle("主プレビューに窓を表示", isOn: $model.pseudoCameraWindowShown)
                 Picker("", selection: $mode) {
                     Text("対象指定").tag(0)
                     Text("窓の編集").tag(1)

@@ -58,7 +58,7 @@ struct MatchGuideSheet: View {
                     .disabled(guide == nil)
                 HStack(spacing: 6) {
                     Text("重ねの濃さ")
-                    Slider(value: $model.matchGuideImageOpacity, in: 0.1...0.9)
+                    Slider(value: $model.matchGuideImageOpacity, in: 0...1)
                         .frame(width: 110)
                         .disabled(!model.matchGuideImageShown)
                 }

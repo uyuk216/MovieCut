@@ -22,6 +22,7 @@ struct PreviewView: NSViewRepresentable {
         v.model = model; v.updateOverlay(Self.overlayTarget(model: model, project: project, time: time, assets: assets))
         v.updateMatchGuide(guide: project.matchGuide, shown: model.matchGuideShown,
                            imageShown: model.matchGuideImageShown, opacity: model.matchGuideImageOpacity)
+        v.updatePseudoCameraWindow(Self.pseudoCameraTarget(model: model, project: project, time: time, assets: assets))
         return v
     }
 
@@ -30,6 +31,24 @@ struct PreviewView: NSViewRepresentable {
         nsView.model = model; nsView.updateOverlay(Self.overlayTarget(model: model, project: project, time: time, assets: assets))
         nsView.updateMatchGuide(guide: project.matchGuide, shown: model.matchGuideShown,
                                 imageShown: model.matchGuideImageShown, opacity: model.matchGuideImageOpacity)
+        nsView.updatePseudoCameraWindow(Self.pseudoCameraTarget(model: model, project: project, time: time, assets: assets))
+    }
+
+    /// 擬似カメラロールの窓（主プレビューへの重ね表示。仕様 07 M-01）。
+    /// 選択中の映像クリップに有効な仮想カメラがあり、再生ヘッドがクリップの中にあり、
+    /// その時刻の窓が全体表示でないときだけ出す。ここは表示のみで、窓の編集はシート側で行う。
+    @MainActor
+    static func pseudoCameraTarget(model: ProjectModel, project: Project, time: Double, assets: RenderAssets) -> PreviewPseudoCameraTarget? {
+        guard model.pseudoCameraWindowShown, let c = model.selectedClip, c.type == .video,
+              !c.isDisabled, c.planarTrack?.quad(at: time - c.start) == nil,
+              let pc = c.pseudoCamera, pc.enabled, !pc.keyframes.isEmpty,
+              time >= c.start, time < c.start + c.duration,
+              let size = Renderer(project: project, assets: assets).objectSize(of: c, at: time) else { return nil }
+        let st = PseudoCameraMath.clamped(pc.state(at: time - c.start), sourceWidth: Double(size.width), sourceHeight: Double(size.height))
+        guard !st.isIdentity else { return nil }
+        let canvas = CGSize(width: project.width, height: project.height)
+        let box = TransformBox.make(clip: c, objectSize: size, at: time - c.start, canvas: canvas)
+        return PreviewPseudoCameraTarget(box: PseudoCameraMath.windowBox(in: box, state: st, flipH: c.flipHOrDefault, flipV: c.flipVOrDefault), canvas: canvas)
     }
 
     /// 選択クリップの枠(直接操作の取っ手)。枠で選べる種類(画像・動画・文字・複合・立ち絵)を選んでいて、再生ヘッドがその中にあり、止まっているときだけ。
@@ -48,6 +67,12 @@ struct PreviewView: NSViewRepresentable {
         if let mask = c.mask, mask.shape == "pen" { target.penPoints = mask.points }
         return target
     }
+}
+
+/// 主プレビューに出す擬似カメラロールの窓: クリップの表示枠内での窓の枠（キャンバスの画素）。
+struct PreviewPseudoCameraTarget: Equatable {
+    var box: TransformBox
+    var canvas: CGSize
 }
 
 /// プレビュー上の選択枠: どのクリップの、画面(キャンバスの画素)のどこにあるか。
@@ -171,6 +196,8 @@ final class PreviewCanvasView: NSView {
     private let matchRefLayer = CALayer()
     /// 位置合わせガイドの線と被写体枠。
     private let matchGuideLayer = CAShapeLayer()
+    /// 擬似カメラロールの切り抜き窓（主プレビューへの重ね表示。仕様 07）。
+    private let pseudoCameraLayer = CAShapeLayer()
     /// スナップ(吸着)した線をドラッグ中だけ出す専用レイヤー。
     private let snapLineLayer = CAShapeLayer()
     /// ドラッグ開始時に集めたスナップ先(ドラッグ中は固定し、再計算しない)。
@@ -256,6 +283,11 @@ final class PreviewCanvasView: NSView {
         matchGuideLayer.lineWidth = 1
         matchGuideLayer.isHidden = true
         root.addSublayer(matchGuideLayer)
+        pseudoCameraLayer.fillColor = nil
+        pseudoCameraLayer.strokeColor = NSColor(srgbRed: 0.25, green: 0.85, blue: 0.75, alpha: 1).cgColor
+        pseudoCameraLayer.lineWidth = 1.5
+        pseudoCameraLayer.isHidden = true
+        root.addSublayer(pseudoCameraLayer)
         root.addSublayer(snapLineLayer)
         root.addSublayer(outlineLayer)
         root.addSublayer(handleLayer)
@@ -326,7 +358,7 @@ final class PreviewCanvasView: NSView {
             matchRefLayer.isHidden = false
             matchRefLayer.frame = rect
             matchRefLayer.contents = img
-            matchRefLayer.opacity = Float(min(0.9, max(0.1, st.opacity)))
+            matchRefLayer.opacity = Float(min(1, max(0, st.opacity)))
         } else {
             matchRefLayer.isHidden = true
         }
@@ -349,6 +381,34 @@ final class PreviewCanvasView: NSView {
         matchGuideLayer.frame = bounds
         matchGuideLayer.path = path
         matchGuideLayer.isHidden = false
+        CATransaction.commit()
+    }
+
+    // MARK: 擬似カメラロールの窓（仕様 07。主プレビューへの重ね表示）
+
+    /// 主プレビューに出す窓（キャンバス画素の枠）。nil なら出さない。
+    private var pseudoCameraTarget: PreviewPseudoCameraTarget?
+
+    func updatePseudoCameraWindow(_ t: PreviewPseudoCameraTarget?) {
+        pseudoCameraTarget = t
+        redrawPseudoCameraWindow()
+    }
+
+    /// 窓の枠を描く。座標は選択枠と同じくプロジェクトのカメラを通す（viewPoint）。
+    private func redrawPseudoCameraWindow() {
+        guard let t = pseudoCameraTarget, frameLayer.frame.width > 0 else {
+            CATransaction.begin(); CATransaction.setDisableActions(true)
+            pseudoCameraLayer.isHidden = true
+            CATransaction.commit()
+            return
+        }
+        let corners = t.box.corners.map { viewPoint($0, canvas: t.canvas) }
+        let path = CGMutablePath()
+        path.addLines(between: corners + [corners[0]])
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        pseudoCameraLayer.path = path
+        pseudoCameraLayer.isHidden = false
         CATransaction.commit()
     }
 
@@ -837,5 +897,6 @@ final class PreviewCanvasView: NSView {
         redrawOverlay()
         redrawGuides()
         redrawMatchGuide()
+        redrawPseudoCameraWindow()
     }
 }

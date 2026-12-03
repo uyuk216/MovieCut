@@ -143,6 +143,90 @@ final class PseudoCameraTests: XCTestCase {
         XCTAssertLessThanOrEqual(abs(a.cy - pc.keyframeState(at: 1.3).cy), 0.008 + 1e-9)
     }
 
+    // MARK: 手ブレの位相オフセット（分割・頭トリムで揺れが途切れない）
+
+    func testShakeOffsetRoundTripsAndDefaultsOmitted() throws {
+        var pc = sampleCamera()
+        pc.shakeOffset = 1.25
+        let back = try Project.decode(from: projectWithCamera(pc).encoded())
+        XCTAssertEqual(back.tracks[0].clips[0].pseudoCamera?.shakeOffset, 1.25)
+        // 既定 0 のときはキーを書かない（従来ファイルと一致）
+        let json = String(data: try projectWithCamera(sampleCamera()).encoded(), encoding: .utf8) ?? ""
+        XCTAssertFalse(json.contains("shakeOffset"))
+        // 非有限は normalized で 0 に戻る
+        pc.shakeOffset = .nan
+        XCTAssertEqual(pc.normalized.shakeOffset, 0)
+    }
+
+    /// キーが 1 つだけ（補間が定数）のカメラ。揺れの位相だけを切り分けて見るため。
+    private func constantCamera() -> PseudoCamera {
+        var pc = PseudoCamera()
+        pc.handheld = 1
+        pc.keyframes = [PseudoCameraKeyframe(t: 0, cx: 0.6, cy: 0.4, zoom: 2, rotation: 0)]
+        return pc
+    }
+
+    func testShakePhaseSurvivesSplit() {
+        let pc = constantCamera()
+        let cut = 0.7
+        let before = pc.state(at: 1.3)
+        let parts = pc.split(at: cut)
+        let after = parts.right.state(at: 1.3 - cut)
+        XCTAssertEqual(after.cx, before.cx, accuracy: 1e-9, "分割しても切れ目の先の揺れが連続する")
+        XCTAssertEqual(after.cy, before.cy, accuracy: 1e-9)
+        XCTAssertEqual(parts.left.shakeOffset, 0)
+        XCTAssertEqual(parts.right.shakeOffset, cut)
+        // キーが無いカメラでも位相だけは引き継がれる
+        var bare = PseudoCamera()
+        bare.handheld = 1
+        let bp = bare.split(at: cut)
+        XCTAssertEqual(bp.right.state(at: 0.6).cx, bare.state(at: 0.6 + cut).cx, accuracy: 1e-9)
+    }
+
+    func testShakePhaseSurvivesHeadTrim() {
+        let pc = constantCamera()
+        let shifted = pc.shiftedByHead(0.5)
+        XCTAssertEqual(shifted.shakeOffset, 0.5)
+        XCTAssertEqual(shifted.state(at: 0.8).cx, pc.state(at: 1.3).cx, accuracy: 1e-9, "頭トリムしても揺れが連続する")
+        XCTAssertEqual(shifted.state(at: 0.8).cy, pc.state(at: 1.3).cy, accuracy: 1e-9)
+    }
+
+    func testWindowBoxInClipBox() {
+        let box = TransformBox(center: CGPoint(x: 100, y: 100), width: 200, height: 100, rotation: 0)
+        // 中心 0.75/0.5・拡大率 2: 窓の中心は枠の中心から右へ 50、大きさは半分
+        let w = PseudoCameraMath.windowBox(in: box, state: PseudoCameraState(cx: 0.75, cy: 0.5, zoom: 2, rotation: 0))
+        XCTAssertEqual(Double(w.center.x), 150, accuracy: 1e-9)
+        XCTAssertEqual(Double(w.center.y), 100, accuracy: 1e-9)
+        XCTAssertEqual(w.width, 100, accuracy: 1e-9)
+        XCTAssertEqual(w.height, 50, accuracy: 1e-9)
+        XCTAssertEqual(w.rotation, 0, accuracy: 1e-9)
+        // 枠が 90 度回っていれば中心のずれも 90 度回る。カメラ側の回転は窓では逆向きに出る（90 − 10）
+        let boxR = TransformBox(center: CGPoint(x: 100, y: 100), width: 200, height: 100, rotation: 90)
+        let wr = PseudoCameraMath.windowBox(in: boxR, state: PseudoCameraState(cx: 1.0, cy: 0.5, zoom: 1, rotation: 10))
+        XCTAssertEqual(Double(wr.center.x), 100, accuracy: 1e-9)
+        XCTAssertEqual(Double(wr.center.y), 200, accuracy: 1e-9)
+        XCTAssertEqual(wr.rotation, 80, accuracy: 1e-9)
+        // 左右反転: 中心のずれが鏡像になり、回転の符号も逆になる
+        let wf = PseudoCameraMath.windowBox(in: box, state: PseudoCameraState(cx: 0.75, cy: 0.5, zoom: 2, rotation: 10), flipH: true)
+        XCTAssertEqual(Double(wf.center.x), 50, accuracy: 1e-9)
+        XCTAssertEqual(Double(wf.center.y), 100, accuracy: 1e-9)
+        XCTAssertEqual(wf.rotation, 10, accuracy: 1e-9)
+        // 両方反転: 中心は両軸とも鏡像、回転の符号は戻る
+        let wb = PseudoCameraMath.windowBox(in: box, state: PseudoCameraState(cx: 0.75, cy: 0.25, zoom: 2, rotation: 10), flipH: true, flipV: true)
+        XCTAssertEqual(Double(wb.center.x), 50, accuracy: 1e-9)
+        XCTAssertEqual(Double(wb.center.y), 125, accuracy: 1e-9)
+        XCTAssertEqual(wb.rotation, -10, accuracy: 1e-9)
+        // 上下反転だけでも回転の符号は逆になる
+        let wv = PseudoCameraMath.windowBox(in: box, state: PseudoCameraState(cx: 0.5, cy: 0.75, zoom: 2, rotation: 10), flipV: true)
+        XCTAssertEqual(Double(wv.center.y), 75, accuracy: 1e-9)
+        XCTAssertEqual(wv.rotation, 10, accuracy: 1e-9)
+        // 反転＋枠回転: 局所で反転してから、枠の回転で回す
+        let wfr = PseudoCameraMath.windowBox(in: boxR, state: PseudoCameraState(cx: 1.0, cy: 0.5, zoom: 1, rotation: 10), flipH: true)
+        XCTAssertEqual(Double(wfr.center.x), 100, accuracy: 1e-9)
+        XCTAssertEqual(Double(wfr.center.y), 0, accuracy: 1e-9)
+        XCTAssertEqual(wfr.rotation, 100, accuracy: 1e-9)
+    }
+
     // MARK: 窓のクランプ（C-04）と実効解像度（M-05）
 
     func testClampKeepsWindowInside() {

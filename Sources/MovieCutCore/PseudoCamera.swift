@@ -75,6 +75,9 @@ public struct PseudoCamera: Codable, Equatable, Sendable {
     public var lag: Double = 0.12
     /// 手ブレ感 0〜1（P-04）。既定 0。
     public var handheld: Double = 0
+    /// 手ブレの位相オフセット（秒）。分割・頭トリムでクリップの頭がずれても揺れが途切れないよう、
+    /// 切り取られた分だけ位相を進めて保持する（`state(at:)` は t + shakeOffset で揺れを評価する）。既定 0。
+    public var shakeOffset: Double = 0
     /// 追従対象の指定矩形（素材に対する割合。C-02）。未指定なら書かない。
     public var subjectRect: TrackRect? = nil
     /// カメラキーフレーム列（時刻順）。
@@ -87,7 +90,7 @@ public struct PseudoCamera: Codable, Equatable, Sendable {
     /// 回転の範囲（度）。
     public static let maxRotation = 45.0
 
-    static let knownKeys: Set<String> = ["enabled", "targetHeight", "smoothness", "lag", "handheld", "subjectRect", "keyframes"]
+    static let knownKeys: Set<String> = ["enabled", "targetHeight", "smoothness", "lag", "handheld", "shakeOffset", "subjectRect", "keyframes"]
 
     public init() {}
 
@@ -99,6 +102,7 @@ public struct PseudoCamera: Codable, Equatable, Sendable {
         p.smoothness = cl(smoothness, 0...1, 0.5)
         p.lag = cl(lag, 0...2, 0.12)
         p.handheld = cl(handheld, 0...1, 0)
+        p.shakeOffset = shakeOffset.isFinite ? shakeOffset : 0
         if let r = subjectRect { p.subjectRect = r.isValid ? r.normalized : nil }
         var seen: [PseudoCameraKeyframe] = []
         for k in keyframes where k.t.isFinite && k.t >= 0 {
@@ -119,6 +123,7 @@ public struct PseudoCamera: Codable, Equatable, Sendable {
         smoothness = l.double("smoothness") ?? 0.5
         lag = l.double("lag") ?? 0.12
         handheld = l.double("handheld") ?? 0
+        shakeOffset = l.double("shakeOffset") ?? 0
         subjectRect = l.value("subjectRect")
         keyframes = l.value("keyframes") ?? []
         extra = l.extra()
@@ -132,6 +137,7 @@ public struct PseudoCamera: Codable, Equatable, Sendable {
         try c.encode(smoothness, forKey: AnyKey("smoothness"))
         try c.encode(lag, forKey: AnyKey("lag"))
         try c.encode(handheld, forKey: AnyKey("handheld"))
+        if shakeOffset != 0 { try c.encode(shakeOffset, forKey: AnyKey("shakeOffset")) }
         try c.encodeIfPresent(subjectRect, forKey: AnyKey("subjectRect"))
         if !keyframes.isEmpty { try c.encode(keyframes, forKey: AnyKey("keyframes")) }
     }
@@ -159,14 +165,16 @@ public struct PseudoCamera: Codable, Equatable, Sendable {
 
     /// 時刻 t の状態（キーフレーム補間 + 手ブレの揺れ）。描画と表示はこれを使う。
     /// 手ブレは決定的な正弦波の重ね（Mac / Windows で同じ値になる。乱数は使わない）。
+    /// 揺れの位相は t + shakeOffset で評価する（分割・頭トリムで位相が途切れないため）。
     /// 拡大率 1 では窓に余白が無いため、揺れは描画側のクランプで消える（寄っているときだけ効く）。
     public func state(at t: Double) -> PseudoCameraState {
         var s = keyframeState(at: t)
         if handheld > 0 {
+            let ts = t + shakeOffset
             let a = handheld * 0.008
             let w = 2 * Double.pi
-            s.cx += a * (sin(t * w * 0.31 + 1.7) * 0.6 + sin(t * w * 0.83 + 0.4) * 0.4)
-            s.cy += a * (sin(t * w * 0.47 + 4.1) * 0.6 + sin(t * w * 1.13 + 2.2) * 0.4)
+            s.cx += a * (sin(ts * w * 0.31 + 1.7) * 0.6 + sin(ts * w * 0.83 + 0.4) * 0.4)
+            s.cy += a * (sin(ts * w * 0.47 + 4.1) * 0.6 + sin(ts * w * 1.13 + 2.2) * 0.4)
         }
         return s
     }
@@ -174,13 +182,19 @@ public struct PseudoCamera: Codable, Equatable, Sendable {
     // MARK: 分割 / 頭トリム（キーフレームはクリップの頭基準の時刻を持つ。全体精査 領域10 B1 と同じ作法）
 
     /// 分割: 切れ目に補間したキーを両側へ足して、値が途切れないようにする。
+    /// 手ブレの位相は右側へ cut だけ引き継ぐ（右側の局所時刻 t は元の t + cut に対応する）。
     public func split(at cut: Double) -> (left: PseudoCamera, right: PseudoCamera) {
-        guard !keyframes.isEmpty else { return (self, self) }
+        guard !keyframes.isEmpty else {
+            var r = self
+            r.shakeOffset = shakeOffset + cut
+            return (self, r.normalized)
+        }
         let boundary = keyframeState(at: cut)
         var l = self
         l.keyframes = (keyframes.filter { $0.t < cut - 1e-9 }
             + [PseudoCameraKeyframe(t: cut, cx: boundary.cx, cy: boundary.cy, zoom: boundary.zoom, rotation: boundary.rotation)]).sorted { $0.t < $1.t }
         var r = self
+        r.shakeOffset = shakeOffset + cut
         r.keyframes = ([PseudoCameraKeyframe(t: 0, cx: boundary.cx, cy: boundary.cy, zoom: boundary.zoom, rotation: boundary.rotation)]
             + keyframes.filter { $0.t > cut + 1e-9 }.map {
                 PseudoCameraKeyframe(t: $0.t - cut, cx: $0.cx, cy: $0.cy, zoom: $0.zoom, rotation: $0.rotation)
@@ -189,9 +203,12 @@ public struct PseudoCamera: Codable, Equatable, Sendable {
     }
 
     /// 頭トリム（頭が d 進む）: キーを -d する。頭より前は落とし、新しい頭の値が変わらないよう時刻 0 のキーを足す。
+    /// 手ブレの位相は d だけ引き継ぐ（新しい局所時刻 t は元の t + d に対応する）。
     public func shiftedByHead(_ d: Double) -> PseudoCamera {
-        guard !keyframes.isEmpty, d != 0 else { return self }
+        guard d != 0 else { return self }
         var p = self
+        p.shakeOffset = shakeOffset + d
+        guard !keyframes.isEmpty else { return p.normalized }
         let head = keyframeState(at: d)
         var ks = keyframes.filter { $0.t > d + 1e-9 }.map {
             PseudoCameraKeyframe(t: $0.t - d, cx: $0.cx, cy: $0.cy, zoom: $0.zoom, rotation: $0.rotation)
@@ -210,6 +227,24 @@ public enum PseudoCameraMath {
     /// 切り抜きの実効解像度（出力に対する割合。M-05）。拡大率を上げると下がる。
     public static func effectiveResolution(zoom: Double) -> Double {
         zoom.isFinite && zoom > 0 ? 1 / zoom : 1
+    }
+
+    /// クリップの表示枠（キャンバス画素、TransformBox）の中での窓の枠。主プレビューの重ね表示用。
+    /// 窓は素材に対する割合で決まるので、枠の大きさは表示枠 ÷ 拡大率、回転は表示枠の回転 + カメラの回転。
+    public static func windowBox(in box: TransformBox, state s: PseudoCameraState, flipH: Bool = false, flipV: Bool = false) -> TransformBox {
+        let z = max(s.zoom, 1e-9)
+        var lx = (s.cx - 0.5) * box.width, ly = (s.cy - 0.5) * box.height
+        if flipH { lx = -lx }
+        if flipV { ly = -ly }
+        let a = box.rotation * Double.pi / 180
+        let cx = Double(box.center.x) + lx * cos(a) - ly * sin(a)
+        let cy = Double(box.center.y) + lx * sin(a) + ly * cos(a)
+        // カメラの回転は、絵を時計回りに回して窓を水平に切り出すため、窓側では逆向きに出る。
+        // 反転が片方だけのときは鏡像になるので、回転の向きもさらに逆になる。
+        let camRot = (flipH != flipV) ? s.rotation : -s.rotation
+        return TransformBox(center: CGPoint(x: cx, y: cy),
+                            width: box.width / z, height: box.height / z,
+                            rotation: box.rotation + camRot)
     }
 
     /// 状態から窓の矩形（素材に対する割合。回転は含まない外形ではなく、回転前の窓そのもの）。
