@@ -122,18 +122,69 @@ final class GeneratorFrameBugfixTests: XCTestCase {
         XCTAssertEqual(assets.videoNaturalSize(path: url.path), CGSize(width: 160, height: 90))
     }
 
-    /// BC2-01: 停止コマの取得に失敗しても、直前の正常コマで受けて真っ黒にしない。
-    /// 書き出し向け(generatorFrame の既定)では違う時刻のコマを差し替えない。
-    func testFailedStoppedFrameFallsBackToLastGoodFrame() async throws {
-        let url = try await writeVideo()
+    /// ノイズ画の動画(640x360・10fps・6 秒)。ファイルが大きく、generator が全量を
+    /// メモリに抱え込まないので、差し替え後の失敗を安定して再現できる。
+    private func writeNoiseVideo(_ name: String = "big.mp4") async throws -> URL {
+        let url = dir.appendingPathComponent(name)
+        let w = 640, h = 360, fps = 10, seconds = 6
+        let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
+        let vIn = AVAssetWriterInput(mediaType: .video, outputSettings: [
+            AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: w, AVVideoHeightKey: h,
+            AVVideoCompressionPropertiesKey: [AVVideoMaxKeyFrameIntervalKey: 10, AVVideoAllowFrameReorderingKey: false]])
+        let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: vIn, sourcePixelBufferAttributes: [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+            kCVPixelBufferWidthKey as String: w, kCVPixelBufferHeightKey as String: h])
+        writer.add(vIn)
+        XCTAssertTrue(writer.startWriting())
+        writer.startSession(atSourceTime: .zero)
+        var seed: UInt64 = 0x9e3779b97f4a7c15
+        func rnd() -> UInt8 { seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17; return UInt8(truncatingIfNeeded: seed >> 32) }
+        for f in 0..<(fps * seconds) {
+            while !vIn.isReadyForMoreMediaData { try await Task.sleep(nanoseconds: 2_000_000) }
+            var pb: CVPixelBuffer?
+            CVPixelBufferCreate(nil, w, h, kCVPixelFormatType_32BGRA, nil, &pb)
+            let buf = try XCTUnwrap(pb)
+            CVPixelBufferLockBaseAddress(buf, [])
+            let base = CVPixelBufferGetBaseAddress(buf)!.assumingMemoryBound(to: UInt8.self)
+            let bpr = CVPixelBufferGetBytesPerRow(buf)
+            for y in 0..<h { for x in 0..<w { let o = y * bpr + x * 4; base[o] = rnd(); base[o + 1] = rnd(); base[o + 2] = rnd(); base[o + 3] = 255 } }
+            CVPixelBufferUnlockBaseAddress(buf, [])
+            adaptor.append(buf, withPresentationTime: CMTime(value: CMTimeValue(f), timescale: CMTimeScale(fps)))
+        }
+        vIn.markAsFinished()
+        await writer.finishWriting()
+        XCTAssertEqual(writer.status, .completed, "\(String(describing: writer.error))")
+        return url
+    }
+
+    /// BC2-01: 素材自体が読めなくなった場合は、直前の正常コマでごまかさず nil を返す
+    /// (プレビュー側が「素材なし」の札を出せるように。精査 C-2)。
+    /// あわせて、書き出し経路(generatorFrame の既定)が別時刻のコマや再試行で
+    /// ごまかさないことも見る(精査 C-1)。
+    func testMissingMaterialDoesNotReuseLastGoodFrame() async throws {
+        let url = try await writeNoiseVideo()
         let assets = RenderAssets()
         XCTAssertNotNil(assets.videoFrame(path: url.path, time: 0.5), "前提: 読めるうちは取れる")
         // ファイルを壊れた中身に差し替える(削除だと開いている generator が読み続けてしまうため)。
-        // 「読めなかった」記録が無い状態での差し替えなので、直前コマの受け皿は消えない。
         try Data("not a video".utf8).write(to: url)
-        XCTAssertNotNil(assets.videoFrame(path: url.path, time: 1.5),
-                        "素材が読めなくなっても、停止プレビューは直前の正常コマを返す(真っ黒にしない)")
-        XCTAssertNil(assets.generatorFrame(path: url.path, time: 1.5),
+        XCTAssertNil(assets.videoFrame(path: url.path, time: 5.5),
+                     "素材が読めないときは直前コマを返さない(素材なしとして扱う)")
+        XCTAssertNil(assets.generatorFrame(path: url.path, time: 5.5),
                      "書き出し経路では失敗を nil のまま返す(違う時刻のコマでごまかさない)")
+    }
+
+    /// BC2-01: 素材の一部のコマが壊れて読めなくても、停止プレビューは真っ黒にならない
+    /// (再試行か直前の正常コマのどちらかで受ける)。
+    func testStoppedFrameSurvivesCorruptedSamples() async throws {
+        let url = try await writeVideo()
+        let assets = RenderAssets()
+        XCTAssertNotNil(assets.videoFrame(path: url.path, time: 0.5), "前提: 読めるうちは取れる")
+        // mdat の中ほど(後半のコマ)を潰す。moov は末尾にあるので、素材としては開けるまま。
+        var data = try Data(contentsOf: url)
+        let lo = data.count * 2 / 5, hi = data.count * 3 / 5
+        data.replaceSubrange(lo..<hi, with: [UInt8](repeating: 0, count: hi - lo))
+        try data.write(to: url)
+        XCTAssertNotNil(assets.videoFrame(path: url.path, time: 1.2),
+                        "一部のコマが壊れても、停止プレビューは真っ黒にならない")
     }
 }

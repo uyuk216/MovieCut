@@ -22,12 +22,16 @@ public final class RenderAssets {
     /// 生成・コピー・再試行はすべてこのロックの中で行う(素材の読み自体は呼び出しスレッドで行い、
     /// メインスレッドからは `videoNaturalSize` 経由の大きさ取得だけが使われる)。
     private let generatorLock = NSLock()
-    /// 直前に取得に成功したコマ(パスごと。最大 4 件まで古い順に捨てる)。
+    /// 直前に取得に成功したコマと、そのときのファイルの指紋(パスごと。最大 4 件まで古い順に捨てる)。
     /// 停止コマの取得に失敗したとき、真っ黒にせずこのコマを返すための受け皿(書き出し経路では使わない)。
-    private var lastGoodFrames: [String: CGImage] = [:]
+    /// 指紋が変わっていたら素材が差し替わったということなので返さない(「素材なし」の側に倒す)。
+    private var lastGoodFrames: [String: (img: CGImage, signature: String)] = [:]
     private var lastGoodOrder: [String] = []
     /// 動画の自然な大きさ(向き補正後)のキャッシュ。コマをデコードせず大きさだけを返すため。
     private var naturalSizes: [String: CGSize] = [:]
+    /// 大きさが取れなかった動画 → そのときのファイルの指紋。同じ指紋のあいだは再ロードしない
+    /// (読めない素材が選択されている間、メインスレッドで毎回 AVURLAsset を開き直さないため)。
+    private var naturalSizeFailures: [String: String] = [:]
     /// 読めなかった動画 → そのときのファイルの指紋(更新日時+大きさ。無ければ空)。同じ指紋のあいだだけ「見つからない」扱いにし、
     /// 差し替え・再リンクで中身が変わったら読み直す(恒久的に黒にしない)。
     private var missingVideos: [String: String] = [:]
@@ -465,11 +469,16 @@ public final class RenderAssets {
     /// メインスレッドのレイアウト計算(`Renderer.objectSize`)から呼んでもコマ取得で固まらない。
     /// 読めなければ nil。結果はキャッシュする(素材が差し替わったら `isMissingVideoLocked` 側で消える)。
     public func videoNaturalSize(path: String) -> CGSize? {
+        let sig = Self.fileSignature(path)
         lock.lock()
         if let s = naturalSizes[path] { lock.unlock(); return s }
+        if naturalSizeFailures[path] == sig { lock.unlock(); return nil }
         lock.unlock()
         let s = Self.naturalSize(ofVideo: path)
-        if let s { lock.lock(); naturalSizes[path] = s; lock.unlock() }
+        lock.lock()
+        if let s { naturalSizes[path] = s; naturalSizeFailures[path] = nil }
+        else { naturalSizeFailures[path] = sig }
+        lock.unlock()
         return s
     }
 
@@ -525,6 +534,7 @@ public final class RenderAssets {
         for k in generators.keys where k == path || k.hasPrefix(path + "\u{0}") { generators[k] = nil }
         firstFrameTimes[path] = nil
         naturalSizes[path] = nil
+        naturalSizeFailures[path] = nil
         lastGoodFrames[path] = nil
         lastGoodOrder.removeAll { $0 == path }
         return false
@@ -532,26 +542,29 @@ public final class RenderAssets {
 
     /// AVAssetImageGenerator で任意時刻のフレームを取る(正確・低速)。
     /// generator の使用は `generatorLock` で直列化する(同時使用で固まるため)。
-    /// 通常の取得に失敗したら、許容幅を広げた新規 generator で 1 回だけ取り直す
-    /// (セグメント連結 mp4 等で、狭い許容幅では失敗する時刻があるため)。
-    /// `fallbackToLastGood` のときは、それでも取れなければ直前の正常コマを返す(真っ黒にしない)。
-    /// 書き出し経路からは false で呼ぶこと(違う時刻のコマを書き出してしまわないため)。
+    /// `fallbackToLastGood` は停止中のプレビュー経路専用(書き出し経路からは false で呼ぶこと)：
+    /// 通常の取得に失敗したら許容幅を広げた新規 generator で 1 回だけ取り直し
+    /// (セグメント連結 mp4 等で、狭い許容幅では失敗する時刻があるため)、
+    /// それでも取れなければ直前の正常コマを返す(真っ黒にしない)。
+    /// 書き出し経路では再試行も直前コマも使わない(違う時刻のコマを黙って書き出さないため)。
+    /// 素材自体が読めない記録(missingVideos)があるときは直前コマも返さない
+    /// (「素材なし」の札を出す側に倒す)。
     func generatorFrame(path: String, time: Double, exact: Bool = false, fallbackToLastGood: Bool = false) -> CGImage? {
         generatorLock.lock()
         defer { generatorLock.unlock() }
         if let img = generatorFrameLocked(path: path, time: time, exact: exact) {
-            rememberLastGood(img, path: path)
+            if fallbackToLastGood { rememberLastGood(img, path: path) }
             return img
         }
+        guard fallbackToLastGood else { return nil }
         if let img = generatorFrameWideRetry(path: path, time: time) {
             rememberLastGood(img, path: path)
             return img
         }
-        if fallbackToLastGood {
-            lock.lock(); defer { lock.unlock() }
-            return lastGoodFrames[path]
-        }
-        return nil
+        lock.lock(); defer { lock.unlock() }
+        if missingVideos[path] != nil { return nil }
+        guard let good = lastGoodFrames[path], good.signature == Self.fileSignature(path) else { return nil }
+        return good.img
     }
 
     /// 直前の正常コマを覚える(縮小コマは大きさが違うので対象外)。`generatorLock` を持って呼ぶこと。
@@ -560,7 +573,7 @@ public final class RenderAssets {
         let scale = previewSession ? sessionVideoScale : 1
         guard scale >= 1 else { return }
         if lastGoodFrames[path] == nil { lastGoodOrder.append(path) }
-        lastGoodFrames[path] = img
+        lastGoodFrames[path] = (img, Self.fileSignature(path))
         while lastGoodOrder.count > 4 {
             let old = lastGoodOrder.removeFirst()
             lastGoodFrames[old] = nil
