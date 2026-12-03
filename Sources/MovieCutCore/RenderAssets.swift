@@ -16,6 +16,18 @@ public final class RenderAssets {
     private var visemeCache: [String: [Viseme]?] = [:]
     private var missingEnvelopes: Set<String> = []
     private var generators: [String: AVAssetImageGenerator] = [:]
+    /// AVAssetImageGenerator の使用を直列化する専用ロック。同じ generator へ複数スレッドから同時に
+    /// `copyCGImage` を呼ぶと FigSemaphoreWait のまま返らなくなる(実測で再現: 共有 generator への
+    /// 8 スレッド同時呼び出しが phone.mp4 / video.mp4 とも 30 秒で終わらない)。
+    /// 生成・コピー・再試行はすべてこのロックの中で行う(素材の読み自体は呼び出しスレッドで行い、
+    /// メインスレッドからは `videoNaturalSize` 経由の大きさ取得だけが使われる)。
+    private let generatorLock = NSLock()
+    /// 直前に取得に成功したコマ(パスごと。最大 4 件まで古い順に捨てる)。
+    /// 停止コマの取得に失敗したとき、真っ黒にせずこのコマを返すための受け皿(書き出し経路では使わない)。
+    private var lastGoodFrames: [String: CGImage] = [:]
+    private var lastGoodOrder: [String] = []
+    /// 動画の自然な大きさ(向き補正後)のキャッシュ。コマをデコードせず大きさだけを返すため。
+    private var naturalSizes: [String: CGSize] = [:]
     /// 読めなかった動画 → そのときのファイルの指紋(更新日時+大きさ。無ければ空)。同じ指紋のあいだだけ「見つからない」扱いにし、
     /// 差し替え・再リンクで中身が変わったら読み直す(恒久的に黒にしない)。
     private var missingVideos: [String: String] = [:]
@@ -449,6 +461,18 @@ public final class RenderAssets {
         return videoSizes[path]
     }
 
+    /// 動画の自然な大きさ(向き補正後)。コマはデコードしない(トラックのメタデータだけ)ので、
+    /// メインスレッドのレイアウト計算(`Renderer.objectSize`)から呼んでもコマ取得で固まらない。
+    /// 読めなければ nil。結果はキャッシュする(素材が差し替わったら `isMissingVideoLocked` 側で消える)。
+    public func videoNaturalSize(path: String) -> CGSize? {
+        lock.lock()
+        if let s = naturalSizes[path] { lock.unlock(); return s }
+        lock.unlock()
+        let s = Self.naturalSize(ofVideo: path)
+        if let s { lock.lock(); naturalSizes[path] = s; lock.unlock() }
+        return s
+    }
+
     /// 元の素材の大きさ(向きを直した後)。読めなければ nil。
     static func naturalSize(ofVideo path: String) -> CGSize? {
         let asset = AVURLAsset(url: URL(fileURLWithPath: path))
@@ -482,7 +506,8 @@ public final class RenderAssets {
             return seq?.frame(at: time)
         }
         lock.unlock()
-        return generatorFrame(path: src, time: time, exact: exact || reverse)
+        // 停止中のプレビュー経路: 取得に失敗しても真っ黒にせず、直前の正常コマで受ける
+        return generatorFrame(path: src, time: time, exact: exact || reverse, fallbackToLastGood: true)
     }
 
     private static func fileSignature(_ path: String) -> String {
@@ -499,11 +524,68 @@ public final class RenderAssets {
         // 読めなかったときの generator(古い asset を抱えている)も捨てて、作り直す
         for k in generators.keys where k == path || k.hasPrefix(path + "\u{0}") { generators[k] = nil }
         firstFrameTimes[path] = nil
+        naturalSizes[path] = nil
+        lastGoodFrames[path] = nil
+        lastGoodOrder.removeAll { $0 == path }
         return false
     }
 
     /// AVAssetImageGenerator で任意時刻のフレームを取る(正確・低速)。
-    func generatorFrame(path: String, time: Double, exact: Bool = false) -> CGImage? {
+    /// generator の使用は `generatorLock` で直列化する(同時使用で固まるため)。
+    /// 通常の取得に失敗したら、許容幅を広げた新規 generator で 1 回だけ取り直す
+    /// (セグメント連結 mp4 等で、狭い許容幅では失敗する時刻があるため)。
+    /// `fallbackToLastGood` のときは、それでも取れなければ直前の正常コマを返す(真っ黒にしない)。
+    /// 書き出し経路からは false で呼ぶこと(違う時刻のコマを書き出してしまわないため)。
+    func generatorFrame(path: String, time: Double, exact: Bool = false, fallbackToLastGood: Bool = false) -> CGImage? {
+        generatorLock.lock()
+        defer { generatorLock.unlock() }
+        if let img = generatorFrameLocked(path: path, time: time, exact: exact) {
+            rememberLastGood(img, path: path)
+            return img
+        }
+        if let img = generatorFrameWideRetry(path: path, time: time) {
+            rememberLastGood(img, path: path)
+            return img
+        }
+        if fallbackToLastGood {
+            lock.lock(); defer { lock.unlock() }
+            return lastGoodFrames[path]
+        }
+        return nil
+    }
+
+    /// 直前の正常コマを覚える(縮小コマは大きさが違うので対象外)。`generatorLock` を持って呼ぶこと。
+    private func rememberLastGood(_ img: CGImage, path: String) {
+        lock.lock(); defer { lock.unlock() }
+        let scale = previewSession ? sessionVideoScale : 1
+        guard scale >= 1 else { return }
+        if lastGoodFrames[path] == nil { lastGoodOrder.append(path) }
+        lastGoodFrames[path] = img
+        while lastGoodOrder.count > 4 {
+            let old = lastGoodOrder.removeFirst()
+            lastGoodFrames[old] = nil
+        }
+    }
+
+    /// 許容幅を無制限にした新規 generator で最も近いコマを取る。`generatorLock` を持って呼ぶこと。
+    private func generatorFrameWideRetry(path: String, time: Double) -> CGImage? {
+        lock.lock()
+        if isMissingVideoLocked(path) { lock.unlock(); return nil }
+        let scale = previewSession ? sessionVideoScale : 1
+        lock.unlock()
+        let g = AVAssetImageGenerator(asset: AVURLAsset(url: URL(fileURLWithPath: path)))
+        g.appliesPreferredTrackTransform = true
+        g.requestedTimeToleranceBefore = .positiveInfinity
+        g.requestedTimeToleranceAfter = .positiveInfinity
+        if scale < 1, let nat = Self.naturalSize(ofVideo: path) {
+            g.maximumSize = Self.scaledPixelSize(nat, scale: scale)
+        }
+        let t = CMTime(seconds: max(0, time), preferredTimescale: 600)
+        return try? g.copyCGImage(at: t, actualTime: nil)
+    }
+
+    /// `generatorFrame` の本体。`generatorLock` を持って呼ぶこと。
+    private func generatorFrameLocked(path: String, time: Double, exact: Bool = false) -> CGImage? {
         lock.lock()
         if isMissingVideoLocked(path) { lock.unlock(); return nil }
         // プレビュー再生中だけ縮小。キーに印を足して、等倍・exact の generator と混ざらないようにする

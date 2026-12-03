@@ -892,7 +892,7 @@ public struct Renderer {
             guard let src = c.src else { return nil }
             let size: CGSize?
             if c.type == .image { size = assets.image(at: src).map { CGSize(width: $0.width, height: $0.height) } }
-            else { size = assets.knownVideoSize(path: src) ?? videoFrame(c, src: src, at: t).map { CGSize(width: $0.width, height: $0.height) } }
+            else { size = assets.knownVideoSize(path: src) ?? assets.videoNaturalSize(path: src) }  // 大きさのためだけにコマをデコードしない(メインスレッドのレイアウト計算からも呼ばれる。コマ取得は固まることがあるため、取っ手・配置の計算はトラックの大きさで足りる)
             guard let s = size, s.width > 0, s.height > 0 else { return nil }
             let fit = min(W / s.width, H / s.height) * pose.scale
             let crop = c.cropOrDefault
