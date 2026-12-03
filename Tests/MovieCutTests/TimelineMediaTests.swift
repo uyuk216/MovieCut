@@ -15,10 +15,14 @@ final class TimelineMediaTests: XCTestCase {
     override func setUp() async throws {
         dir = FileManager.default.temporaryDirectory.appendingPathComponent("a6-media-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        // 共有キャッシュの裏作業(前のテストの残り)が終わるのを待ってから空にする。
+        // removeAll() は順番待ち・実行中の依頼を消さないため、残りがあると waitUntilIdle の時間切れや取り違えの元になる。
+        _ = await TimelineMediaCache.shared.waitUntilIdle(timeout: 30)
         TimelineMediaCache.shared.removeAll()
     }
 
     override func tearDown() async throws {
+        _ = await TimelineMediaCache.shared.waitUntilIdle(timeout: 30)
         try? FileManager.default.removeItem(at: dir)
     }
 

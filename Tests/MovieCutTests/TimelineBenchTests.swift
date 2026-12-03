@@ -75,6 +75,7 @@ final class TimelineBenchTests: XCTestCase {
         window.contentView = canvas
         canvas.model = m
         canvas.syncFromModel()
+        _ = await TimelineMediaCache.shared.waitUntilIdle(timeout: 30)
         TimelineMediaCache.shared.removeAll()
         canvas.setNeedsDisplay(canvas.bounds); canvas.display()
         let cold = canvas.lastDrawMs
