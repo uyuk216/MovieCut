@@ -121,14 +121,13 @@ public enum EdlExporter {
         }
         if cleaned.isEmpty { cleaned = "AX" }
         var candidate = String(cleaned.prefix(8))
-        if used.values.contains(candidate) {
-            var n = 2
-            while n < 100 {
-                let suffix = String(n)
-                let c = String(cleaned.prefix(8 - suffix.count)) + suffix
-                if !used.values.contains(c) { candidate = c; break }
-                n += 1
-            }
+        // 衝突する限り連番を付け続ける(BC4-12)。99 で打ち切ると、100 件目以降に
+        // 重複したリール名を返してしまう。連番が長くなる分だけ元の名前を短くする。
+        var n = 2
+        while used.values.contains(candidate) {
+            let suffix = String(n)
+            candidate = String(cleaned.prefix(max(0, 8 - suffix.count))) + suffix
+            n += 1
         }
         used[key] = candidate
         return candidate
