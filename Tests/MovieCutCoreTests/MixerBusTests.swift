@@ -52,6 +52,28 @@ final class MixerBusTests: XCTestCase {
         XCTAssertNotEqual(token1, token2, "パラメータを変えると鍵が変わる")
     }
 
+    /// BC4-09 回帰: 型違いの id／busId(数値など)が退避されずに消え、保存で別物にならないこと。
+    /// 旧実装は MixerBus.id が数値だと初期値の newId() に化け、往復でバス参照が壊れた。
+    func testTypeMismatchedBusIdIsPreservedVerbatim() throws {
+        let bus = try JSONDecoder().decode(MixerBus.self, from: Data(#"{"id": 123, "name": "Drums", "gain": 1.5}"#.utf8))
+        let out = try JSONEncoder().encode(bus)
+        let obj = try XCTUnwrap(JSONSerialization.jsonObject(with: out) as? [String: Any])
+        XCTAssertEqual((obj["id"] as? NSNumber)?.intValue, 123, "数値の id がそのまま書き戻される: \(obj)")
+        XCTAssertEqual(obj["name"] as? String, "Drums")
+        XCTAssertEqual((obj["gain"] as? NSNumber)?.doubleValue, 1.5)
+        // 文字列の id は従来どおり往復する
+        let normal = try JSONDecoder().decode(MixerBus.self, from: Data(#"{"id": "bus1", "name": "x"}"#.utf8))
+        XCTAssertEqual(normal.id, "bus1")
+        let out2 = try JSONEncoder().encode(normal)
+        let obj2 = try XCTUnwrap(JSONSerialization.jsonObject(with: out2) as? [String: Any])
+        XCTAssertEqual(obj2["id"] as? String, "bus1")
+        // BusSend.busId も同じ作法
+        let send = try JSONDecoder().decode(BusSend.self, from: Data(#"{"busId": 42, "level": 0.5}"#.utf8))
+        let out3 = try JSONEncoder().encode(send)
+        let obj3 = try XCTUnwrap(JSONSerialization.jsonObject(with: out3) as? [String: Any])
+        XCTAssertEqual((obj3["busId"] as? NSNumber)?.intValue, 42, "数値の busId がそのまま書き戻される: \(obj3)")
+    }
+
     func testUnknownOutputBusFallsBackToMaster() {
         var p = Project()
         p.tracks[0].outputBusId = "no-such-bus"
