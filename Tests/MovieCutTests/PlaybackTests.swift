@@ -281,6 +281,51 @@ final class PlaybackTests: XCTestCase {
         XCTAssertNotNil(c.lastMixError)
     }
 
+    // MARK: BC2-03: 鍵の計算(素材ファイルの更新日時を読む)をメインスレッドで行わない
+
+    /// 鍵の計算がどのスレッドで走ったかを記録する箱。
+    private final class KeyThreadRecorder: @unchecked Sendable {
+        private let lock = NSLock()
+        private(set) var wasMainThread: Bool?
+        func record() {
+            lock.lock(); defer { lock.unlock() }
+            wasMainThread = Thread.isMainThread
+        }
+    }
+
+    func testWarmUpComputesKeyOffMainThread() async {
+        let (m, c, _, _) = make()
+        _ = m   // モデルはコントローラから弱参照なので、テストの間は保持する
+        let recorder = KeyThreadRecorder()
+        c.keyMaker = { p in recorder.record(); return AudioCacheKey.make(for: p, fileDate: { _ in nil }) }
+        c.warmUp()
+        for _ in 0..<100 where c.rebuildCount < 1 { try? await Task.sleep(nanoseconds: 20_000_000) }
+        XCTAssertGreaterThanOrEqual(c.rebuildCount, 1, "warmUp でミックスが作られる")
+        XCTAssertEqual(recorder.wasMainThread, false, "鍵の計算はメインスレッドで行わない(BC2-03)")
+    }
+
+    func testWarmUpReturnsImmediatelyWhileKeyComputationIsSlow() async {
+        let (m, c, _, _) = make()
+        _ = m   // モデルはコントローラから弱参照なので、テストの間は保持する
+        c.keyMaker = { p in Thread.sleep(forTimeInterval: 1.0); return AudioCacheKey.make(for: p, fileDate: { _ in nil }) }
+        let start = Date()
+        c.warmUp()
+        let elapsed = Date().timeIntervalSince(start)
+        XCTAssertLessThan(elapsed, 0.5, "鍵の計算が遅くても warmUp は待たない(BC2-03)")
+        for _ in 0..<150 where c.rebuildCount < 1 { try? await Task.sleep(nanoseconds: 20_000_000) }
+        XCTAssertGreaterThanOrEqual(c.rebuildCount, 1, "背景の鍵計算の後にミックスが作られる")
+    }
+
+    func testPlayComputesKeyOffMainThread() async {
+        let (m, c, _, _) = make()
+        _ = m   // モデルはコントローラから弱参照なので、テストの間は保持する
+        let recorder = KeyThreadRecorder()
+        c.keyMaker = { p in recorder.record(); return AudioCacheKey.make(for: p, fileDate: { _ in nil }) }
+        await startPlaying(c)
+        XCTAssertTrue(c.isPlaying)
+        XCTAssertEqual(recorder.wasMainThread, false, "再生開始時の鍵の計算もメインスレッドで行わない(BC2-03)")
+    }
+
     // MARK: キー操作
 
     func testKeyRouterIgnoresTextInputs() {
