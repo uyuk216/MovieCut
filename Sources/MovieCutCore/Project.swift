@@ -1241,8 +1241,11 @@ public final class ExtraSalvageTracker: Equatable {
         t.salvagedKeys = salvagedKeys; t.droppedKeys = droppedKeys; t.sourceFormatValue = sourceFormatValue
         return t
     }
-    /// 探査の再入防止(自分自身を探査している間)。
+    /// 探査の再入防止(自分自身を探査している間)。`lock` の中でだけ触る。
     private var probing = false
+    /// 構造体のコピー同士で共有されるため、複数スレッドからの保存で `droppedKeys` / `probing` が競合しないよう直列化する。
+    /// 同じスレッドの再入(探査中の encode が再び extraToWrite を呼ぶ)に備えて再帰ロック。
+    private let lock = NSRecursiveLock()
     public init() {}
     public static func == (a: ExtraSalvageTracker, b: ExtraSalvageTracker) -> Bool { true }
 
@@ -1253,6 +1256,7 @@ public final class ExtraSalvageTracker: Equatable {
     /// そのうち退避した既知キーがあれば `droppedKeys` に記録して、今回の保存から書き戻さない。
     /// 探査に失敗した場合は、記録済みの `droppedKeys` だけを差し引く(従来の振る舞いに倒す)。
     public func extraToWrite<T: Encodable>(extra: [String: JSONValue], probe: () -> T?) -> [String: JSONValue] {
+        lock.lock(); defer { lock.unlock() }
         guard !salvagedKeys.isEmpty || !droppedKeys.isEmpty else { return extra }
         if !probing, Thread.current.threadDictionary[Self.probeGuardKey] == nil {
             probing = true
