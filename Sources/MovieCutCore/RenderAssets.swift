@@ -441,8 +441,12 @@ public final class RenderAssets {
     /// - `reverse`: 逆再生のクリップ。書き出しモードでは、後ろから読んだ区間をメモリの束に置いて返す(`ReverseVideoFrames`)。
     /// - `exact`: 速度が変わる・逆再生・フリーズのクリップ。generator の許容幅を 0 にして「その時刻に出ているコマ」を返す
     ///   (書き出しの順次読みと同じコマになる)。速度 1 の順再生は従来どおり(許容幅 1/120 秒)。
-    public func videoFrame(path: String, time: Double, reverse: Bool = false, exact: Bool = false) -> CGImage? {
-        let img = videoFrameUncounted(path: path, time: time, reverse: reverse, exact: exact)
+    /// - `fallbackToLastGood`: 停止中のプレビュー描画だけが true にする。取得に失敗したとき、
+    ///   広許容幅の再試行と直前の正常コマで受ける(真っ黒にしない)。
+    ///   書き出し・静止画・サムネイルなどファイルに書く経路は false のまま
+    ///   (別時刻のコマを黙って書かないため)。
+    public func videoFrame(path: String, time: Double, reverse: Bool = false, exact: Bool = false, fallbackToLastGood: Bool = false) -> CGImage? {
+        let img = videoFrameUncounted(path: path, time: time, reverse: reverse, exact: exact, fallbackToLastGood: fallbackToLastGood)
         if let img {
             lock.lock()
             if videoSizes[path] == nil {
@@ -469,9 +473,11 @@ public final class RenderAssets {
     /// メインスレッドのレイアウト計算(`Renderer.objectSize`)から呼んでもコマ取得で固まらない。
     /// 読めなければ nil。結果はキャッシュする(素材が差し替わったら `isMissingVideoLocked` 側で消える)。
     public func videoNaturalSize(path: String) -> CGSize? {
-        let sig = Self.fileSignature(path)
         lock.lock()
         if let s = naturalSizes[path] { lock.unlock(); return s }
+        lock.unlock()
+        let sig = Self.fileSignature(path)
+        lock.lock()
         if naturalSizeFailures[path] == sig { lock.unlock(); return nil }
         lock.unlock()
         let s = Self.naturalSize(ofVideo: path)
@@ -490,7 +496,7 @@ public final class RenderAssets {
         return CGSize(width: abs(r.width), height: abs(r.height))
     }
 
-    private func videoFrameUncounted(path: String, time: Double, reverse: Bool, exact: Bool) -> CGImage? {
+    private func videoFrameUncounted(path: String, time: Double, reverse: Bool, exact: Bool, fallbackToLastGood: Bool) -> CGImage? {
         lock.lock()
         let src = sourcePathLocked(path)     // プロキシを読むのはプレビューだけ
         if exportMode, reverse {   // 読めない記録があっても束は作る(読み側が失敗を自分で判断する。記録で止めると1回の失敗で以後全コマが黒くなる)
@@ -515,8 +521,8 @@ public final class RenderAssets {
             return seq?.frame(at: time)
         }
         lock.unlock()
-        // 停止中のプレビュー経路: 取得に失敗しても真っ黒にせず、直前の正常コマで受ける
-        return generatorFrame(path: src, time: time, exact: exact || reverse, fallbackToLastGood: true)
+        // 呼び出し側が明示したときだけ、取得失敗を再試行と直前の正常コマで受ける
+        return generatorFrame(path: src, time: time, exact: exact || reverse, fallbackToLastGood: fallbackToLastGood)
     }
 
     private static func fileSignature(_ path: String) -> String {

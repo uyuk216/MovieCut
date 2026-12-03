@@ -164,10 +164,10 @@ final class GeneratorFrameBugfixTests: XCTestCase {
     func testMissingMaterialDoesNotReuseLastGoodFrame() async throws {
         let url = try await writeNoiseVideo()
         let assets = RenderAssets()
-        XCTAssertNotNil(assets.videoFrame(path: url.path, time: 0.5), "前提: 読めるうちは取れる")
+        XCTAssertNotNil(assets.videoFrame(path: url.path, time: 0.5, fallbackToLastGood: true), "前提: 読めるうちは取れる(直前コマも保持される)")
         // ファイルを壊れた中身に差し替える(削除だと開いている generator が読み続けてしまうため)。
         try Data("not a video".utf8).write(to: url)
-        XCTAssertNil(assets.videoFrame(path: url.path, time: 5.5),
+        XCTAssertNil(assets.videoFrame(path: url.path, time: 5.5, fallbackToLastGood: true),
                      "素材が読めないときは直前コマを返さない(素材なしとして扱う)")
         XCTAssertNil(assets.generatorFrame(path: url.path, time: 5.5),
                      "書き出し経路では失敗を nil のまま返す(違う時刻のコマでごまかさない)")
@@ -178,13 +178,50 @@ final class GeneratorFrameBugfixTests: XCTestCase {
     func testStoppedFrameSurvivesCorruptedSamples() async throws {
         let url = try await writeVideo()
         let assets = RenderAssets()
-        XCTAssertNotNil(assets.videoFrame(path: url.path, time: 0.5), "前提: 読めるうちは取れる")
+        XCTAssertNotNil(assets.videoFrame(path: url.path, time: 0.5, fallbackToLastGood: true), "前提: 読めるうちは取れる")
         // mdat の中ほど(後半のコマ)を潰す。moov は末尾にあるので、素材としては開けるまま。
         var data = try Data(contentsOf: url)
         let lo = data.count * 2 / 5, hi = data.count * 3 / 5
         data.replaceSubrange(lo..<hi, with: [UInt8](repeating: 0, count: hi - lo))
         try data.write(to: url)
-        XCTAssertNotNil(assets.videoFrame(path: url.path, time: 1.2),
+        XCTAssertNotNil(assets.videoFrame(path: url.path, time: 1.2, fallbackToLastGood: true),
                         "一部のコマが壊れても、停止プレビューは真っ黒にならない")
+    }
+
+    /// 再精査 R-1: ファイルに書く経路(静止画書き出し・サムネイル等。fallbackToLastGood を
+    /// 立てない経路)は、コマ取得に失敗しても別時刻のコマでごまかさない。
+    /// 停止プレビュー経路(フラグあり)は同じ失敗でも直前の正常コマで受ける。
+    /// 同じ大きさのまま中身を潰し、更新日時を戻して指紋を保つ(直前コマが使える条件を揃える)。
+    /// 映像に「穴」(サンプルの無い時間帯)がある mp4。0〜1 秒と 2〜3 秒にだけ映像があり、1〜2 秒は空。
+    /// BC2-01 の素材(セグメント連結 mp4)と同じ構造で、穴の時刻は通常取得が失敗する。
+    private func writeGapVideo(_ name: String = "gap.mp4") async throws -> URL {
+        let src = try await writeVideo("gap-src.mp4")
+        let asset = AVURLAsset(url: src)
+        let track = try await asset.loadTracks(withMediaType: .video).first
+        let vtrack = try XCTUnwrap(track)
+        let comp = AVMutableComposition()
+        let ct = try XCTUnwrap(comp.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid))
+        try ct.insertTimeRange(CMTimeRange(start: .zero, duration: CMTime(seconds: 1, preferredTimescale: 600)), of: vtrack, at: .zero)
+        try ct.insertTimeRange(CMTimeRange(start: CMTime(seconds: 1, preferredTimescale: 600), duration: CMTime(seconds: 1, preferredTimescale: 600)), of: vtrack, at: CMTime(seconds: 2, preferredTimescale: 600))
+        let out = dir.appendingPathComponent(name)
+        let session = try XCTUnwrap(AVAssetExportSession(asset: comp, presetName: AVAssetExportPresetPassthrough))
+        session.outputURL = out
+        session.outputFileType = .mp4
+        await session.export()
+        XCTAssertEqual(session.status, .completed, "\(String(describing: session.error))")
+        return out
+    }
+
+    func testFileWritingPathDoesNotSubstituteFrame() async throws {
+        let url = try await writeGapVideo()
+        let assets = RenderAssets()
+        XCTAssertNotNil(assets.videoFrame(path: url.path, time: 0.5, fallbackToLastGood: true), "前提: 読めるうちは取れる")
+        // 穴の時刻(1.5 秒)で通常取得が成功してしまう環境では、この区別は検証できない
+        try XCTSkipIf(assets.generatorFrame(path: url.path, time: 1.5, exact: true) != nil,
+                      "この環境では穴の時刻でも通常取得が成功するため、差し替えの区別を検証できない")
+        XCTAssertNil(assets.videoFrame(path: url.path, time: 1.5),
+                     "ファイルに書く経路: 失敗を別時刻のコマでごまかさない")
+        XCTAssertNotNil(assets.videoFrame(path: url.path, time: 1.5, fallbackToLastGood: true),
+                        "停止プレビュー経路: 同じ失敗でも直前の正常コマで受ける(真っ黒にしない)")
     }
 }
