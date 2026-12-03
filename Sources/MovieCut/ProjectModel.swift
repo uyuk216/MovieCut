@@ -39,7 +39,6 @@ enum AppServices {
             }
         ])
         let host = PluginHost(loader: loader)
-        host.register(PluginDiscovery.discover(in: [dir]))
         host.register(manifest: VoicevoxPlugin.manifest, directory: dir)
         host.register(manifest: AquesTalkPlugin.manifest, directory: dir)
         host.register(manifest: CoeiroinkPlugin.manifest, directory: dir)
@@ -48,6 +47,10 @@ enum AppServices {
         host.register(manifest: PosterizeEffectPlugin.manifest, directory: dir)
         host.register(manifest: GIFExportPlugin.manifest, directory: dir)
         host.register(manifest: ProjectInfoExportPlugin.manifest, directory: dir)
+        // 組み込みを先に登録する: 探索で見つかった外部マニフェストが組み込みと
+        // 同じ id や担当 engine を名乗っても横取りできないように(全体精査 領域7 B-1)。
+        // 登録は同 id 先勝ちで、解決も登録順の最初に当たったものが使われる。
+        host.register(PluginDiscovery.discover(in: [dir]))
         return host
     }
     /// プラグインエフェクトのプロバイダ一覧(F-1 配線。プレビュー・書き出しの Renderer へ渡す)。
@@ -115,11 +118,12 @@ struct VideoSettingsDraft: Equatable {
     var fps: Double
     var bg: String
     var codec: String
+    var container: OutputContainer
     var voicevoxUrl: String
     var aquestalkCommand: String
 
     init(_ p: Project) {
-        width = p.width; height = p.height; fps = p.fps; bg = p.bg; codec = p.codec
+        width = p.width; height = p.height; fps = p.fps; bg = p.bg; codec = p.codec; container = p.container
         voicevoxUrl = p.voicevoxUrl; aquestalkCommand = p.aquestalkCommand
     }
 }
@@ -208,6 +212,10 @@ final class ProjectModel: ObservableObject {
     var recoveryFailures = AutosaveRecovery.FailureTracker()
     /// 復元で開いた書類は、保存するまで「編集済み」扱い(写しを消さない)。
     var restoredFromRecovery = false
+    /// 復元した書類を編集済みにしたか(B1: WindowAccessor から 1 度だけ)。
+    var restoredEditedMarked = false
+    /// 復元した旧写しの削除の確認が届いたか(B2: 新写しの書き込み・実ファイルへの保存・閉じるのいずれかで 1 度だけ)。
+    var restoredCopyConfirmed = false
     /// ドラッグ中の編集の出発点(M4a。ドラッグの間は Undo に積まず、離したときに 1 回だけ登録する)。
     var gestureBase: Project?
     @Published var selectedClipId: String? {
@@ -268,15 +276,38 @@ final class ProjectModel: ObservableObject {
     @Published var busyMessage: String?
     @Published var errorMessage: String?
     @Published var errorTitle = "エラー"
-    @Published var showSettings = false
     /// 「解像度を入力」「フレームレートを入力」のシート。
     @Published var showResolutionSheet = false
     @Published var showFpsSheet = false
+    /// クリップ ▸ 縦動画に自動リフレーム のオプションシート。
+    @Published var showReframeSheet = false
     /// 出力 ▸ ラウドネスを測る…(プロジェクトの音の全体を測って見せる)
     @Published var showLoudnessSheet = false
     @Published var showTrackMixerSheet = false
     /// 表示 ▸ スコープ…(今のプレビューのコマの波形・ヒストグラム)
     @Published var showScopeSheet = false
+    /// 表示 ▸ スコープパネル(画面の下に常駐。アプリ側の設定で、プロジェクトには書かない)
+    @Published var showScopePanel: Bool = DataLocations.current.defaults.bool(forKey: "scopePanelVisible") {
+        didSet { DataLocations.current.defaults.set(showScopePanel, forKey: "scopePanelVisible") }
+    }
+    /// 位置合わせガイド（マッチカット支援、仕様 06）のシート。
+    @Published var showMatchGuideSheet = false
+    /// 位置合わせガイドをプレビューに出すか（アプリ側の表示状態。プロジェクトには書かない）。
+    @Published var matchGuideShown = true
+    /// 基準画像をプレビューへ半透明で重ねるか（同上）。
+    @Published var matchGuideImageShown = false
+    /// 基準画像の重ねの濃さ 0...1（同上）。
+    @Published var matchGuideImageOpacity: Double = 0.5
+    /// 合わせ込み作業中の対象枠（保存しない作業中の状態。仕様 S-01）。
+    @Published var matchGuideTargetBox: MatchGuideBox? = nil
+    /// 擬似カメラロール（仕様 07）のシート。
+    @Published var showPseudoCameraSheet = false
+    /// 擬似カメラロールの窓を主プレビューへ重ねて出すか（アプリ側の表示状態。プロジェクトには書かない）。
+    @Published var pseudoCameraWindowShown = true
+    /// 擬似カメラロールの追従生成の進捗（実行中だけ 0〜1）。
+    @Published var pseudoCameraProgress: Double? = nil
+    /// 擬似カメラロールの生成セッション（キャンセル旗）。
+    var pseudoCameraSession: ObjectTrackingSession? = nil
     /// 出力 ▸ 書き出しキューを表示… / 素材ブラウザ(ファイル ▸ 素材ブラウザを開く…)のシート。
     @Published var showExportQueueSheet = false
     @Published var showAudioLibrary = false
@@ -300,6 +331,11 @@ final class ProjectModel: ObservableObject {
     @Published var showSilenceSheet = false
     /// ファイル ▸ 画面を収録… のシート(フェーズ D-2)。
     @Published var showScreenRecordingSheet = false
+    /// ファイル ▸ ボイスオーバー・カメラを収録… のシート(第5波)。
+    @Published var showCaptureRecordingSheet = false
+    /// クリップ ▸ 素材を挿入・上書き… のシート(第5波)と、開いたときの素材・開始位置(マッチフレームから開くときに入る)。
+    @Published var showSourceEditSheet = false
+    var sourceEditRequest: SourceEditRequest?
     var silenceClipId: String?
     /// 「シーンで分割…」のシートと、その対象のクリップ。
     @Published var showSceneSheet = false
@@ -309,8 +345,27 @@ final class ProjectModel: ObservableObject {
     var scaleClipId: String?
     @Published var showBeatPlaceSheet = false
     var beatPlaceClipId: String?
-    @Published var showFillerSheet = false
+    @Published var showIntervalPlaceSheet = false
+    var intervalPlaceClipId: String?
+    @Published var showSequencePlaceSheet = false
+    /// 「画像を切り抜いて素材にする…」のシートと、その対象(元の画像・大きさ・初期の範囲)。
+    @Published var showImageCropSheet = false
+    var imageCropSource: URL?
+    var imageCropSize: (width: Int, height: Int) = (0, 0)
+    var imageCropInitial: ImageCrop.PixelRect?
+    /// 「動画を切り出して素材にする…」(X2)のシートと、その対象(元の動画・長さ・初期の範囲(素材の秒))。
+    @Published var showVideoCropSheet = false
+    var videoCropSource: URL?
+    var videoCropSourceDuration: Double = 0
+    var videoCropInitial: (start: Double, end: Double)?
+    var sequencePlaceClipIds: Set<String> = []
+    @Published var showFillerSheet = false {
+        didSet { if !showFillerSheet { fillerScannedClip = nil } }  // 閉じたら古いスキャン時のクリップを残さない
+    }
+    @Published var thumbnailMaker: ThumbnailMakerSession?
     var fillerClipId: String?
+    /// フィラー語を探し始めたときのクリップ。カット時に変わっていたら(解析中にトリム・分割・移動)ずれるので捨てる。
+    var fillerScannedClip: Clip?
     /// 「Remixツール…」のシートと、その対象のクリップ。
     @Published var showRemixSheet = false
     var remixClipId: String?
@@ -328,6 +383,8 @@ final class ProjectModel: ObservableObject {
     @Published var showScriptTableSheet = false
     /// AIでセリフ案を作る(W3-08)のシート。
     @Published var showDialogueSuggestionSheet = false
+    /// AIでラフカットを作る(第 1 版)のシート。
+    @Published var showAIRoughCutSheet = false
     /// クリップ ▸ 話者分離…(W3-27)のシート。
     @Published var showDiarizationSheet = false
     /// 同じセリフのテイク比較シート(表示の状態)と、試聴の出口・鳴らしているテイクの id
@@ -394,7 +451,10 @@ final class ProjectModel: ObservableObject {
 
     /// 保存先(ドキュメントから渡される。無題なら nil)。フォルダは保存の写し(主スレッド以外から読む)にも渡す。
     var fileURL: URL? {
-        didSet { mirror.setFolder(fileURL?.deletingLastPathComponent().path) }
+        didSet {
+            mirror.setFolder(fileURL?.deletingLastPathComponent().path)
+            proxyFolderDidChange(from: oldValue)
+        }
     }
     /// 開いたときの「欠けた素材」案内を出したか(書類ごとに 1 回だけ)。
     var offeredMissingMediaOnOpen = false
@@ -425,6 +485,9 @@ final class ProjectModel: ObservableObject {
     /// AIテキスト生成(W3-08)の画面部品(テストで差し替える)と、生成中のキャンセル。
     var textGenUI = TextGenUI()
     var textGenCancel: (() -> Void)?
+    /// AIラフカット(第 1 版)の画面部品(テストで差し替える)と、生成中のキャンセル。
+    var roughCutUI = RoughCutUI()
+    var roughCutCancel: (() -> Void)?
     /// 生成メディア(API)の画面部品(テストで差し替える)と、生成中のキャンセル。
     var genMediaUI = GenMediaUI()
     var genMediaCancel: (() -> Void)?
@@ -434,6 +497,8 @@ final class ProjectModel: ObservableObject {
     var proxyCancel: (() -> Void)?
     /// プロキシを置く場所(テストでは一時フォルダに差し替える)。作成・解決・削除はすべてこれを使う。
     var proxyDirectory: URL = ProxyStore.defaultDirectory()
+    /// `fileURL` を一度でも設定したか(開いた直後の最初の設定と、あとの保存・名前を付けて保存を区別する)。
+    var fileURLInitialized = false
     var imageGenCancel: (() -> Void)?
     var voiceProviderFactory: (Project) -> VoiceProvider = { project in PluginVoiceRoutingProvider(host: AppServices.makePluginHost(for: project), fallback: RealVoiceProvider(project: project, engine: AppServices.engine)) }
     /// タイムラインの「全体表示」(タイムラインのビューが差し込む)。
@@ -548,13 +613,31 @@ final class ProjectModel: ObservableObject {
         return true
     }
 
+    static let scopeLostNotice = "複合クリップの中の状態を根へ戻せなかったため、この編集は反映されませんでした"
     static let lockedNotice = "ロックされたレイヤー・クリップは編集できません"
 
     private func replace(with newView: Project, name: String) {
         // シーンの中にいるあいだは、見え方をシーンの定義へ戻してから根にする(複合スコープとは同時に入らない)
         var rootCandidate = newView
-        if let sid = editingSceneId, let sr = sceneScopeRoot, let e = SceneScope.embed(view: newView, into: sr, sceneId: sid) { rootCandidate = e }
-        guard let rootNew = compoundPath.isEmpty ? rootCandidate : scopeRoot.flatMap({ CompoundScope.embed(view: rootCandidate, into: $0, path: compoundPath) }) else { return }
+        if let sid = editingSceneId, let sr = sceneScopeRoot {
+            // シーンの定義へ戻せなかったときは、シーンの中身を根として適用しない(複合スコープと同じ防御)
+            guard let e = SceneScope.embed(view: newView, into: sr, sceneId: sid) else {
+                statusText = Self.scopeLostNotice
+                return
+            }
+            rootCandidate = e
+        }
+        guard let rootNew = compoundPath.isEmpty ? rootCandidate : scopeRoot.flatMap({ CompoundScope.embed(view: rootCandidate, into: $0, path: compoundPath) }) else {
+            // 通常は届かない(applyRoot が「path 非空 ⇒ scopeRoot あり・path は根に実在」を保つ)。崩れたときに無言で捨てない
+            statusText = Self.scopeLostNotice
+            return
+        }
+        // シーンの循環を新しく作る編集は断る(貼り付け・複製で、開いているシーン自身への参照が入るのを防ぐ)。
+        // 既に循環がある書類では、循環を新たに作らない編集まで止めない
+        if !SceneEditing.hasCycle(in: rootProject), SceneEditing.hasCycle(in: rootNew) {
+            statusText = "シーンの循環参照ができるため、この操作はできません"
+            return
+        }
         applyRoot(rootNew, name: name)
     }
 
@@ -575,6 +658,8 @@ final class ProjectModel: ObservableObject {
         scopeRoot = path.isEmpty ? nil : rootNew
         if path != compoundPath { compoundPath = path }
         project = new
+        // Undo / Redo でプロキシの関連付けが変わったら、プレビューの参照先(キャッシュ含む)も入れ直す
+        if oldRoot.proxyLinks != rootNew.proxyLinks { installPreviewProxies() }
         // Undo / Redo でクリップが無くなったら、選択も外す
         if let id = selectedClipId, !new.allClips.contains(where: { $0.id == id }) {
             let s = TimelineSelection.pruned(selection, in: new)
@@ -662,6 +747,12 @@ final class ProjectModel: ObservableObject {
             .rippleHead: { [weak self] in guard let m = self, !m.isLocked, m.isDocumentKeyWindow else { return false }; return m.rippleTrimSelectedToPlayhead(edge: .head) },
             .rippleTail: { [weak self] in guard let m = self, !m.isLocked, m.isDocumentKeyWindow else { return false }; return m.rippleTrimSelectedToPlayhead(edge: .tail) },
         ]
+        // 数字キー 1〜9: マルチカムクリップを選んでいる(または再生位置にある)とき、その位置からアングルを切り替える(再生中も効く)
+        keyRouter.angleKeyHandler = { [weak self] i in
+            guard let m = self, !m.isLocked, m.isDocumentKeyWindow, let c = m.multicamClipTarget, i < Multicam.angleCount(c) else { return false }
+            m.multicamClipCut(angle: i, atPlayhead: true)
+            return true
+        }
         keyRouter.install()
         playback.warmUp()
     }
@@ -737,6 +828,7 @@ final class ProjectModel: ObservableObject {
                 if !OutputPlan.isProRes(p.codec), w * h >= 3840 * 2160 || !OutputPlan.h264Supports(width: w, height: h) { p.codec = "hevc" }
             }
             if d.codec != original.codec { p.codec = d.codec }
+            if d.container != original.container { p.container = d.container }
             p.fps = FrameRate.canonical(d.fps)
             p.bg = d.bg
             p.voicevoxUrl = d.voicevoxUrl
@@ -791,24 +883,27 @@ final class ProjectModel: ObservableObject {
 
     /// 書き出し(ツールバーのボタンも MC_DEBUG_EXPORT もこれを呼ぶ)。
     /// `preset` があれば、プロジェクトの「写し」にプリセットを当てて書き出す(ドキュメント自体は変えない)。
-    func runExport(to url: URL, preset: ExportPreset? = nil, spec: ExportSpec? = nil, bitrateMbps: Double? = nil, range: ExportRange? = nil, loudness: LoudnessNormalizationSettings = .disabled, subtitleEmbed: SubtitleEmbedSettings = .disabled) async -> ExportOutcome {
+    func runExport(to url: URL, preset: ExportPreset? = nil, spec: ExportSpec? = nil, bitrateMbps: Double? = nil, range: ExportRange? = nil, loudness: LoudnessNormalizationSettings = .disabled, subtitleEmbed: SubtitleEmbedSettings = .disabled, audioChannels: ExportAudioChannels = .stereo, container: OutputContainer? = nil) async -> ExportOutcome {
         guard !directExportBlocked() else { return .failure(ExportError.writerFailed(nil)) }
         // 素材が欠けたまま書き出すと、その部分が静かに抜けるので止める(保存パネルの前にも同じ確認をする)
         if reportMissingMediaForExport() { return .failure(ExportError.writerFailed(nil)) }
         let chosen = spec ?? preset?.spec
-        let exporting = chosen?.apply(to: project) ?? project
-        let plan = OutputPlan.make(width: exporting.width, height: exporting.height, codec: exporting.codec)
+        // 書き出しパネルで選んだコンテナは「現在の設定」のときだけ効く(プリセットは自分の .mp4 が優先)
+        var current = project
+        if chosen == nil, let container { current.container = container }
+        let exporting = chosen?.apply(to: current) ?? current
+        let plan = OutputPlan.make(width: exporting.width, height: exporting.height, codec: exporting.codec, container: exporting.container)
         let isVideo = chosen?.audioOnly != true
         var notices: [String] = []
         if isVideo, plan.error == nil {
             if plan.usesFallbackCodec { notices.append(OutputPlan.fallbackNotice) }
             if let h = OutputPlan.heavyWarning(width: plan.width, height: plan.height, fps: exporting.fps) { notices.append(h) }
         }
-        let snapshot = project
-        let title = (chosen.map { $0.audioOnly ? L10n.t("音声を書き出しています") : String(format: L10n.t("%@ で書き出しています"), $0.name) } ?? (plan.isProRes ? String(format: L10n.t("%@ の .mov を書き出しています"), OutputPlan.codecLabel(plan.codec)) : L10n.t("MP4 を書き出しています")))
+        let snapshot = current
+        let title = (chosen.map { $0.audioOnly ? L10n.t("音声を書き出しています") : String(format: L10n.t("%@ で書き出しています"), $0.name) } ?? (plan.isProRes ? String(format: L10n.t("%@ の .mov を書き出しています"), OutputPlan.codecLabel(plan.codec)) : (plan.container == .mov ? L10n.t("MOV を書き出しています") : L10n.t("MP4 を書き出しています"))))
         return await runJob(title: title, fileName: url.lastPathComponent, notices: notices,
                             success: String(format: L10n.t("%@ に書き出しました"), url.lastPathComponent) + (plan.usesFallbackCodec && isVideo ? "(HEVC)" : ""), result: url) { progress in
-            try await ExportJob.run(project: snapshot, preset: preset, spec: spec, bitrateMbps: bitrateMbps, range: range, to: url, loudness: loudness, pluginEffectProviders: AppServices.pluginEffectProviders, vst3Provider: AppServices.vst3EffectProvider, subtitleEmbed: subtitleEmbed, progress: progress)
+            try await ExportJob.run(project: snapshot, preset: preset, spec: spec, bitrateMbps: bitrateMbps, range: range, to: url, loudness: loudness, pluginEffectProviders: AppServices.pluginEffectProviders, vst3Provider: AppServices.vst3EffectProvider, subtitleEmbed: subtitleEmbed, audioChannels: audioChannels, progress: progress)
         }
     }
 
@@ -840,7 +935,7 @@ final class ProjectModel: ObservableObject {
         isExporting = true
         // 直接の書き出しの間は、キューの待っている件を始めない(終わったら自動で再開する)
         let queue = exportQueueOverride ?? AppServices.exportQueue
-        queue.queue.isHeld = true
+        queue.queue.acquireHold()
         exportProgress = 0
         exportFileName = fileName
         exportTitle = title
@@ -848,7 +943,7 @@ final class ProjectModel: ObservableObject {
         exportNotice = notices.joined(separator: "\n")
         let dock = dockOverride ?? AppServices.dock
         dock.update(0)
-        defer { isExporting = false; exportTask = nil; queue.queue.isHeld = false }
+        defer { isExporting = false; exportTask = nil; queue.queue.releaseHold() }
         let task = Task { [weak self] in
             try await job { v in
                 Task { @MainActor in

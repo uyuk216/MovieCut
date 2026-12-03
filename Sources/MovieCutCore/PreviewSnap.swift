@@ -61,6 +61,23 @@ public enum PreviewSnap {
         return Targets(verticals: GuideGeometry.sortedUnique(v), horizontals: GuideGeometry.sortedUnique(h))
     }
 
+    /// カメラ使用時の吸着先(第6波 B-4)。吸着はカメラ前のキャンバス座標で行うので、画面に固定のガイド線は
+    /// カメラの逆変換で座標を移す。回り込みがあるとガイドは斜めの線になり縦横の候補にできないので外す。
+    /// キャンバスの端・中心と他のクリップの枠は、カメラ前の座標のまま(物どうしを揃える用途)。
+    public static func targets(canvas: CGSize, guides: Set<PreviewGuide>, otherBoxes: [TransformBox], camera: CameraState?) -> Targets {
+        guard let cam = camera, !cam.isIdentity else { return targets(canvas: canvas, guides: guides, otherBoxes: otherBoxes) }
+        var t = targets(canvas: canvas, guides: [], otherBoxes: otherBoxes)
+        let rotated = abs(cam.orbit.truncatingRemainder(dividingBy: 360)) > 1e-9
+        if !rotated, canvas.width > 0, canvas.height > 0 {
+            let W = Double(canvas.width), H = Double(canvas.height)
+            let v = GuideGeometry.verticalCoordinates(guides, canvas: canvas).map { Double(CameraMath.unmap(CGPoint(x: $0, y: 0), state: cam, width: W, height: H).x) }
+            let h = GuideGeometry.horizontalCoordinates(guides, canvas: canvas).map { Double(CameraMath.unmap(CGPoint(x: 0, y: $0), state: cam, width: W, height: H).y) }
+            t.verticals = GuideGeometry.sortedUnique(t.verticals + v)
+            t.horizontals = GuideGeometry.sortedUnique(t.horizontals + h)
+        }
+        return t
+    }
+
     // MARK: 最寄りの線
 
     /// 値 `value` から閾値以内で最も近い候補と、そこへ寄せる補正量。無ければ nil。

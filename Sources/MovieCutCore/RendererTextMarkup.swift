@@ -202,6 +202,30 @@ extension Renderer {
         return CGSize(width: l.width, height: l.height)
     }
 
+    /// タグ付きの文の後ろの箱(ブロック全体 1 枚か、行ごとの帯)。呼び出し元のフレームを増やさないよう、別関数にしている。
+    @inline(never)
+    static func drawStyledBackground(_ layout: (lines: [StyledLineGeom], width: Double, height: Double), style: TextStyle?, x: Double, y: Double, ctx: CGContext) {
+        guard let box = style?.box else { return }
+        guard box.perLineOrDefault else {
+            drawTextBox(box, x: x, y: y, blockW: layout.width, blockH: layout.height, ctx: ctx)
+            return
+        }
+        var top = y - layout.height / 2
+        var rects: [CGRect] = []
+        for line in layout.lines {
+            defer { top += line.pitch }
+            guard line.width > 0 else { continue }
+            let left: Double
+            switch style?.alignOrDefault ?? .center {
+            case .center: left = x - line.width / 2
+            case .left: left = x - layout.width / 2
+            case .right: left = x + layout.width / 2 - line.width
+            }
+            rects.append(CGRect(x: left, y: top, width: line.width, height: line.pitch))
+        }
+        drawLineBands(box, rects, ctx: ctx)
+    }
+
     // MARK: - 描画
 
     /// タグ付きテキストの描画(横書き・静止画経路)。座標・引数の流儀は `drawText` と同じ。
@@ -213,7 +237,7 @@ extension Renderer {
         let styles = parsed.stylesByChar()
         let plainChars = Array(plain)
         let layout = Self.styledLayout(parsed, rubies: rubies, baseSize: size, fontName: font, style: style, buildPaths: true)
-        Renderer.drawTextBox(style?.box, x: x, y: y, blockW: layout.width, blockH: layout.height, ctx: ctx)
+        Renderer.drawStyledBackground(layout, style: style, x: x, y: y, ctx: ctx)
         let fillBase = parseHexColor(color) ?? parseHexColor("#ffffff")!
         let outBase = parseHexColor(outline) ?? parseHexColor("#000000")!
         let align = style?.alignOrDefault ?? .center
@@ -282,8 +306,8 @@ extension Renderer {
                         if let rotated = combined.copy(using: &t) { path = rotated }
                     }
                     if path.isEmpty {
-                        // 輪郭の無い文字(絵文字など)は CoreText で描く
-                        let segText = String(plainChars[line.startIndex + gi..<line.startIndex + gj])
+                        // 輪郭の無い文字(絵文字など)は CoreText で描く。見えている文字だけ(未表示の分まで描かない)
+                        let segText = String((gi..<gj).filter { visibleInLine[$0] }.map { plainChars[line.startIndex + $0] })
                         if segText.unicodeScalars.contains(where: { $0.properties.isEmojiPresentation }) {
                             Renderer.drawColorGlyphs(segText, f: gFont, spacing: st.letterSpacing ?? (style?.letterSpacingOrDefault ?? 0),
                                                      italic: st.italic ?? (style?.italicOrDefault ?? false),

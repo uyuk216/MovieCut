@@ -16,7 +16,9 @@ public final class RenderAssets {
     private var visemeCache: [String: [Viseme]?] = [:]
     private var missingEnvelopes: Set<String> = []
     private var generators: [String: AVAssetImageGenerator] = [:]
-    private var missingVideos: Set<String> = []
+    /// 読めなかった動画 → そのときのファイルの指紋(更新日時+大きさ。無ければ空)。同じ指紋のあいだだけ「見つからない」扱いにし、
+    /// 差し替え・再リンクで中身が変わったら読み直す(恒久的に黒にしない)。
+    private var missingVideos: [String: String] = [:]
     /// パス → 最初のコマが出る時刻(映像が遅れて始まるファイルの先頭クランプ用)。
     private var firstFrameTimes: [String: Double] = [:]
     private var exportMode = false
@@ -319,16 +321,13 @@ public final class RenderAssets {
         }
     }
 
-    /// 音に関わる部分の指紋(音のあるクリップと、トラックが鳴るかどうか)。映像・文字だけの変更では変わらない。
+    /// 音に関わる部分の指紋。実際のミックス(`AudioMixer`)が使う平坦化した音のクリップと、
+    /// レイヤーから掛かるゲインで作る(複合・シーンの中身の変更でも変わる)。映像・文字だけの変更では変わらない。
     static func mixKey(_ project: Project) -> String {
-        // volume / pan はトラックミキサーの設定。標準のときは nil にして書かない(設定が無いプロジェクトの指紋は従来と同じ)
-        struct AudioTrack: Encodable { let audible: Bool; let volume: Double?; let pan: Double?; let clips: [Clip] }
-        let parts = project.tracks.map { tr in
-            AudioTrack(audible: project.isAudible(tr),
-                       volume: tr.trackVolumeOrDefault == 1 ? nil : tr.trackVolumeOrDefault,
-                       pan: tr.trackPanOrDefault == 0 ? nil : tr.trackPanOrDefault,
-                       clips: tr.clips.filter { [ClipType.audio, .voice, .video].contains($0.type) })
-        }
+        struct Entry: Encodable { let clip: Clip; let l: Float; let r: Float }
+        let parts = CompoundEditing.audibleClipsWithTrackMix(in: project)
+            .filter { [ClipType.audio, .voice, .video].contains($0.clip.type) }
+            .map { Entry(clip: $0.clip, l: $0.mix.l, r: $0.mix.r) }
         let enc = JSONEncoder()
         enc.outputFormatting = [.sortedKeys]
         guard let data = try? enc.encode(parts) else { return UUID().uuidString }
@@ -461,7 +460,7 @@ public final class RenderAssets {
     private func videoFrameUncounted(path: String, time: Double, reverse: Bool, exact: Bool) -> CGImage? {
         lock.lock()
         let src = sourcePathLocked(path)     // プロキシを読むのはプレビューだけ
-        if exportMode, reverse, !missingVideos.contains(src) {
+        if exportMode, reverse {   // 読めない記録があっても束は作る(読み側が失敗を自分で判断する。記録で止めると1回の失敗で以後全コマが黒くなる)
             var rev = reversers[src]
             if rev == nil {
                 rev = ReverseVideoFrames(url: URL(fileURLWithPath: src)) { [unowned self] t in self.generatorFrame(path: src, time: t, exact: true) }
@@ -470,12 +469,14 @@ public final class RenderAssets {
             lock.unlock()
             return rev?.frame(at: time)
         }
-        if exportMode, !missingVideos.contains(src) {
-            var seq = sequentials[src]
+        if exportMode {   // 同上(順次読み)
+            // 鍵に exact を含める(フォールバックの取り方がクロージャに固定されるので、違う exact のクリップと使い回さない)
+            let seqKey = "\(src)|exact:\(exact)"
+            var seq = sequentials[seqKey]
             if seq == nil {
                 let scale = previewSession ? sessionVideoScale : 1
                 seq = SequentialVideoFrames(url: URL(fileURLWithPath: src), scale: scale) { [unowned self] t in self.generatorFrame(path: src, time: t, exact: exact) }
-                sequentials[src] = seq
+                sequentials[seqKey] = seq
             }
             lock.unlock()
             return seq?.frame(at: time)
@@ -484,10 +485,27 @@ public final class RenderAssets {
         return generatorFrame(path: src, time: time, exact: exact || reverse)
     }
 
+    private static func fileSignature(_ path: String) -> String {
+        guard let a = try? FileManager.default.attributesOfItem(atPath: path) else { return "" }
+        let m = (a[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+        return "\(m)/\((a[.size] as? NSNumber)?.int64Value ?? -1)"
+    }
+
+    /// lock を持った状態で呼ぶ。読めなかった記録があり、ファイルが記録時から変わっていなければ true。変わっていたら記録を消して false。
+    private func isMissingVideoLocked(_ path: String) -> Bool {
+        guard let sig = missingVideos[path] else { return false }
+        if Self.fileSignature(path) == sig { return true }
+        missingVideos[path] = nil
+        // 読めなかったときの generator(古い asset を抱えている)も捨てて、作り直す
+        for k in generators.keys where k == path || k.hasPrefix(path + "\u{0}") { generators[k] = nil }
+        firstFrameTimes[path] = nil
+        return false
+    }
+
     /// AVAssetImageGenerator で任意時刻のフレームを取る(正確・低速)。
     func generatorFrame(path: String, time: Double, exact: Bool = false) -> CGImage? {
         lock.lock()
-        if missingVideos.contains(path) { lock.unlock(); return nil }
+        if isMissingVideoLocked(path) { lock.unlock(); return nil }
         // プレビュー再生中だけ縮小。キーに印を足して、等倍・exact の generator と混ざらないようにする
         let scale = previewSession ? sessionVideoScale : 1
         let shrink = scale < 1
@@ -511,7 +529,7 @@ public final class RenderAssets {
         // exact は「その時刻に出ているコマ」。計算の誤差で 1 コマ手前にならないよう 1 ms 足す(順次読みの許容と同じ)
         // 素材の終わりを越えた時刻は最後のコマ(書き出しの順次読み `SequentialVideoFrames` と同じ)。
         // 越えた時刻を失敗扱いにすると、その素材が「見つからない」として記録され、以後のコマが全部黒になる。
-        let total = g.asset.duration.seconds
+        let total = g.asset.tracks(withMediaType: .video).first?.timeRange.end.seconds ?? g.asset.duration.seconds   // 終わりの基準は映像トラック(音声のほうが長い素材で、映像の無い時刻を要求して失敗しないように)
         let wanted = max(0, time + (exact ? 0.001 : 0))
         var clamped = total.isFinite && total > 0 ? min(wanted, max(0, total - 0.002)) : wanted
         // 逆に、最初のコマより前の時刻は、そのコマに寄せる。映像トラックが遅れて始まるファイル
@@ -521,7 +539,11 @@ public final class RenderAssets {
         if first > 0 { clamped = max(clamped, first + 0.001) }
         let t = CMTime(seconds: clamped, preferredTimescale: 600)
         if let img = try? g.copyCGImage(at: t, actualTime: nil) { return img }
-        lock.lock(); missingVideos.insert(path); lock.unlock()
+        // 「読めない」記録は映像トラック自体が無い(開けない)ときだけ。特定の時刻の失敗でファイル全体を
+        // 記録すると、書き出しの順次読みまで止まって以後全コマが黒くなる
+        if g.asset.tracks(withMediaType: .video).isEmpty {
+            lock.lock(); missingVideos[path] = Self.fileSignature(path); lock.unlock()
+        }
         return nil
     }
 

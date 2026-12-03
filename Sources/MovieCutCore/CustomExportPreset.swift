@@ -64,7 +64,7 @@ public enum CustomExportPresetStore {
             guard !seen.contains(name.lowercased()) else { continue }
             guard let w = int(d["width"]), let h = int(d["height"]),
                   CustomExportPreset.isValidSide(w), CustomExportPreset.isValidSide(h) else { continue }
-            guard let codec = (d["codec"] as? String)?.lowercased(), ["h264", "hevc"].contains(codec) else { continue }
+            guard let codec = (d["codec"] as? String)?.lowercased(), ["h264", "hevc"].contains(codec) || OutputPlan.isProRes(codec) else { continue }
             let fps: Double? = {
                 guard let v = number(d["fps"]), v.isFinite, (1...240).contains(v) else { return nil }
                 return v
@@ -81,8 +81,8 @@ public enum CustomExportPresetStore {
         var items: [[String: Any]] = []
         for p in presets.prefix(CustomExportPreset.maxCount) {
             var d: [String: Any] = ["name": p.name, "width": p.width, "height": p.height, "codec": p.codec]
-            if let f = p.fps { d["fps"] = f }
-            if let b = p.bitrateMbps { d["bitrateMbps"] = b }
+            if let f = p.fps, f.isFinite { d["fps"] = f }
+            if let b = p.bitrateMbps, b.isFinite { d["bitrateMbps"] = b }
             items.append(d)
         }
         let root: [String: Any] = ["version": 1, "presets": items]

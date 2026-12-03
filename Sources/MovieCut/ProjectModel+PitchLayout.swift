@@ -47,7 +47,7 @@ extension ProjectModel {
         guard edit(undo, { $0 = r.project }) else { return false }
         setSelection(ClipSelection(ids: Set(r.newIds + [clipId]), primary: clipId))
         var msg = "\(plan.steps.count) 個のクリップを並べました（\(what)）"
-        if r.movedToOtherLayer { msg += "。元のレイヤーが塞がっていたので別のレイヤーに置きました" }
+        if r.movedToOtherLayer { msg += "。元のレイヤーが塞がっていたので、元のクリップごと別のレイヤーに移しました" }
         if r.truncated > 0 { msg += "。音程が ±24 半音を超える \(r.truncated) 個は作りませんでした" }
         statusText = msg
         return true

@@ -55,6 +55,24 @@ private final class ExportControl: @unchecked Sendable {
 private let exportSRGB = CGColorSpace(name: CGColorSpace.sRGB)!
 private let exportBitmapInfo = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
 
+// MARK: - 音声チャンネル(書き出しオプション)
+
+/// 書き出す音声のチャンネル構成。既定はステレオ(従来どおり。出力は従来とバイト一致)。
+/// 5.1 は保存パネル内の一時選択のみで、プロジェクトファイルには保存しない(ラウドネス・字幕埋め込みと同じ扱い)。
+/// 仕様と判断の全文は docs/マルチチャンネル音声.md「5.1 書き出し」。
+public enum ExportAudioChannels: String, CaseIterable, Equatable, Sendable {
+    case stereo
+    case surround51
+
+    /// UI に出す名前(日本語。英訳は L10nTable)。
+    public var label: String {
+        switch self {
+        case .stereo: return "ステレオ"
+        case .surround51: return "5.1 サラウンド"
+        }
+    }
+}
+
 // MARK: - Exporter
 
 /// プロジェクトを MP4(H.264 / HEVC + AAC)に書き出す。再生を待たず、フレームを順に描いて AVAssetWriter へ渡す。
@@ -76,8 +94,10 @@ public final class Exporter {
     public let vst3Provider: (any AudioEffectProviding)?
     /// 字幕トラック(mov_text)の埋め込み(既定は無効 = 従来どおり字幕トラックなし)。
     public let subtitleEmbed: SubtitleEmbedSettings
+    /// 音声のチャンネル構成(既定はステレオ = 従来どおり)。5.1 は mp4(AAC 6ch)のときだけ効き、ProRes(.mov)はステレオのまま。
+    public let audioChannels: ExportAudioChannels
 
-    public init(project: Project, assets: RenderAssets, range: ExportRange? = nil, videoBitrate: Int? = nil, loudness: LoudnessNormalizationSettings = .disabled, renderBackend: RenderBackend = .auto, pluginEffectProviders: [any VideoEffectProviding] = [], vst3Provider: (any AudioEffectProviding)? = nil, subtitleEmbed: SubtitleEmbedSettings = .disabled) {
+    public init(project: Project, assets: RenderAssets, range: ExportRange? = nil, videoBitrate: Int? = nil, loudness: LoudnessNormalizationSettings = .disabled, renderBackend: RenderBackend = .auto, pluginEffectProviders: [any VideoEffectProviding] = [], vst3Provider: (any AudioEffectProviding)? = nil, subtitleEmbed: SubtitleEmbedSettings = .disabled, audioChannels: ExportAudioChannels = .stereo) {
         self.project = project
         self.assets = assets
         self.range = range
@@ -87,6 +107,7 @@ public final class Exporter {
         self.pluginEffectProviders = pluginEffectProviders
         self.vst3Provider = vst3Provider
         self.subtitleEmbed = subtitleEmbed
+        self.audioChannels = audioChannels
     }
 
     /// ProRes のコーデック文字列 → AVAssetWriter の映像コーデック。HQ / LT / Proxy も AVAssetWriter で直接書ける(実機確認済み 2026-11-19)。
@@ -113,7 +134,7 @@ public final class Exporter {
     }
 
     /// 実際に書き出すサイズとコーデック(H.264 で書けない大きさなら HEVC に切り替える)。
-    public var plan: OutputPlan { OutputPlan.make(width: project.width, height: project.height, codec: project.codec) }
+    public var plan: OutputPlan { OutputPlan.make(width: project.width, height: project.height, codec: project.codec, container: project.container) }
 
     public func export(to url: URL, progress: ((Double) -> Void)? = nil) async throws {
         let control = ExportControl()
@@ -124,7 +145,7 @@ public final class Exporter {
         }
     }
 
-    private func run(to url: URL, progress: ((Double) -> Void)?, control: ExportControl) async throws {
+    private func run(to finalURL: URL, progress: ((Double) -> Void)?, control: ExportControl) async throws {
         let rate = frameRate
         let fpsValue = rate.value
         let N = totalFrames
@@ -146,16 +167,25 @@ public final class Exporter {
         rp.width = ew; rp.height = eh
         // 専用キューの中だけで使う(AVFoundation の部品は Sendable でないので、安全は呼び出し側の約束)
         if let vst3Provider { assets.setVST3Provider(vst3Provider) }
-        nonisolated(unsafe) let renderer = Renderer(project: rp, assets: assets, backend: renderBackend, pluginEffectProviders: pluginEffectProviders)
+        nonisolated(unsafe) var renderer = Renderer(project: rp, assets: assets, backend: renderBackend, pluginEffectProviders: pluginEffectProviders)
 
         // 先に音声をミックスする(一時ファイル)
         let mixURL = FileManager.default.temporaryDirectory.appendingPathComponent("moviecut-mix-\(UUID().uuidString).caf")
         defer { try? FileManager.default.removeItem(at: mixURL) }
         let proj = project
+        // 5.1 は ProRes(.mov)では書かない(無圧縮 6ch の .mov は未検証のため、従来どおりステレオに倒す。docs 参照)
+        let surround = audioChannels == .surround51 && !plan.isProRes
+        if audioChannels == .surround51, plan.isProRes {
+            FileHandle.standardError.write(Data("5.1 書き出しは ProRes(.mov)には未対応のため、音声はステレオで書き出します\n".utf8))
+        }
         let mix: AudioMixer.MixResult
         do {
             nonisolated(unsafe) let vst3 = self.vst3Provider   // 専用キューの中だけで使う(プロバイダはスレッドをまたがない)
-            mix = try await Task.detached { try AudioMixer.mixdownDetailed(project: proj, to: mixURL, range: self.range, vst3Provider: vst3) }.value
+            // 複合クリップの展開(CompoundEditing.flatten)も入れ子の深さぶん再帰するので、大きいスタックのスレッドで回す
+            mix = try await ExportRenderThread.run { () throws -> AudioMixer.MixResult in
+                if surround { return try AudioMixer.mixdownSurround51(project: proj, to: mixURL, range: self.range, vst3Provider: vst3) }
+                return try AudioMixer.mixdownDetailed(project: proj, to: mixURL, range: self.range, vst3Provider: vst3, keepHeadroom: self.loudness.enabled)
+            }
         } catch {
             if error is CancellationError { throw error }
             throw ExportError.audioMixFailed(error)
@@ -167,23 +197,33 @@ public final class Exporter {
         var audioURL = mixURL
         let normURL = FileManager.default.temporaryDirectory.appendingPathComponent("moviecut-mix-norm-\(UUID().uuidString).caf")
         defer { try? FileManager.default.removeItem(at: normURL) }
-        if hasAudio, loudness.enabled {
+        if hasAudio, loudness.enabled, surround {
+            // LoudnessNormalization は 2ch 前提なので、5.1 では適用しない(黙って無視せず記録する)
+            FileHandle.standardError.write(Data("5.1 書き出しではラウドネス正規化は適用しません(ステレオのみ対応)\n".utf8))
+        } else if hasAudio, loudness.enabled {
             let settings = loudness
-            let res = try await Task.detached { try LoudnessNormalization.normalize(input: mixURL, output: normURL, settings: settings) }.value
+            let res = try await Task.detached { try LoudnessNormalization.normalize(input: mixURL, output: normURL, settings: settings, inputHasHeadroom: true) }.value
             FileHandle.standardError.write(Data((LoudnessNormalization.logLine(res.plan, settings: settings) + "\n").utf8))
             if let applied = res.outputURL { audioURL = applied }
             if control.cancelled || Task.isCancelled { throw CancellationError() }
         }
 
+        // 出力先に既存のファイルがあっても、書き終えるまでは触らない(同じフォルダの一時ファイルへ書き、最後に入れ替える)。
+        // 失敗・キャンセルで消すのは一時ファイルだけ。既存の書き出し結果は残る。
+        let url = finalURL.deletingLastPathComponent()
+            .appendingPathComponent(".moviecut-\(UUID().uuidString).part.\(finalURL.pathExtension)")
         try? FileManager.default.removeItem(at: url)
+        // writer を作った後のどの失敗(canAdd・音声読み込み・startWriting など)でも一時ファイルだけは残さない。
+        // 成功時は AtomicReplace で移動済みなので何もしない(最終の出力先には触らない)
+        defer { try? FileManager.default.removeItem(at: url) }
         nonisolated(unsafe) let writer: AVAssetWriter
         let isProRes = plan.isProRes
-        do { writer = try AVAssetWriter(outputURL: url, fileType: isProRes ? .mov : .mp4) }
+        do { writer = try AVAssetWriter(outputURL: url, fileType: plan.container == .mov ? .mov : .mp4) }
         catch { throw ExportError.cannotCreateWriter(error) }
         if !isProRes { writer.shouldOptimizeForNetworkUse = true }
 
         // 字幕の埋め込み(選んだときだけ・MP4 のときだけ・載せる字幕があるときだけ。それ以外は従来どおり)
-        let embedSamples: [SubtitleCue] = subtitleEmbed.enabled && !isProRes
+        let embedSamples: [SubtitleCue] = subtitleEmbed.enabled && !isProRes && plan.container == .mp4
             ? SubtitleEmbed.samples(from: SubtitleEmbed.cues(from: project, range: range), trackDuration: range?.duration ?? project.endTime)
             : []
 
@@ -199,6 +239,17 @@ public final class Exporter {
             AVVideoMaxKeyFrameIntervalKey: max(1, Int((2 * fpsValue).rounded())),
         ]
         if !isHEVC { props[AVVideoProfileLevelKey] = AVVideoProfileLevelH264HighAutoLevel }
+        // HDR 書き出し(第7波 配線。HEVC のみ・部分実装: SDR の作業結果を BT.2020 の PQ/HLG 10bit の器に入れる)
+        let hdrSettings = project.hdrOutput
+        let hdrProblems = hdrSettings.isHdr ? hdrSettings.problems() : []
+        let hdrConverter: HdrFrameConverter? = (hdrSettings.isHdr && isHEVC && !isProRes && hdrProblems.isEmpty)
+            ? HdrFrameConverter(transfer: hdrSettings.transfer, peakNits: hdrSettings.peakNitsOrDefault) : nil
+        if hdrSettings.isHdr, hdrConverter == nil {
+            // 黙って SDR に落とさず、理由を記録する
+            let why = !hdrProblems.isEmpty ? hdrProblems.joined(separator: " / ") : "HDR 書き出しは HEVC(H.265)のみ対応のため"
+            FileHandle.standardError.write(Data("HDR 設定を適用せず SDR で書き出します: \(why)\n".utf8))
+        }
+        if hdrConverter != nil { props[AVVideoProfileLevelKey] = kVTProfileLevel_HEVC_Main10_AutoLevel as String }
         // ProRes はビットレート・キーフレームの指定が無い(フレームごとに独立した圧縮)。4444 は背景が透明なら透明も残る
         let codecType: AVVideoCodecType = isProRes ? Self.proResCodecType(for: plan.codec) : (isHEVC ? .hevc : .h264)
         var vSettings: [String: Any] = [
@@ -207,7 +258,11 @@ public final class Exporter {
             AVVideoHeightKey: eh,
             AVVideoCompressionPropertiesKey: props,
             // sRGB の絵を BT.709 として記録する
-            AVVideoColorPropertiesKey: [
+            AVVideoColorPropertiesKey: hdrConverter.map { c -> [String: Any] in [
+                AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_2020,
+                AVVideoTransferFunctionKey: c.transfer == .pq ? AVVideoTransferFunction_SMPTE_ST_2084_PQ : AVVideoTransferFunction_ITU_R_2100_HLG,
+                AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_2020,
+            ] } ?? [
                 AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2,
                 AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2,
                 AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2,
@@ -219,7 +274,7 @@ public final class Exporter {
         // トラックの時間の目盛りをコマの長さの整数倍にする(既定の 1/600 だと 29.97 などの時刻が丸められて、コマの間隔がそろわない)
         vInput.mediaTimeScale = CMTimeScale(rate.num * max(1, (600 + rate.num - 1) / rate.num))
         nonisolated(unsafe) let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: vInput, sourcePixelBufferAttributes: [
-            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+            kCVPixelBufferPixelFormatTypeKey as String: hdrConverter != nil ? kCVPixelFormatType_ARGB2101010LEPacked : kCVPixelFormatType_32BGRA,
             kCVPixelBufferWidthKey as String: ew,
             kCVPixelBufferHeightKey as String: eh,
             kCVPixelBufferCGBitmapContextCompatibilityKey as String: true,
@@ -228,12 +283,15 @@ public final class Exporter {
         writer.add(vInput)
 
         // 音声入力(ミックスした一時ファイルから)
+        // 5.1: AAC 5.1 の並びへ入れ替えたサンプルに付ける形式記述(ステレオのときは nil)
+        nonisolated(unsafe) let aacFormat: CMAudioFormatDescription? = surround ? Surround51AAC.makeFormatDescription() : nil
+        if surround, aacFormat == nil { throw ExportError.cannotAddInput("音声") }
         var aInput: AVAssetWriterInput?
         var aReader: AVAssetReader?
         var aOutput: AVAssetReaderTrackOutput?
         if hasAudio {
             // ProRes(.mov)の音は、編集用の素材として無圧縮(24 ビット PCM)で入れる
-            let aSettings: [String: Any] = isProRes ? [
+            let aSettings: [String: Any] = surround ? Surround51AAC.writerSettings : isProRes ? [
                 AVFormatIDKey: kAudioFormatLinearPCM,
                 AVSampleRateKey: 48000,
                 AVNumberOfChannelsKey: 2,
@@ -254,7 +312,7 @@ public final class Exporter {
             let mixAsset = AVURLAsset(url: audioURL)
             guard let track = try await mixAsset.loadTracks(withMediaType: .audio).first,
                   let r = try? AVAssetReader(asset: mixAsset) else { throw ExportError.audioReadFailed(nil) }
-            let o = AVAssetReaderTrackOutput(track: track, outputSettings: [
+            let o = AVAssetReaderTrackOutput(track: track, outputSettings: surround ? Surround51AAC.readerSettings : [
                 AVFormatIDKey: kAudioFormatLinearPCM,
                 AVLinearPCMBitDepthKey: 32,
                 AVLinearPCMIsFloatKey: true,
@@ -295,9 +353,13 @@ public final class Exporter {
         var vDone = false          // vQueue からだけ触る
         var nextFrame = 0          // 同上
         var lastReported = -1.0    // 同上
+        nonisolated(unsafe) var hdrScratch: [UInt8] = []   // HDR 書き出しの 8bit 描画用(描画スレッドだけが触る)
         nonisolated(unsafe) var pixelPool: CVPixelBufferPool?  // 同上(毎コマ adaptor から取ると VideoToolbox のロックを待つので 1 回だけ)
         group.enter()
         vInput.requestMediaDataWhenReady(on: vQueue) {
+            // GCD のワーカーのスタックは 512KB しかなく、入れ子の深い複合クリップ/シーンの描画で溢れる(SIGBUS)。
+            // 描画ループは大きいスタックの専用スレッドで回し、このブロックはその完了を待つだけにする。
+            ExportRenderThread.runSync {
             if vDone { return }
             func finish() { vDone = true; vInput.markAsFinished(); group.leave() }
             while vInput.isReadyForMoreMediaData {
@@ -311,7 +373,25 @@ public final class Exporter {
                     let rc = CVPixelBufferPoolCreatePixelBuffer(nil, pool, &pbOut)
                     guard rc == kCVReturnSuccess, let pb = pbOut else { control.fail(ExportError.pixelBufferFailed(rc)); ok = false; return }
                     CVPixelBufferLockBaseAddress(pb, [])
-                    if let ctx = CGContext(data: CVPixelBufferGetBaseAddress(pb), width: ew, height: eh, bitsPerComponent: 8,
+                    if let hdr = hdrConverter {
+                        // HDR: 8bit の BGRA に描いてから、10bit(BT.2020・PQ/HLG)へ変換して書く
+                        if hdrScratch.isEmpty { hdrScratch = [UInt8](repeating: 0, count: ew * eh * 4) }
+                        hdrScratch.withUnsafeMutableBytes { raw in
+                            if let ctx = CGContext(data: raw.baseAddress, width: ew, height: eh, bitsPerComponent: 8,
+                                                   bytesPerRow: ew * 4, space: exportSRGB, bitmapInfo: exportBitmapInfo) {
+                                renderer.render(t: t0 + rate.time(ofFrame: i), into: ctx)
+                                if let dst = CVPixelBufferGetBaseAddress(pb) {
+                                    hdr.convertFrame(src: raw.bindMemory(to: UInt8.self).baseAddress!, srcBytesPerRow: ew * 4, width: ew, height: eh,
+                                                     dst: dst.assumingMemoryBound(to: UInt8.self), dstBytesPerRow: CVPixelBufferGetBytesPerRow(pb))
+                                }
+                            }
+                        }
+                        // マスタリング表示・コンテンツライトレベルのメタデータ(設定があるときだけ)
+                        CVBufferSetAttachment(pb, kCVImageBufferMasteringDisplayColorVolumeKey, HdrFrameConverter.masteringDisplayData(hdrSettings.masteringDisplayOrDefault) as CFData, .shouldPropagate)
+                        if let cll = HdrFrameConverter.contentLightLevelData(maxCLL: hdrSettings.maxCLL, maxFALL: hdrSettings.maxFALL) {
+                            CVBufferSetAttachment(pb, kCVImageBufferContentLightLevelInfoKey, cll as CFData, .shouldPropagate)
+                        }
+                    } else if let ctx = CGContext(data: CVPixelBufferGetBaseAddress(pb), width: ew, height: eh, bitsPerComponent: 8,
                                            bytesPerRow: CVPixelBufferGetBytesPerRow(pb), space: exportSRGB, bitmapInfo: exportBitmapInfo) {
                         renderer.render(t: t0 + rate.time(ofFrame: i), into: ctx)
                     }
@@ -325,6 +405,7 @@ public final class Exporter {
                 let p = Double(nextFrame) / Double(N)
                 if p - lastReported >= 0.001 || nextFrame == N { lastReported = p; progress?(p) }
             }
+            }
         }
 
         if let ai0 = aInput, let ao0 = aOutput, let ar0 = aReader {
@@ -336,9 +417,15 @@ public final class Exporter {
                 func finish() { aDone = true; ai.markAsFinished(); group.leave() }
                 while ai.isReadyForMoreMediaData {
                     if control.shouldStop { finish(); return }
-                    guard let sb = ao.copyNextSampleBuffer() else {
+                    guard let raw = ao.copyNextSampleBuffer() else {
                         if ar.status == .failed { control.fail(ExportError.audioReadFailed(ar.error)) }
                         finish(); return
+                    }
+                    var sb = raw
+                    if let fmt = aacFormat {
+                        // 5.1: canonical 順 → AAC 5.1 の並びへ(Surround51Export.swift)
+                        guard let r = Surround51AAC.reordered(raw, format: fmt) else { control.fail(ExportError.audioReadFailed(nil)); finish(); return }
+                        sb = r
                     }
                     if !ai.append(sb) { control.fail(ExportError.appendFailed(frame: -1, underlying: writer.error)); finish(); return }
                 }
@@ -383,6 +470,56 @@ public final class Exporter {
             try? FileManager.default.removeItem(at: url)
             throw ExportError.writerFailed(e)
         }
+        do { try AtomicReplace.place(url, at: finalURL) } catch {
+            try? FileManager.default.removeItem(at: url)
+            throw ExportError.writerFailed(error)
+        }
         progress?(1.0)
+    }
+}
+
+
+/// 書き出しの描画ループ用に、大きいスタックの専用スレッドでブロックを同期実行する。
+/// GCD キューのスレッドは 512KB で、入れ子上限(`CompoundEditing.maxDepth` = 8)の複合クリップ/シーンは描画で溢れる。
+/// スタックは仮想確保で、触ったページ分しか物理メモリを使わない。呼び出しは `requestMediaDataWhenReady` の
+/// バッチ単位(1コマごとではない)なので、スレッド生成のコストは無視できる。
+public enum ExportRenderThread {
+    /// 深さ 8 のデバッグビルドの実測は 1MB 不足・4MB で通過。エフェクト等の余裕を見て 16 倍以上の 64MB。
+    static let stackSize = 64 * 1024 * 1024
+
+    /// 同じスレッドで非同期に実行する版(協調スレッドプールの 512KB スタックを避けたい処理用)。
+    static func run<T>(_ body: @escaping () throws -> T) async throws -> T {
+        nonisolated(unsafe) let work = body
+        return try await withCheckedThrowingContinuation { (c: CheckedContinuation<T, Error>) in
+            let t = Thread { c.resume(with: Result { try work() }) }
+            t.name = "moviecut.export.render"
+            t.stackSize = stackSize
+            t.start()
+        }
+    }
+
+    /// `run` に、呼び出し元タスクのキャンセルを `isCancelled()` で読める版(専用スレッドでは `Task.isCancelled` が使えないため)。
+    static func runCancellable<T>(_ body: @escaping (_ isCancelled: @Sendable () -> Bool) throws -> T) async throws -> T {
+        let flag = CancelFlag()
+        return try await withTaskCancellationHandler {
+            try await run { try body { flag.isSet } }
+        } onCancel: { flag.set() }
+    }
+
+    private final class CancelFlag: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value = false
+        var isSet: Bool { lock.lock(); defer { lock.unlock() }; return value }
+        func set() { lock.lock(); value = true; lock.unlock() }
+    }
+
+    public static func runSync(_ body: @escaping () -> Void) {
+        nonisolated(unsafe) let work = body
+        let done = DispatchSemaphore(value: 0)
+        let t = Thread { work(); done.signal() }
+        t.name = "moviecut.export.render"
+        t.stackSize = stackSize
+        t.start()
+        done.wait()
     }
 }

@@ -76,7 +76,7 @@ final class EffectsExpansionTests: XCTestCase {
             let e = Effect(k)
             XCTAssertEqual(e.known, k)
         }
-        XCTAssertEqual(EffectKind.allCases.count, 27 + Self.newKinds.count + 2 + 3, "既存 27 種(色調転写・映像ノイズ除去を含む) + 新規 16 種 + カラーカーブ・HSLセカンダリ 2 種 + ベベル系・放射ブラー 3 種")
+        XCTAssertEqual(EffectKind.allCases.count, 27 + Self.newKinds.count + 2 + 3 + 1 + 2 + 1, "既存 27 種(色調転写・映像ノイズ除去を含む) + 新規 16 種 + カラーカーブ・HSLセカンダリ 2 種 + ベベル系・放射ブラー 3 種 + ミラー・RGBずらし・グリッチ + 自然な彩度")
     }
 
     func testIdentityValuesAreDroppedByResolve() {
@@ -281,5 +281,25 @@ final class EffectsExpansionTests: XCTestCase {
         XCTAssertGreaterThan(ghosted[0], 60)
         XCTAssertEqual(px(out, 120, 110, 60)[0], 255, accuracy: 2, "境界から遠い白は白いまま")
         XCTAssertEqual(px(out, 120, 10, 60)[0], 0, accuracy: 2, "境界から遠い黒は黒いまま")
+    }
+}
+
+
+// MARK: - バグ確認 第2部 C19: 効果 LUT のキャッシュ鍵
+
+final class EffectsExpansionCacheKeyTests: XCTestCase {
+    func testSolarizeThresholdsDoNotCollide() {
+        let d1 = Solarize.cubeData(threshold: 0.321, amount: 1)
+        let d2 = Solarize.cubeData(threshold: 0.324, amount: 1)
+        XCTAssertNotEqual(d1, d2)
+    }
+    func testTritoneAmountsDoNotCollide() {
+        let d1 = Tritone.cubeData(palette: 0, amount: 0.321)
+        let d2 = Tritone.cubeData(palette: 0, amount: 0.324)
+        XCTAssertNotEqual(d1, d2)
+    }
+    func testApertureShapeHugeValueDoesNotTrap() {
+        XCTAssertEqual(ApertureShape(value: 1e100), ApertureShape.allCases.last)
+        XCTAssertEqual(ApertureShape(value: -1e100), ApertureShape.allCases.first)
     }
 }

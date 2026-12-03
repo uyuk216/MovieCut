@@ -14,17 +14,32 @@ extension ProjectModel {
         panel.nameFieldStringValue = documentName + ".srt"
         panel.canCreateDirectories = true
         panel.title = L10n.t("字幕を書き出す(拡張子 .srt / .vtt / .scc / .stl)")
+        // 字幕レイヤーに言語が付いていれば、どの言語を書き出すか選べる(既定はすべて = 従来どおり)
+        let langs = SubtitleTracks.languages(in: project)
+        var popup: NSPopUpButton?
+        if !langs.isEmpty {
+            let b = NSPopUpButton(frame: .zero, pullsDown: false)
+            b.addItem(withTitle: L10n.t("すべての字幕"))
+            for l in langs { b.addItem(withTitle: l) }
+            b.setAccessibilityIdentifier("subtitle-export-language")
+            let label = NSTextField(labelWithString: L10n.t("言語:"))
+            let row = NSStackView(views: [label, b])
+            row.edgeInsets = NSEdgeInsets(top: 8, left: 12, bottom: 8, right: 12)
+            panel.accessoryView = row
+            popup = b
+        }
         let run: (NSApplication.ModalResponse) -> Void = { [weak self] resp in
             guard resp == .OK, let url = panel.url, let self else { return }
-            self.writeSubtitles(to: url)
+            let idx = popup?.indexOfSelectedItem ?? 0
+            self.writeSubtitles(to: url, language: idx > 0 && idx <= langs.count ? langs[idx - 1] : nil)
         }
         FilePanelPresenter.shared.present(panel, window: window, completion: run)
     }
 
-    /// 拡張子で形式を決めて書く(.vtt 以外は SRT)。
+    /// 拡張子で形式を決めて書く(.vtt 以外は SRT)。`language` があれば、その言語の字幕レイヤーだけ(第6波)。
     @discardableResult
-    func writeSubtitles(to url: URL) -> Bool {
-        let cues = SubtitleFile.cues(from: project)
+    func writeSubtitles(to url: URL, language: String? = nil) -> Bool {
+        let cues = language.map { SubtitleTracks.cues(in: project, language: $0) } ?? SubtitleFile.cues(from: project)
         guard !cues.isEmpty else { return false }
         do {
             // 放送・配信用形式(.scc / .stl)は拡張子で分ける。それ以外は従来どおり SRT / VTT。

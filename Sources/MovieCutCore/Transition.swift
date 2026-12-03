@@ -34,6 +34,8 @@ public enum TransitionKind: String, CaseIterable, Sendable {
     case driftLeft, driftRight, driftUp, driftDown
     // モーフカット: クリップの境界を、前後のコマのオプティカルフロー補間でつなぐ
     case morphCut
+    /// 色へ抜ける(音MAD向け): 白へ溶ける・黒へ溶ける・一瞬だけ白く閃く
+    case whiteOut, blackOut, flash
 
     /// 画面に出す名前。
     public var label: String {
@@ -71,6 +73,9 @@ public enum TransitionKind: String, CaseIterable, Sendable {
         case .driftUp: return "移動フェード（上）"
         case .driftDown: return "移動フェード（下）"
         case .morphCut: return "モーフカット"
+        case .whiteOut: return "ホワイトアウト"
+        case .blackOut: return "ブラックアウト"
+        case .flash: return "フラッシュ"
         default: return ruleKind?.label ?? rawValue
         }
     }
@@ -86,7 +91,8 @@ public enum TransitionKind: String, CaseIterable, Sendable {
         case .ruleHorizontal, .ruleVertical, .ruleDiagonal, .ruleCircle, .ruleSquare, .ruleDiamond,
              .ruleClock, .ruleChecker, .ruleStripesH, .ruleStripesV, .ruleSpiral, .ruleCustom:
             return .ruleWipe
-        case .blur, .spin, .blurRelease, .mosaicRelease, .edgeBlurRelease, .skewIn, .shatter, .bounceIn, .riseIn, .morphCut:
+        case .blur, .spin, .blurRelease, .mosaicRelease, .edgeBlurRelease, .skewIn, .shatter, .bounceIn, .riseIn, .morphCut,
+             .whiteOut, .blackOut, .flash:
             return .effect
         }
     }
@@ -235,6 +241,14 @@ public enum TransitionMask: Equatable, Sendable {
     }
 }
 
+/// 色へ抜ける量。amount 0 = 元の絵、1 = 完全にその色(クリップ自身の不透明な部分だけ)。
+public struct TransitionDip: Equatable, Sendable {
+    public var amount: Double
+    /// true = 白、false = 黒
+    public var white: Bool
+    public init(amount: Double, white: Bool) { self.amount = amount; self.white = white }
+}
+
 /// 時刻 t でトランジションが、キーフレームの値に「上から」かける補正。
 public struct TransitionState: Equatable, Sendable {
     public var opacityMul = 1.0
@@ -255,6 +269,8 @@ public struct TransitionState: Equatable, Sendable {
     public var mask: TransitionMask?
     /// モーフカット(境界の相手のコマとの変形補間)。他のフィールドは変えない
     public var morphCut: MorphCutVisualState?
+    /// 色へ抜ける(ホワイトアウト・ブラックアウト・フラッシュ)。クリップ自身の画素を色へ寄せる。他のフィールドは変えない
+    public var dip: TransitionDip?
 
     public init() {}
 
@@ -274,6 +290,7 @@ public struct TransitionState: Equatable, Sendable {
         s.feather = max(s.feather, o.feather)
         s.mask = o.mask ?? mask
         s.morphCut = o.morphCut ?? morphCut
+        if let d = o.dip, d.amount >= (dip?.amount ?? 0) { s.dip = d }
         return s
     }
 }
@@ -386,10 +403,24 @@ public enum TransitionMath {
         case .driftDown:
             s.offsetY = 0.25 * r
             s.opacityMul = u
+        case .whiteOut, .blackOut, .flash:
+            // 辺の u(出る側 0→1・消える側 1→0)を、トランジション全体の進み具合 p に写す:
+            // 消える側は前半(p = (1-u)/2)、出る側は後半(p = (1+u)/2)。どちらも p=0.5 が u=0
+            let p = edge == .in ? 0.5 + 0.5 * u : 0.5 * (1 - u)
+            s.dip = TransitionDip(amount: dipAmount(kind: kind, progress: p), white: kind != .blackOut)
         case .morphCut:
             s.morphCut = MorphCutVisualState(isIn: edge == .in, weight: edge == .in ? u : 1 - u)
         }
         return s
+    }
+
+    /// 色へ抜ける量(0〜1)。progress = 前の絵(0)から次の絵(1)までの全体の進み具合。
+    /// 0 と 1 で 0(元の絵)、0.5 で 1(全面がその色)。ホワイトアウト・ブラックアウトは直線、
+    /// フラッシュは 3 乗で、中間の一瞬だけ強く閃く(0.25 / 0.75 では 0.125)。
+    public static func dipAmount(kind: TransitionKind, progress: Double) -> Double {
+        let p = min(max(progress, 0), 1)
+        let w = 1 - abs(2 * p - 1)
+        return kind == .flash ? w * w * w : w
     }
 
     /// 跳ねる進み方(easeOutBounce)。u=0 で 0、u=1 で 1、途中で数回跳ねる。

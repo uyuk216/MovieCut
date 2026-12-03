@@ -69,8 +69,10 @@ public enum TranscriptTextEdit {
                 for w in parts.flatMap(\.sourceWords) {
                     let wt = w.text.trimmingCharacters(in: .whitespacesAndNewlines)
                     guard !wt.isEmpty, w.start.isFinite, w.end.isFinite else { continue }
-                    let wa = min(max(0, w.start), dur)
-                    let wb = min(max(wa, w.end), dur)
+                    // 単語の時刻は文の範囲の内側に収める(型の契約どおり)。
+                    // 認識器が文より外側の時刻を返しても、単語削除が隣の文の範囲を切らないように。
+                    let wa = min(max(a, w.start), b)
+                    let wb = min(max(wa, w.end), b)
                     guard wb - wa > 1e-3 else { continue }
                     words.append(TranscriptSegment(text: wt, start: wa, end: wb))
                 }
@@ -87,7 +89,13 @@ public enum TranscriptTextEdit {
         guard TranscriptionSupport.supports(clip) else { return [] }
         let url = tempDirectory.appendingPathComponent("moviecut-textedit-\(UUID().uuidString).wav")
         defer { try? FileManager.default.removeItem(at: url) }
-        try await Task.detached(priority: .userInitiated) { try TranscriptionAudio.writeWAV(clip: clip, to: url) }.value
+        // detached タスクにはキャンセルが伝わらないため、フラグ経由で抽出ループへ伝える。
+        let flag = CancelFlag()
+        try await withTaskCancellationHandler {
+            try await Task.detached(priority: .userInitiated) {
+                try TranscriptionAudio.writeWAV(clip: clip, to: url, isCancelled: { flag.isSet })
+            }.value
+        } onCancel: { flag.set() }
         try Task.checkCancellation()
         let words = try await transcriber.transcribe(audioURL: url, duration: clip.duration, onProgress: onProgress)
         try Task.checkCancellation()
@@ -98,4 +106,13 @@ public enum TranscriptTextEdit {
     public static func cuts(for removed: [TranscriptSentence]) -> [SilenceRange] {
         removed.map { SilenceRange(start: $0.start, end: $0.end) }
     }
+}
+
+
+/// detached タスクへキャンセルを伝えるためのフラグ(Transcription / SpeakerDiarization と同じ形)。
+private final class CancelFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+    func set() { lock.withLock { value = true } }
+    var isSet: Bool { lock.withLock { value } }
 }

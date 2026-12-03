@@ -28,6 +28,23 @@ public enum AudioFxEditing {
         public func value(of e: AudioFx.EQ) -> Double {
             switch self { case .low: return e.lowDb; case .mid: return e.midDb; case .high: return e.highDb }
         }
+        public var shortName: String {
+            switch self { case .low: return "低域"; case .mid: return "中域"; case .high: return "高域" }
+        }
+        public var defaultFreq: Double {
+            switch self { case .low: return AudioFx.EQ.defaultLowFreq; case .mid: return AudioFx.EQ.defaultMidFreq; case .high: return AudioFx.EQ.defaultHighFreq }
+        }
+        public func freq(of e: AudioFx.EQ) -> Double {
+            switch self { case .low: return e.lowFreqHz; case .mid: return e.midFreqHz; case .high: return e.highFreqHz }
+        }
+        /// UI に出す Q(シェルフの未設定は従来のスロープ形式 = 約 0.71)。
+        public func q(of e: AudioFx.EQ) -> Double {
+            switch self {
+            case .low: return e.lowQCustom.map { min($0, AudioFx.EQ.shelfQDefaultDisplay) } ?? AudioFx.EQ.shelfQDefaultDisplay
+            case .mid: return e.midQValue
+            case .high: return e.highQCustom.map { min($0, AudioFx.EQ.shelfQDefaultDisplay) } ?? AudioFx.EQ.shelfQDefaultDisplay
+            }
+        }
     }
 
     /// 帯域の値(dB)。0 に戻した帯域は書かず、3 つとも 0 なら EQ ごと外す。
@@ -41,7 +58,50 @@ public enum AudioFxEditing {
             case .mid: e.mid = v == 0 ? nil : v
             case .high: e.high = v == 0 ? nil : v
             }
-            fx.eq = (e.low == nil && e.mid == nil && e.high == nil && e.extra.isEmpty) ? nil : e
+            fx.eq = (e.low == nil && e.mid == nil && e.high == nil && !e.hasCustomShape && e.extra.isEmpty) ? nil : e
+        }
+    }
+
+    /// 帯域の中心(肩)周波数。既定と同じ値に戻したら書かない(nil)。範囲はフィルターと同じ 20〜20000 Hz。
+    @discardableResult
+    public static func setEQFreq(_ c: inout Clip, band: Band, hz: Double) -> Bool {
+        let v = hz.isFinite ? min(max(hz, AudioFx.EQ.freqRange.lowerBound), AudioFx.EQ.freqRange.upperBound).rounded() : band.defaultFreq
+        return editEQShape(&c) { e in
+            let stored: Double? = v == band.defaultFreq ? nil : v
+            switch band { case .low: e.lowFreq = stored; case .mid: e.midFreq = stored; case .high: e.highFreq = stored }
+        }
+    }
+
+    /// 帯域の Q。中域は既定 1、シェルフは上限(0.71 = 従来のスロープ形式)に戻したら書かない。
+    /// シェルフは 0.3〜0.71 に収める(それより大きいとゲインを超えて山ができる)。
+    @discardableResult
+    public static func setEQQ(_ c: inout Clip, band: Band, q: Double) -> Bool {
+        func rounded(_ r: ClosedRange<Double>, _ d: Double) -> Double {
+            q.isFinite ? (min(max(q, r.lowerBound), r.upperBound) * 100).rounded() / 100 : d
+        }
+        let shelfMax = AudioFx.EQ.shelfQDefaultDisplay
+        let shelf = min(rounded(AudioFx.EQ.shelfQRange, shelfMax), shelfMax)
+        let mid = rounded(AudioFx.EQ.qRange, AudioFx.EQ.defaultMidQ)
+        return editEQShape(&c) { e in
+            switch band {
+            case .low: e.lowQ = shelf == shelfMax ? nil : shelf
+            case .mid: e.midQ = mid == AudioFx.EQ.defaultMidQ ? nil : mid
+            case .high: e.highQ = shelf == shelfMax ? nil : shelf
+            }
+        }
+    }
+
+    /// 周波数と Q を既定に戻す(ゲインはそのまま)。
+    @discardableResult
+    public static func resetEQShape(_ c: inout Clip) -> Bool {
+        editEQShape(&c) { e in e.lowFreq = nil; e.lowQ = nil; e.midFreq = nil; e.midQ = nil; e.highFreq = nil; e.highQ = nil }
+    }
+
+    private static func editEQShape(_ c: inout Clip, _ change: (inout AudioFx.EQ) -> Void) -> Bool {
+        edit(&c) { fx in
+            var e = fx.eq ?? AudioFx.EQ()
+            change(&e)
+            fx.eq = (e.low == nil && e.mid == nil && e.high == nil && !e.hasCustomShape && e.extra.isEmpty) ? nil : e
         }
     }
 
@@ -124,9 +184,59 @@ public enum AudioFxEditing {
         return edit(&c) { fx in var k = fx.reverb ?? AudioFx.Reverb(); k.mixValue = x; fx.reverb = k }
     }
 
+    /// 広さのプリセットを選ぶ。選ぶと残響の長さ・ダンピングの個別指定は外れてプリセットの値に戻る(プリディレイはそのまま)。
     @discardableResult
     public static func setReverbSize(_ c: inout Clip, _ size: AudioFx.ReverbSize) -> Bool {
-        edit(&c) { fx in var k = fx.reverb ?? AudioFx.Reverb(); k.size = size.rawValue; fx.reverb = k }
+        edit(&c) { fx in var k = fx.reverb ?? AudioFx.Reverb(); k.size = size.rawValue; k.decay = nil; k.damp = nil; fx.reverb = k }
+    }
+
+    public enum ReverbDetail: CaseIterable, Sendable {
+        case decay, damp, preDelay
+        public var range: ClosedRange<Double> {
+            switch self {
+            case .decay: return AudioFx.Reverb.decayRange
+            case .damp: return AudioFx.Reverb.dampRange
+            case .preDelay: return AudioFx.Reverb.preDelayRange
+            }
+        }
+        public var label: String {
+            switch self { case .decay: return "残響の長さ"; case .damp: return "ダンピング（高域の減衰）"; case .preDelay: return "プリディレイ" }
+        }
+        /// 現在の値(個別指定が無ければプリセット由来の値)。
+        public func value(of r: AudioFx.Reverb) -> Double {
+            let p = ReverbProcessor.params(for: r.sizeOrDefault)
+            switch self {
+            case .decay: return r.decayValue ?? Double(p.feedback)
+            case .damp: return r.dampValue ?? Double(p.damp)
+            case .preDelay: return r.preDelayMs
+            }
+        }
+    }
+
+    /// 残響の長さ・ダンピング・プリディレイを個別に指定する(指定するとプリセット由来の値より優先)。
+    @discardableResult
+    public static func setReverbDetail(_ c: inout Clip, _ p: ReverbDetail, _ v: Double) -> Bool {
+        let r = p.range
+        let x = v.isFinite ? min(max(v, r.lowerBound), r.upperBound) : r.lowerBound
+        let rounded = p == .preDelay ? x.rounded() : (x * 100).rounded() / 100
+        return edit(&c) { fx in
+            var k = fx.reverb ?? AudioFx.Reverb()
+            switch p {
+            case .decay: k.decay = rounded
+            case .damp: k.damp = rounded
+            case .preDelay: k.preDelay = rounded == 0 ? nil : rounded
+            }
+            fx.reverb = k
+        }
+    }
+
+    /// 個別指定を全部外す(プリセットの値に戻る)。
+    @discardableResult
+    public static func resetReverbDetail(_ c: inout Clip) -> Bool {
+        edit(&c) { fx in
+            guard var k = fx.reverb else { return }
+            k.decay = nil; k.damp = nil; k.preDelay = nil; fx.reverb = k
+        }
     }
 
     // MARK: ディレイ
@@ -182,6 +292,14 @@ public enum AudioFxEditing {
         }
     }
 
+    /// ディレイの間隔を秒で直接入れる(BPM 同期の換算結果用。範囲に収め、1 ミリ秒に丸める。保存は従来どおり秒の `time`)。
+    @discardableResult
+    public static func setDelayTime(_ c: inout Clip, seconds: Double) -> Bool {
+        let r = AudioFx.Delay.timeRange
+        let x = seconds.isFinite ? (min(max(seconds, r.lowerBound), r.upperBound) * 1000).rounded() / 1000 : r.lowerBound
+        return edit(&c) { fx in var k = fx.delay ?? AudioFx.Delay(); k.time = x; fx.delay = k }
+    }
+
     // MARK: ノーマライズ
 
     @discardableResult
@@ -235,6 +353,18 @@ public enum AudioFxEditing {
             }
         }
     }
+
+    // MARK: 反響除去
+
+    /// 強さ 0〜1(小数 2 桁)。0 は未設定に戻して書かない。変わらなければ false。
+    @discardableResult
+    public static func setDereverb(_ c: inout Clip, _ v: Double) -> Bool {
+        let x = (AudioFx.clampDereverb(v) * 100).rounded() / 100
+        return edit(&c) { fx in fx.dereverb = x > 0 ? x : nil }
+    }
+
+    /// 既定の強さ(反響除去をオンにするとき)。
+    public static let defaultDereverb = 0.5
 
     /// 既定の強さ(ノイズ除去を初めて入れるとき)。
     public static let defaultDenoise = 0.5
@@ -292,7 +422,7 @@ public enum AudioFxEditing {
     /// 無音(0)のままは動かせない(0 に何をかけても 0)ので、そのときは変化なし。
     @discardableResult
     public static func stepVolume(_ c: inout Clip, db: Double) -> Bool {
-        guard supports(c) else { return false }
+        guard supports(c), db.isFinite else { return false }
         let k = pow(10, db / 20)
         func scaled(_ v: Double) -> Double { (min(max(v * k, 0), 2) * 1000).rounded() / 1000 }
         var changed = false
@@ -316,16 +446,17 @@ public enum AudioFxEditing {
         edit(&c) { fx in fx.normalize = AudioFx.Normalize(targetDb: targetDb, mode: .peak) }
     }
 
-    /// 音声エフェクト(EQ・コンプレッサー・リバーブ・ノーマライズ)とパンをすべて外す。音量・フェードはそのまま。
+    /// 音声エフェクト(EQ・コンプレッサー・リバーブ・ノーマライズ)とパン(静的な値とキー)をすべて外す。音量・フェードはそのまま。
     @discardableResult
     public static func clearAll(_ c: inout Clip) -> Bool {
         guard supports(c) else { return false }
         var changed = false
         if c.audioFx != nil { c.audioFx = nil; changed = true }
         if c.pan != nil { c.pan = nil; changed = true }
+        if c.keyframes[Animation.panKey] != nil { c.keyframes[Animation.panKey] = nil; changed = true }   // キーがあると静的パンは使われない
         return changed
     }
 
     /// 外せるものがある(メニューの有効判定)。
-    public static func hasAnyFx(_ c: Clip) -> Bool { c.audioFx != nil || c.pan != nil }
+    public static func hasAnyFx(_ c: Clip) -> Bool { c.audioFx != nil || c.pan != nil || c.hasPanKeys }
 }

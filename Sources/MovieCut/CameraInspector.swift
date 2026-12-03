@@ -9,8 +9,8 @@ struct CameraSection: View {
     private static let positionKeys = ["x", "y", "targetX", "targetY"]
 
     var body: some View {
+        InspectorTopSection("inspector.camera") {
         VStack(alignment: .leading, spacing: 6) {
-            InspectorSection(title: L10n.t("カメラ"))
             if model.project.camera == nil {
                 Text(L10n.t("未設定（従来どおりの描画です）。値を変えるとカメラが付きます。"))
                     .font(.caption).foregroundStyle(.secondary)
@@ -28,6 +28,7 @@ struct CameraSection: View {
             }
         }
         .disabled(model.isLocked)
+        }
     }
 
     private func field(_ key: String, step: Double, decimals: Int) -> some View {
@@ -56,9 +57,9 @@ struct TrackingSection: View {
     var body: some View {
         let canFollow = model.canObjectTrack(clip)
         let isSource = (clip.type == .video || clip.type == .image) && clip.src != nil
-        if canFollow || isSource || clip.tracking != nil {
+        if canFollow || isSource || clip.tracking != nil || clip.planarTrack != nil || clip.screenText != nil || model.canPlanarTrack(clip) {
+            InspectorTopSection("inspector.tracking") {
             VStack(alignment: .leading, spacing: 6) {
-                InspectorSection(title: L10n.t("トラッキング"))
                 if let p = model.objectTrackingProgress {
                     ProgressView(value: p) { Text(L10n.t("対象を追跡しています…")) }
                     Button(L10n.t("追跡を中止")) { model.cancelObjectTracking() }
@@ -72,6 +73,34 @@ struct TrackingSection: View {
                     if isSource {
                         Button(L10n.t("この映像の対象をぼかしで追従")) { model.addBlurFollower(clipId: clip.id) }
                             .help(L10n.t("映像の中央の対象を追うぼかし範囲クリップを新しく作ります"))
+                    }
+                    if isSource { ClipCorrectionRows(model: model, clip: clip) }
+                    // 平面トラッキング(第7波): 下の映像の平面へコーナーピンで貼って追う
+                    if model.canPlanarTrack(clip) {
+                        Button(L10n.t("平面に貼り付けて追従（4隅）")) { model.runPlanarTracking(clipId: clip.id) }
+                            .help(L10n.t("下の映像の中央にある平面を 4 隅で追い、この絵をコーナーピンで貼ります"))
+                    }
+                    if let pt = clip.planarTrack {
+                        Text(String(format: L10n.t("平面追従中: %d サンプル"), pt.samples.count)).font(.caption).foregroundStyle(.secondary)
+                        if let lostAt = pt.lostAt {
+                            Text(String(format: L10n.t("%.1f 秒で見失ったため、平面追従はそこまでです"), lostAt))
+                                .font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                        }
+                        Button(L10n.t("平面追従を消す")) { model.clearPlanarTrack(clipId: clip.id) }
+                    }
+                    // 画面内の文字(OCR)
+                    if model.canDetectScreenText(clip) {
+                        Button(L10n.t("画面内の文字を検出")) { model.runScreenTextDetection(clipId: clip.id) }
+                            .help(L10n.t("映像は 1 秒おき(最大 30 コマ)、画像は 1 コマから文字を読みます(確信度 0.5 未満は除く)"))
+                    }
+                    if let st = clip.screenText, st.hasLines {
+                        Text(String(format: L10n.t("検出した文字: %d 行"), st.lines.count)).font(.caption).foregroundStyle(.secondary)
+                        HStack {
+                            Button(L10n.t("文字をコピー")) { model.copyScreenText(clipId: clip.id) }
+                            Button(L10n.t("縦書きでコピー")) { model.copyScreenText(clipId: clip.id, vertical: true) }
+                                .help(L10n.t("右の列から左へ読む順につなぎます"))
+                            Button(L10n.t("結果を消す")) { model.clearScreenText(clipId: clip.id) }
+                        }
                     }
                     if let track = clip.tracking {
                         Text(String(format: L10n.t("追従中: %d サンプル（元クリップ %@）"), track.samples.count, L10n.t(track.sourceClipId == clip.id ? "自身" : "下のレイヤー")))
@@ -90,6 +119,72 @@ struct TrackingSection: View {
                 }
             }
             .disabled(model.isLocked && model.objectTrackingProgress == nil)
+            }
         }
+    }
+}
+
+/// 映像・画像クリップの補正(第7波 配線): ショットマッチ・ローリングシャッター補正・レンズ歪み補正。
+/// 「効かない値(強さ 0・係数 0)は未設定へ戻す」ので、触らなければファイルに新しいキーは増えない。
+struct ClipCorrectionRows: View {
+    @ObservedObject var model: ProjectModel
+    let clip: Clip
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Toggle(L10n.t("ショットマッチ(隣のショットの色へ寄せる)"), isOn: Binding(
+                get: { clip.shotMatch != nil },
+                set: { on in model.setClipProperty({ $0.shotMatch = on ? ShotMatchSettings() : nil }, name: "ショットマッチ", clipId: clip.id) }))
+            if let sm = clip.shotMatch {
+                HStack {
+                    Picker("", selection: Binding(get: { sm.resolvedSource.rawValue }, set: { v in
+                        model.setClipProperty({ var s = sm; s.source = v; $0.shotMatch = s }, name: "ショットマッチの参照先", clipId: clip.id) })) {
+                        Text(L10n.t("前のショット")).tag("previous")
+                        Text(L10n.t("次のショット")).tag("next")
+                    }.labelsHidden().controlSize(.small).frame(width: 130)
+                    Text(L10n.t("強さ")).font(.caption)
+                    NumField(value: sm.strengthOrDefault, step: 0.05, decimals: 2, clamp: { min(max($0, 0), 1) },
+                             onCommit: { v in model.setClipProperty({ var s = sm; s.strength = v == 1 ? nil : v; $0.shotMatch = s }, name: "ショットマッチの強さ", clipId: clip.id) },
+                             onStep: { v in model.setClipProperty({ var s = sm; s.strength = v == 1 ? nil : v; $0.shotMatch = s }, name: "ショットマッチの強さ", clipId: clip.id) })
+                }
+            }
+            if clip.type == .video {
+                HStack {
+                    Text(L10n.t("ローリングシャッター補正")).font(.caption)
+                    NumField(value: clip.rollingShutter?.strengthOrDefault ?? 0, step: 0.05, decimals: 2, clamp: { min(max($0, 0), 1) },
+                             onCommit: { setRS($0) }, onStep: { setRS($0) })
+                    Picker("", selection: Binding(get: { clip.rollingShutter?.resolvedDirection.rawValue ?? "topToBottom" }, set: { d in
+                        model.setClipProperty({ if var r = $0.rollingShutter { r.direction = d; $0.rollingShutter = r } }, name: "ローリングシャッターの向き", clipId: clip.id) })) {
+                        Text(L10n.t("上から下へ読む")).tag("topToBottom")
+                        Text(L10n.t("下から上へ読む")).tag("bottomToTop")
+                    }.labelsHidden().controlSize(.small).frame(width: 130).disabled(clip.rollingShutter == nil)
+                }
+            }
+            HStack {
+                Text(L10n.t("レンズ補正 k1")).font(.caption)
+                NumField(value: clip.lensCorrection?.k1OrDefault ?? 0, step: 0.01, decimals: 3, clamp: { min(max($0, -1), 1) },
+                         onCommit: { setLens(k1: $0) }, onStep: { setLens(k1: $0) })
+                Text("k2").font(.caption)
+                NumField(value: clip.lensCorrection?.k2OrDefault ?? 0, step: 0.01, decimals: 3, clamp: { min(max($0, -1), 1) },
+                         onCommit: { setLens(k2: $0) }, onStep: { setLens(k2: $0) })
+            }
+            .help(L10n.t("中心からの距離 r の点を r × (1 + k1 r² + k2 r⁴) の位置から読んで歪みを直します(0 で補正なし)"))
+        }
+    }
+
+    private func setRS(_ v: Double) {
+        model.setClipProperty({
+            if v <= 0 { $0.rollingShutter = nil }
+            else { var r = $0.rollingShutter ?? RollingShutterCorrection(); r.strength = v; $0.rollingShutter = r }
+        }, name: "ローリングシャッター補正", clipId: clip.id)
+    }
+
+    private func setLens(k1: Double? = nil, k2: Double? = nil) {
+        model.setClipProperty({
+            var l = $0.lensCorrection ?? LensCorrection()
+            if let k1 { l.k1 = k1 == 0 ? nil : k1 }
+            if let k2 { l.k2 = k2 == 0 ? nil : k2 }
+            $0.lensCorrection = l.isActive ? l : nil
+        }, name: "レンズ歪み補正", clipId: clip.id)
     }
 }

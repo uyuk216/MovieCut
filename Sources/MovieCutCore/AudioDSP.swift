@@ -15,18 +15,19 @@ struct Biquad: Equatable {
     init() {}
 
     /// 低域シェルフ(スロープ S = 1)。f0 より下を gainDb だけ持ち上げ/下げ。
-    static func lowShelf(f0: Double, gainDb: Double, sr: Double) -> Biquad {
+    /// `q` を渡すと RBJ の Q 形式(alpha = sin(w) / 2Q)。nil は従来のスロープ形式(Q = 1/√2 と同じ)。
+    static func lowShelf(f0: Double, gainDb: Double, q: Double? = nil, sr: Double) -> Biquad {
         let A = pow(10, gainDb / 40), w = 2 * Double.pi * f0 / sr, cw = cos(w), sw = sin(w)
-        let alpha = sw / 2 * (2.0).squareRoot()
+        let alpha = q.map { sw / (2 * $0) } ?? sw / 2 * (2.0).squareRoot()
         let t = 2 * A.squareRoot() * alpha
         return Biquad(b0: A * ((A + 1) - (A - 1) * cw + t), b1: 2 * A * ((A - 1) - (A + 1) * cw), b2: A * ((A + 1) - (A - 1) * cw - t),
                       a0: (A + 1) + (A - 1) * cw + t, a1: -2 * ((A - 1) + (A + 1) * cw), a2: (A + 1) + (A - 1) * cw - t)
     }
 
     /// 高域シェルフ(スロープ S = 1)。
-    static func highShelf(f0: Double, gainDb: Double, sr: Double) -> Biquad {
+    static func highShelf(f0: Double, gainDb: Double, q: Double? = nil, sr: Double) -> Biquad {
         let A = pow(10, gainDb / 40), w = 2 * Double.pi * f0 / sr, cw = cos(w), sw = sin(w)
-        let alpha = sw / 2 * (2.0).squareRoot()
+        let alpha = q.map { sw / (2 * $0) } ?? sw / 2 * (2.0).squareRoot()
         let t = 2 * A.squareRoot() * alpha
         return Biquad(b0: A * ((A + 1) + (A - 1) * cw + t), b1: -2 * A * ((A - 1) + (A + 1) * cw), b2: A * ((A + 1) + (A - 1) * cw - t),
                       a0: (A + 1) - (A - 1) * cw + t, a1: 2 * ((A - 1) - (A + 1) * cw), a2: (A + 1) - (A - 1) * cw - t)
@@ -73,21 +74,24 @@ final class EQProcessor {
     private var stateL: [BiquadState]
     private var stateR: [BiquadState]
 
+    /// 有効な帯域の係数(周波数・Q は `AudioFx.EQ` が持つ。既定は 100 Hz / 1 kHz Q=1 / 8 kHz で従来と同じ)。
+    private static func coefficients(_ eq: AudioFx.EQ, sr: Double) -> [Biquad] {
+        var b: [Biquad] = []
+        if eq.lowDb != 0 { b.append(.lowShelf(f0: eq.lowFreqHz, gainDb: eq.lowDb, q: eq.lowQCustom, sr: sr)) }
+        if eq.midDb != 0 { b.append(.peaking(f0: eq.midFreqHz, gainDb: eq.midDb, q: eq.midQValue, sr: sr)) }
+        if eq.highDb != 0 { b.append(.highShelf(f0: eq.highFreqHz, gainDb: eq.highDb, q: eq.highQCustom, sr: sr)) }
+        return b
+    }
+
     init(_ eq: AudioFx.EQ, sr: Double) {
-        if eq.lowDb != 0 { bands.append(.lowShelf(f0: 100, gainDb: eq.lowDb, sr: sr)) }
-        if eq.midDb != 0 { bands.append(.peaking(f0: 1000, gainDb: eq.midDb, q: 1, sr: sr)) }
-        if eq.highDb != 0 { bands.append(.highShelf(f0: 8000, gainDb: eq.highDb, sr: sr)) }
+        bands = Self.coefficients(eq, sr: sr)
         stateL = Array(repeating: BiquadState(), count: bands.count)
         stateR = Array(repeating: BiquadState(), count: bands.count)
     }
 
     /// 全バンドをかけた周波数応答(振幅の倍率)。
     static func magnitude(_ eq: AudioFx.EQ, at f: Double, sr: Double) -> Double {
-        var m = 1.0
-        if eq.lowDb != 0 { m *= Biquad.lowShelf(f0: 100, gainDb: eq.lowDb, sr: sr).magnitude(at: f, sr: sr) }
-        if eq.midDb != 0 { m *= Biquad.peaking(f0: 1000, gainDb: eq.midDb, q: 1, sr: sr).magnitude(at: f, sr: sr) }
-        if eq.highDb != 0 { m *= Biquad.highShelf(f0: 8000, gainDb: eq.highDb, sr: sr).magnitude(at: f, sr: sr) }
-        return m
+        coefficients(eq, sr: sr).reduce(1.0) { $0 * $1.magnitude(at: f, sr: sr) }
     }
 
     func process(_ l: UnsafeMutablePointer<Float>, _ r: UnsafeMutablePointer<Float>, _ n: Int) {
@@ -173,12 +177,17 @@ final class ReverbProcessor {
 
     private let mix: Float
     private let feedback: Float, damp1: Float, damp2: Float
+    /// プリディレイ(入力をこのサンプル数だけ遅らせてからコムへ送る。0 のときは経路ごと通らない)。
+    private var preBuf: [Float], preIdx = 0
     private var combL: [Comb], combR: [Comb], apL: [AllPass], apR: [AllPass]
 
     init(_ r: AudioFx.Reverb, sr: Double) {
         mix = Float(r.mix)
         let p = Self.params(for: r.sizeOrDefault)
-        feedback = p.feedback; damp1 = p.damp; damp2 = 1 - p.damp
+        // 個別パラメータがあればプリセットの値より優先する。
+        feedback = r.decayValue.map { Float($0) } ?? p.feedback
+        damp1 = r.dampValue.map { Float($0) } ?? p.damp; damp2 = 1 - damp1
+        preBuf = [Float](repeating: 0, count: Int((r.preDelayMs * 0.001 * sr).rounded()))
         let k = sr / 44100 * p.scale
         func len(_ n: Int) -> Int { max(8, Int((Double(n) * k).rounded())) }
         combL = Self.combTunings.map { Comb(len($0)) }
@@ -191,7 +200,13 @@ final class ReverbProcessor {
         guard mix > 0 else { return }
         let dryGain = 1 - mix, wetGain = mix * 3
         for i in 0..<n {
-            let input = (l[i] + r[i]) * 0.015
+            var input = (l[i] + r[i]) * 0.015
+            if !preBuf.isEmpty {
+                let delayed = preBuf[preIdx]
+                preBuf[preIdx] = input
+                preIdx += 1; if preIdx >= preBuf.count { preIdx = 0 }
+                input = delayed
+            }
             var oL: Float = 0, oR: Float = 0
             for c in 0..<combL.count {
                 do { // 左
@@ -517,27 +532,47 @@ final class VolumeEnvelope {
     private let sr: Double
     private var seg = 0
 
-    init?(_ raw: [Keyframe]?, sr: Double) {
+    private let range: ClosedRange<Double>
+
+    /// `range` は値の丸め先(音量 = 0〜2。パンの包絡線は −1〜1 で使う)。
+    init?(_ raw: [Keyframe]?, sr: Double, range: ClosedRange<Double> = 0...2) {
         guard let raw, !raw.isEmpty else { return nil }
         keys = Animation.normalized(raw)
         guard !keys.isEmpty else { return nil }
         self.sr = sr
+        self.range = range
     }
 
     /// クリップの頭から `pos` 番目のサンプルでの倍率(0〜2)。
-    func gain(at pos: Int) -> Float {
+    func gain(at pos: Int) -> Float { Float(value(at: pos)) }
+
+    /// クリップの頭から `pos` 番目のサンプルでの値(範囲に丸め済み)。
+    func value(at pos: Int) -> Double {
         let t = Double(pos) / sr
-        guard keys.count > 1, let first = keys.first, let last = keys.last else { return Self.clamp(keys[0].v) }
-        if t <= first.t { return Self.clamp(first.v) }
-        if t >= last.t { return Self.clamp(last.v) }
+        guard keys.count > 1, let first = keys.first, let last = keys.last else { return clamp(keys[0].v) }
+        if t <= first.t { return clamp(first.v) }
+        if t >= last.t { return clamp(last.v) }
         while seg > 0 && keys[seg].t > t { seg -= 1 }
         while seg + 1 < keys.count - 1 && keys[seg + 1].t <= t { seg += 1 }
         let a = keys[seg], b = keys[seg + 1]
         let span = b.t - a.t
-        guard span > 0 else { return Self.clamp(b.v) }
+        guard span > 0 else { return clamp(b.v) }
         let k = a.ease.apply((t - a.t) / span)
-        return Self.clamp(a.v + (b.v - a.v) * k)
+        return clamp(a.v + (b.v - a.v) * k)
     }
 
-    private static func clamp(_ v: Double) -> Float { Float(min(max(v, 0), 2)) }
+    private func clamp(_ v: Double) -> Double { min(max(v, range.lowerBound), range.upperBound) }
+}
+
+/// パンのキーフレームを、サンプルごとの左右ゲインにする(補間は音量の包絡線と同じ。値は `AudioPan.gains` へ渡す)。
+final class PanEnvelope {
+    private let env: VolumeEnvelope
+
+    init?(_ raw: [Keyframe]?, sr: Double) {
+        guard let e = VolumeEnvelope(raw, sr: sr, range: -1...1) else { return nil }
+        env = e
+    }
+
+    /// クリップの頭から `pos` 番目のサンプルでの左右ゲイン。
+    func gains(at pos: Int) -> (l: Float, r: Float) { AudioPan.gains(env.value(at: pos)) }
 }

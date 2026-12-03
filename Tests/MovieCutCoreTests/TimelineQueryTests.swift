@@ -208,6 +208,19 @@ final class ClipListingExportTests: XCTestCase {
         XCTAssertFalse(out.contains("\"上\""), "引用符が要らないセルは囲まない")
     }
 
+    /// 表計算ソフトで開いたとき、先頭が = + - @ のセルが数式として実行されないよう、文字セルの先頭に ' を付ける。
+    /// (使用クリップ一覧には読み戻しが無く、時刻の数値セルは対象外)
+    func testTextCellsStartingWithFormulaCharsAreNeutralized() {
+        for lead in ["=", "+", "-", "@"] {
+            let out = ClipListingExport.csv([entry("\(lead)SUM(A1)", layer: "\(lead)層", source: "\(lead)x")])
+            XCTAssertTrue(out.hasSuffix("'\(lead)層,'\(lead)SUM(A1),1.500,2.000,'\(lead)x\r\n"), out)
+            let tsv = ClipListingExport.tsv([entry("\(lead)SUM(A1)")])
+            XCTAssertTrue(tsv.contains("\t'\(lead)SUM(A1)\t"), tsv)
+        }
+        XCTAssertTrue(ClipListingExport.csv([entry("普通")]).hasSuffix("上,普通,1.500,2.000,\r\n"))
+        XCTAssertTrue(ClipListingExport.csv([entry("t", start: -1)]).contains(",-1.000,"), "数値セルは変えない")
+    }
+
     func testEmptySourceIsEmptyCell() {
         let out = ClipListingExport.csv([entry("t", source: nil)])
         XCTAssertTrue(out.hasSuffix("上,t,1.500,2.000,\r\n"))
@@ -221,5 +234,29 @@ final class ClipListingExportTests: XCTestCase {
         var tr = Track(name: "映像"); tr.clips = [c]
         p.tracks = [tr]
         XCTAssertEqual(TimelineQuery.clipListing(in: p).first?.source, "/m/v.mp4")
+    }
+}
+
+
+// MARK: - バグ確認 第2部 C12: 空白は映像でだけ埋まる
+
+final class TimelineQueryCoveredSpansTests: XCTestCase {
+    private func clip(_ type: ClipType, _ start: Double, _ dur: Double, disabled: Bool = false) -> Clip {
+        var c = Clip(); c.type = type; c.start = start; c.duration = dur
+        if disabled { c.disabled = true }
+        return c
+    }
+    private func project(_ tracks: [[Clip]]) -> Project {
+        var p = Project()
+        p.tracks = tracks.map { cs in var t = Track(name: "L"); t.clips = cs; return t }
+        return p
+    }
+    func testAudioDoesNotFillAPictureGap() {
+        let p = project([[clip(.video, 0, 2), clip(.video, 4, 2)], [clip(.audio, 0, 6)]])
+        XCTAssertEqual(TimelineQuery.gapStarts(in: p), [2])
+    }
+    func testDisabledVideoDoesNotFillAPictureGap() {
+        let p = project([[clip(.video, 0, 2), clip(.video, 2, 2, disabled: true), clip(.video, 4, 2)]])
+        XCTAssertEqual(TimelineQuery.gapStarts(in: p), [2])
     }
 }

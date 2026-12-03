@@ -36,8 +36,8 @@ extension ProjectModel {
     /// 書き出せる状態か(編集中でなく、中身がある)。
     var canExport: Bool { !isLocked && project.endTime > 0 }
 
-    /// 設定シート(動画設定)を開く。
-    func openSettings() { if !isLocked { showSettings = true } }
+    /// 設定ウィンドウ(アプリ全体の設定+前面プロジェクトの動画設定)を開く。独立ウィンドウなのでロック中でも開ける。
+    func openSettings() { SettingsWindowController.show() }
 
     /// 「現在の設定で書き出す…」/ 書き出しプリセット: 保存パネルで場所を選び、書き出し、終わったら Finder で見せる。
     /// プリセットはプロジェクトの写しに当てるので、ドキュメントは変わらない。保存パネルの提案名は `<書類名>-<プリセット>.mp4|.m4a`。
@@ -47,12 +47,12 @@ extension ProjectModel {
         if reportMissingMediaForExport() { return }
         let initial: ExportChoice = spec.map { .custom($0) } ?? preset.map { .builtin($0) } ?? .current
         let customs = CustomExportPresetStore.load(from: CustomExportPresetStore.defaultURL()).map(\.spec)
-        let options = ExportPanelOptions(documentName: documentName, initial: initial, custom: customs, projectCodec: project.codec)
+        let options = ExportPanelOptions(documentName: documentName, initial: initial, custom: customs, projectCodec: project.codec, projectContainer: project.container)
         let panel = NSSavePanel()
         panel.allowedContentTypes = [options.contentType(for: initial)]
         panel.nameFieldStringValue = exportSuggestedName(preset: preset, spec: spec)
         panel.canCreateDirectories = true
-        panel.title = initial.spec.map { "書き出し — \($0.name)" } ?? (OutputPlan.isProRes(project.codec) ? "\(OutputPlan.codecLabel(project.codec)) 書き出し" : "MP4 書き出し")
+        panel.title = initial.spec.map { "書き出し — \($0.name)" } ?? (OutputPlan.isProRes(project.codec) ? "\(OutputPlan.codecLabel(project.codec)) 書き出し" : "\(project.container.title) 書き出し")
         options.panel = panel
         // 範囲があるときは「範囲だけ書き出す」(最初からオン)。
         let range = project.exportRange
@@ -71,8 +71,11 @@ extension ProjectModel {
             let bitrate = options.selectedBitrate
             let loudness = options.selectedLoudness
             let subtitleEmbed = options.selectedSubtitleEmbed
+            // 音声チャンネルも保存パネル内の一時選択のみ(ラウドネス・字幕埋め込みと同じく、プロジェクトには保存しない)
+            let audioChannels = options.selectedAudioChannels
+            let container = options.containerOverride
             Task { @MainActor in
-                if case .success(let u) = await self.runExport(to: url, preset: choice.preset, spec: choice.spec, bitrateMbps: bitrate, range: useRange, loudness: loudness, subtitleEmbed: subtitleEmbed) {
+                if case .success(let u) = await self.runExport(to: url, preset: choice.preset, spec: choice.spec, bitrateMbps: bitrate, range: useRange, loudness: loudness, subtitleEmbed: subtitleEmbed, audioChannels: audioChannels, container: container) {
                     NSWorkspace.shared.activateFileViewerSelecting([u])
                 }
             }
@@ -103,7 +106,7 @@ extension ProjectModel {
         }
         let url = CustomExportPresetStore.defaultURL()
         let current = CustomExportPresetStore.load(from: url)
-        let preset = CustomExportPreset(name: name, width: project.width, height: project.height, codec: project.codec == "hevc" ? "hevc" : "h264", fps: project.fps)
+        let preset = CustomExportPreset(name: name, width: project.width, height: project.height, codec: OutputPlan.isProRes(project.codec) ? project.codec : (project.codec == "hevc" ? "hevc" : "h264"), fps: project.fps)
         guard let merged = CustomExportPresetStore.upserting(preset, into: current), let url else {
             errorTitle = "プリセットを保存できません"; errorMessage = "保存できるプリセットは \(CustomExportPreset.maxCount) 件までです。"
             return
@@ -115,7 +118,7 @@ extension ProjectModel {
 
     /// 保存パネルが最初に出す名前。
     func exportSuggestedName(preset: ExportPreset?, spec: ExportSpec? = nil) -> String {
-        (spec ?? preset?.spec)?.suggestedFileName(documentName: documentName) ?? documentName + "." + OutputPlan.fileExtension(forCodec: project.codec)
+        (spec ?? preset?.spec)?.suggestedFileName(documentName: documentName) ?? documentName + "." + OutputPlan.fileExtension(forCodec: project.codec, container: project.container)
     }
 
     /// フレームレート(メニューの定番・最近使ったカスタム・シート)。1〜240 の範囲外は断る。Undo は 1 回。

@@ -173,6 +173,16 @@ public enum VoicevoxAccent {
         return out
     }
 
+    /// `index` の句の音高だけを `recomputed`(/mora_pitch の結果)から写す。ほかの句(手で変えた音高)はそのまま。
+    /// 句の数・その句のモーラ数が合わなければ写さない(エンジンの区切り方が変わった等)。無声(音高 0)も写す。
+    public static func takingPitches(ofPhrase index: Int, from recomputed: [VoicevoxAccentPhrase], into phrases: [VoicevoxAccentPhrase]) -> [VoicevoxAccentPhrase] {
+        guard phrases.indices.contains(index), recomputed.count == phrases.count,
+              recomputed[index].moras.count == phrases[index].moras.count else { return phrases }
+        var out = phrases
+        for m in out[index].moras.indices { out[index].moras[m].pitch = recomputed[index].moras[m].pitch }
+        return out
+    }
+
     /// 句の全モーラ数(pause_mora は含めない)。
     public static func moraCount(_ phrases: [VoicevoxAccentPhrase]) -> Int {
         phrases.reduce(0) { $0 + $1.moras.count }

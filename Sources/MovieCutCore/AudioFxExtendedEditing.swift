@@ -73,12 +73,78 @@ public extension AudioFxEditing {
             case .b4000: e.g4000 = v == 0 ? nil : v
             case .b12000: e.g12000 = v == 0 ? nil : v
             }
-            x.equalizer = (e.g60 == nil && e.g250 == nil && e.g1000 == nil && e.g4000 == nil && e.g12000 == nil && e.extra.isEmpty) ? nil : e
+            x.equalizer = Self.trimmedEQ(e)
+        }
+    }
+
+    private static func trimmedEQ(_ e: AudioFx.ParametricEQ) -> AudioFx.ParametricEQ? {
+        (e.g60 == nil && e.g250 == nil && e.g1000 == nil && e.g4000 == nil && e.g12000 == nil && !e.hasCustomShape && e.extra.isEmpty) ? nil : e
+    }
+
+    /// 5 バンド EQ の中心周波数。既定に戻したら書かない。
+    @discardableResult
+    static func setParametricEQFreq(_ c: inout Clip, band: ParametricBand, hz: Double) -> Bool {
+        let d = AudioFx.ParametricEQ.frequencies[band.rawValue]
+        let v = hz.isFinite ? clamped(hz, AudioFx.ParametricEQ.freqRange).rounded() : d
+        return editExtended(&c) { x in
+            var e = x.equalizer ?? AudioFx.ParametricEQ()
+            e.freqs[band.rawValue] = v == d ? nil : v
+            x.equalizer = trimmedEQ(e)
+        }
+    }
+
+    /// 5 バンド EQ の Q。既定(1)に戻したら書かない。
+    @discardableResult
+    static func setParametricEQQ(_ c: inout Clip, band: ParametricBand, q: Double) -> Bool {
+        let v = q.isFinite ? round2(clamped(q, AudioFx.ParametricEQ.qRange)) : AudioFx.ParametricEQ.defaultQ
+        return editExtended(&c) { x in
+            var e = x.equalizer ?? AudioFx.ParametricEQ()
+            e.qs[band.rawValue] = v == AudioFx.ParametricEQ.defaultQ ? nil : v
+            x.equalizer = trimmedEQ(e)
+        }
+    }
+
+    /// 周波数と Q を既定に戻す(ゲインはそのまま)。
+    @discardableResult
+    static func resetParametricEQShape(_ c: inout Clip) -> Bool {
+        editExtended(&c) { x in
+            guard var e = x.equalizer else { return }
+            e.freqs = Array(repeating: nil, count: 5); e.qs = Array(repeating: nil, count: 5)
+            x.equalizer = trimmedEQ(e)
         }
     }
 
     @discardableResult
     static func resetParametricEQ(_ c: inout Clip) -> Bool { editExtended(&c) { $0.equalizer = nil } }
+
+    // MARK: ディエッサー
+
+    enum DeEsserParam: CaseIterable, Sendable {
+        case threshold, reduction
+        public var label: String { self == .threshold ? "しきい値（dB）" : "低減量（dB）" }
+        public var range: ClosedRange<Double> { self == .threshold ? AudioFx.DeEsser.thresholdRange : AudioFx.DeEsser.reductionRange }
+        public func value(of d: AudioFx.DeEsser) -> Double { self == .threshold ? d.thresholdDb : d.reductionDb }
+        public var undoName: String { "ディエッサーの変更" }
+    }
+
+    /// オン / オフ。オンにすると既定値のディエッサーを足す。オフは設定を残したまま切る(`enabled` = false)。
+    @discardableResult
+    static func setDeEsserEnabled(_ c: inout Clip, _ on: Bool) -> Bool {
+        editExtended(&c) { x in
+            if on { var d = x.deEsser ?? AudioFx.DeEsser(); d.enabled = true; x.deEsser = d }
+            else if var d = x.deEsser { d.enabled = false; x.deEsser = d }
+        }
+    }
+
+    @discardableResult
+    static func setDeEsser(_ c: inout Clip, _ p: DeEsserParam, _ v: Double) -> Bool {
+        let value = round1(clamped(v, p.range))
+        return editExtended(&c) { x in
+            var d = x.deEsser ?? AudioFx.DeEsser()
+            switch p { case .threshold: d.threshold = value; case .reduction: d.reduction = value }
+            x.deEsser = d
+        }
+    }
 
     // MARK: ディストーション / チューブ(drive + mix)
 
@@ -365,6 +431,13 @@ public extension AudioFxEditing {
             switch p { case .time: d.time = value; case .feedback: d.feedback = value; case .mix: d.mixValue = value }
             x.echo = d
         }
+    }
+
+    /// エコーの間隔を秒で直接入れる(BPM 同期の換算結果用。範囲に収め、1 ミリ秒に丸める)。
+    @discardableResult
+    static func setEchoTime(_ c: inout Clip, seconds: Double) -> Bool {
+        let x = (clamped(seconds, AudioFx.Echo.timeRange) * 1000).rounded() / 1000
+        return editExtended(&c) { x2 in var d = x2.echo ?? AudioFx.Echo(); d.time = x; x2.echo = d }
     }
 
     // MARK: 低音質化

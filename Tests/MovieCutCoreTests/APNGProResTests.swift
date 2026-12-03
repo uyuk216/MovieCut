@@ -23,6 +23,17 @@ final class APNGProResTests: XCTestCase {
     }
 
     /// 画素(RGBA、非プリマルチ想定ではなく CGContext の premultipliedLast で読む)。
+    func testExportRejectsInvalidFPSAtLibraryLevel() async {
+        for bad in [0, .nan, 61, -5] as [Double] {
+            var o = APNGOptions.standard; o.fps = bad
+            do {
+                _ = try await APNGExporter.export(project: project(), options: o, to: tmp.appendingPathComponent("bad.png"))
+                XCTFail("fps \(bad) は弾くはず")
+            } catch ExportError.invalidSize { }
+            catch { XCTFail("想定外のエラー: \(error)") }
+        }
+    }
+
     private func alphaAt(_ img: CGImage, _ x: Int, _ y: Int) -> Int {
         var d = [UInt8](repeating: 0, count: img.width * img.height * 4)
         let c = CGContext(data: &d, width: img.width, height: img.height, bitsPerComponent: 8, bytesPerRow: img.width * 4,

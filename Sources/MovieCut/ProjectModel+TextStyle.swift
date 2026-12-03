@@ -141,6 +141,40 @@ extension ProjectModel {
     }
 }
 
+// MARK: 文字ごとの装飾スパン(装飾文字 第2弾)
+extension ProjectModel {
+    /// スパンの並びの 1 回の編集(追加・削除・ボタン)。何も変わらない編集は Undo に載せない。
+    @discardableResult
+    func editCharDecor(_ change: @escaping (inout [CharStyleSpan]) -> Void, name: String, clipId: String? = nil) -> Bool {
+        guard let c = styleTarget(clipId), c.type == .text else { return false }
+        var probe = c
+        guard CharDecorEditing.update(&probe, change) else { return false }
+        setClipProperty({ _ = CharDecorEditing.update(&$0, change) }, name: name, clipId: c.id)
+        return true
+    }
+
+    /// 対象の文字列を足す(本文の並びどおりの場所へ差し込む)。足せたら true。1 回の Undo。
+    @discardableResult
+    func addCharDecor(base: String, clipId: String? = nil) -> Bool {
+        guard let c = styleTarget(clipId), c.type == .text else { return false }
+        var probe = c
+        guard CharDecorEditing.add(&probe, base: base) != nil else { return false }
+        setClipProperty({ _ = CharDecorEditing.add(&$0, base: base) }, name: "文字ごとの装飾を追加", clipId: c.id)
+        return true
+    }
+
+    /// スライダーの途中経過(ドラッグの間は Undo に積まず、離したときの `commitGesture` で 1 回)。
+    func liveCharDecor(_ change: @escaping (inout [CharStyleSpan]) -> Void, name: String, clipId: String? = nil) {
+        liveClipProperty({ _ = CharDecorEditing.update(&$0, change) }, name: name, clipId: clipId)
+    }
+
+    /// 色ピッカーなど連続する編集(まとめて 1 回の Undo)。
+    func coalescedCharDecor(_ change: @escaping (inout [CharStyleSpan]) -> Void, name: String, clipId: String? = nil) {
+        guard let c = styleTarget(clipId), c.type == .text else { return }
+        coalescedClipProperty({ _ = CharDecorEditing.update(&$0, change) }, name: name, clipId: c.id)
+    }
+}
+
 // MARK: スタイルの一括適用(item 7)
 extension ProjectModel {
     /// 保存したスタイルを文字クリップに一括で当てる(全体で 1 回の Undo)。

@@ -237,7 +237,7 @@ final class DebugHooks {
             await model.generateVoices(from: s.replacingOccurrences(of: "\\n", with: "\n"))
             Self.out("script: \(model.statusText)\(model.errorMessage.map { " ERROR: \($0)" } ?? "")")
         }
-        if env["MC_DEBUG_SHEET"] == "settings" { model.showSettings = true }
+        if env["MC_DEBUG_SHEET"] == "settings" { SettingsWindowController.show(present: !DebugHooks.isQuiet) }
         if env["MC_DEBUG_SHEET"] == "jump" { model.showJumpSheet = true }
         if env["MC_DEBUG_SHEET"] == "resolution" { model.showResolutionSheet = true }
         if env["MC_DEBUG_SHEET"] == "fps" { model.showFpsSheet = true }
@@ -300,7 +300,7 @@ final class DebugHooks {
         if let out = env["MC_DEBUG_EXPORT"] {
             if env["MC_SNAPSHOT_DIR"] != nil {
                 Task { @MainActor in
-                    try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+                    try? await Task.sleep(nanoseconds: UInt64((delay.isFinite ? max(0, min(delay, 3600)) : 0) * 1_000_000_000))
                     self.snapshot(model)
                 }
             }
@@ -344,7 +344,7 @@ final class DebugHooks {
             // 依存チェックの結果(バナー)が出るまで待つ
             var bw = 0.0
             while AppServices.deps.checkCount == 0 && !AppServices.deps.dismissedThisSession && bw < 8 { try? await Task.sleep(nanoseconds: 50_000_000); bw += 0.05 }
-            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            try? await Task.sleep(nanoseconds: UInt64((delay.isFinite ? max(0, min(delay, 3600)) : 0) * 1_000_000_000))
             snapshot(model)
         }
         Self.finish(0)
@@ -613,7 +613,7 @@ final class DebugHooks {
     private func menuClickToken(_ raw: String, _ model: ProjectModel) async {
         let body = String(raw.dropFirst())
         let kv = body.split(separator: "=", maxSplits: 1).map(String.init)
-        switch kv[0] {
+        switch kv.first ?? "" {
         case "time":
             if kv.count == 2, let t = Double(kv[1]) { model.currentTime = t; try? await Task.sleep(nanoseconds: 300_000_000) }
             Self.out("menu-click: @time → \(String(format: "%.3f", model.currentTime))")
@@ -668,7 +668,8 @@ final class DebugHooks {
             let ign = key == "return" ? "\r" : key
             guard let win = model.window,
                   let ev = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: win.windowNumber, context: nil, characters: chars, charactersIgnoringModifiers: ign, isARepeat: false, keyCode: code) else { continue }
-            let pps0 = model.pps, clips0 = model.project.allClips.count, sets0 = model.showSettings
+            let sets0 = SettingsWindowController.showRequestCount
+            let pps0 = model.pps, clips0 = model.project.allClips.count
             Self.updateAll(NSApp.mainMenu!)
             let fileURL = model.fileURL
             func mt() -> String { fileURL.flatMap { (try? FileManager.default.attributesOfItem(atPath: $0.path)[.modificationDate] as? Date)?.map { String($0.timeIntervalSince1970) } } ?? "-" }
@@ -677,7 +678,7 @@ final class DebugHooks {
             let handled = NSApp.mainMenu?.performKeyEquivalent(with: ev) ?? false
             try? await Task.sleep(nanoseconds: 1_500_000_000)
             if key == "s" { Self.out("menu-key: save → file mtime changed=\(mt() != m0) docEdited=\(model.window.flatMap { NSDocumentController.shared.document(for: $0) }?.isDocumentEdited ?? false)") }
-            Self.out(String(format: "menu-key: %@ → handled=%@ pps %.1f→%.1f clips %d→%d settingsSheet %@→%@", raw, handled ? "true" : "false", pps0, model.pps, clips0, model.project.allClips.count, sets0 ? "on" : "off", model.showSettings ? "on" : "off"))
+            Self.out(String(format: "menu-key: %@ → handled=%@ pps %.1f→%.1f clips %d→%d settingsWindowRequests %d→%d", raw, handled ? "true" : "false", pps0, model.pps, clips0, model.project.allClips.count, sets0, SettingsWindowController.showRequestCount))
         }
     }
 
@@ -821,7 +822,7 @@ final class DebugHooks {
     private func debugSweep(_ model: ProjectModel) async {
         await settle(model)
         let hw = HangWatch.shared
-        func sleep(_ s: Double) async { try? await Task.sleep(nanoseconds: UInt64(s * 1_000_000_000)) }
+        func sleep(_ s: Double) async { try? await Task.sleep(nanoseconds: UInt64((s.isFinite ? max(0, min(s, 3600)) : 0) * 1_000_000_000)) }
         func phase(_ n: String) { hw.phase(n); Self.out("sweep: phase \(n)") }
         phase("idle 1.5s"); await sleep(1.5)
         phase("select clips")
@@ -903,7 +904,7 @@ final class DebugHooks {
         let pb = model.playback!
         let end = model.project.endTime
         Self.out(String(format: "project: end=%.3fs clips=%d fps=%@", end, model.project.allClips.count, FrameRate.label(model.project.fps)))
-        func sleep(_ s: Double) async { try? await Task.sleep(nanoseconds: UInt64(s * 1_000_000_000)) }
+        func sleep(_ s: Double) async { try? await Task.sleep(nanoseconds: UInt64((s.isFinite ? max(0, min(s, 3600)) : 0) * 1_000_000_000)) }
         /// 再生が始まる(ミックスの準備が終わる)まで待つ
         func waitPlaying() async -> Bool {
             var w = 0.0

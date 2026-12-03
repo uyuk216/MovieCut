@@ -42,23 +42,28 @@ public struct TextStyle: Codable, Equatable, Sendable {
         public var paddingX: Double = 24
         public var paddingY: Double = 12
         public var cornerRadius: Double = 12
+        /// 行ごとの帯にする(各行の文字幅 + 余白の帯を行ごとに描く)。未設定 = ブロック全体に 1 枚(従来どおり)。
+        public var perLine: Bool?
         public init() {}
-        public init(color: String = "#000000", opacity: Double = 0.6, paddingX: Double = 24, paddingY: Double = 12, cornerRadius: Double = 12) {
-            self.color = color; self.opacity = opacity; self.paddingX = paddingX; self.paddingY = paddingY; self.cornerRadius = cornerRadius
+        public init(color: String = "#000000", opacity: Double = 0.6, paddingX: Double = 24, paddingY: Double = 12, cornerRadius: Double = 12, perLine: Bool? = nil) {
+            self.color = color; self.opacity = opacity; self.paddingX = paddingX; self.paddingY = paddingY; self.cornerRadius = cornerRadius; self.perLine = perLine
         }
         public init(from decoder: Decoder) throws {
             let l = Lenient(c: try decoder.container(keyedBy: AnyKey.self), known: [])
             self.init(color: l.string("color") ?? "#000000", opacity: l.double("opacity") ?? 0.6, paddingX: l.double("paddingX") ?? 24,
-                      paddingY: l.double("paddingY") ?? 12, cornerRadius: l.double("cornerRadius") ?? 12)
+                      paddingY: l.double("paddingY") ?? 12, cornerRadius: l.double("cornerRadius") ?? 12, perLine: l.bool("perLine"))
             self = normalized
         }
         public func encode(to encoder: Encoder) throws {
             var c = encoder.container(keyedBy: AnyKey.self)
             try c.encode(color, forKey: AnyKey("color")); try c.encode(opacity, forKey: AnyKey("opacity"))
             try c.encode(paddingX, forKey: AnyKey("paddingX")); try c.encode(paddingY, forKey: AnyKey("paddingY")); try c.encode(cornerRadius, forKey: AnyKey("cornerRadius"))
+            // perLine は入れ子の中へ書かない(旧アプリは Box の未知キーを捨てるため)。TextStyle 直下の `boxPerLine` に書く。
         }
+        public var perLineOrDefault: Bool { perLine ?? false }
         public var normalized: Box {
             var b = self
+            if perLine == false { b.perLine = nil }  // 既定の値は書かない
             b.opacity = TextStyle.clamp(opacity, 0...1, 0.6)
             b.paddingX = TextStyle.clamp(paddingX, 0...400, 24); b.paddingY = TextStyle.clamp(paddingY, 0...400, 12)
             b.cornerRadius = TextStyle.clamp(cornerRadius, 0...400, 12)
@@ -124,6 +129,75 @@ public struct TextStyle: Codable, Equatable, Sendable {
         }
     }
 
+    /// 押し出し(立体シャドウ)。文字の形を `angle` の向きへ `length` だけ少しずつずらして重ね、斜めに伸びる立体的な影にする。
+    /// 通常の影 `Shadow`(ぼかしのドロップシャドウ)とは別項目で、両方付けられる。
+    /// `angle` は画面の向き(0° = 右、90° = 下。`Gradient` と同じ)、`length` は文字の大きさに対する長さ(0.1 = 大きさの 10%)。
+    public struct Extrude: Codable, Equatable, Sendable {
+        public static let defaultAngle = 45.0
+        public static let defaultLength = 0.1
+        /// 長さの上限。余白(`TextStyle.lineOverflow`)へ足すので、収まる範囲ならよい。
+        public static let maxLength = 0.4
+        public var color: String = "#000000"
+        public var angle: Double = 45
+        public var length: Double = 0.1
+        public init() {}
+        public init(color: String = "#000000", angle: Double = 45, length: Double = 0.1) {
+            self.color = color; self.angle = angle; self.length = length
+        }
+        public init(from decoder: Decoder) throws {
+            let l = Lenient(c: try decoder.container(keyedBy: AnyKey.self), known: [])
+            self.init(color: l.string("color") ?? "#000000", angle: l.double("angle") ?? Self.defaultAngle, length: l.double("length") ?? Self.defaultLength)
+            self = normalized
+        }
+        public func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: AnyKey.self)
+            try c.encode(color, forKey: AnyKey("color")); try c.encode(angle, forKey: AnyKey("angle")); try c.encode(length, forKey: AnyKey("length"))
+        }
+        /// 描くときの長さ(範囲に収めた値)。描画と余白の計算は必ずこちらを使う。
+        public var lengthOrDefault: Double { TextStyle.clamp(length, 0...Self.maxLength, Self.defaultLength) }
+        public var normalized: Extrude {
+            var e = self
+            e.angle = TextStyle.clamp(angle, -360...360, Self.defaultAngle)
+            e.length = lengthOrDefault
+            if parseHexColor(color) == nil { e.color = "#000000" }
+            return e
+        }
+    }
+
+    /// 中点ストレッチ(装飾文字 第2弾)。基準点(`anchorX` / `anchorY`、文字の枠に対する割合、画面の向きで 0 = 左/上)から
+    /// の距離に応じて字形を放射状に伸ばす変形。強さが正で外へ伸び、負で内へ縮む。0 = 変形しない。
+    public struct Stretch: Codable, Equatable, Sendable {
+        /// 強さの範囲。負の側は −0.5 まで(それより小さいと倍率が距離に対して単調でなくなり、字形が折り返して潰れる)。
+        public static let strengthRange: ClosedRange<Double> = -0.5...1
+        public static let defaultAnchor = 0.5
+        public static let defaultStrength = 0.3
+        public var anchorX: Double = 0.5
+        public var anchorY: Double = 0.5
+        public var strength: Double = 0.3
+        public init() {}
+        public init(anchorX: Double = 0.5, anchorY: Double = 0.5, strength: Double = 0.3) {
+            self.anchorX = anchorX; self.anchorY = anchorY; self.strength = strength
+        }
+        public init(from decoder: Decoder) throws {
+            let l = Lenient(c: try decoder.container(keyedBy: AnyKey.self), known: [])
+            self.init(anchorX: l.double("anchorX") ?? Self.defaultAnchor, anchorY: l.double("anchorY") ?? Self.defaultAnchor, strength: l.double("strength") ?? Self.defaultStrength)
+            self = normalized
+        }
+        public func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: AnyKey.self)
+            try c.encode(anchorX, forKey: AnyKey("anchorX")); try c.encode(anchorY, forKey: AnyKey("anchorY")); try c.encode(strength, forKey: AnyKey("strength"))
+        }
+        /// 描くときの強さ(範囲に収めた値)。
+        public var strengthOrDefault: Double { TextStyle.clamp(strength, Self.strengthRange, Self.defaultStrength) }
+        public var normalized: Stretch {
+            var s = self
+            s.anchorX = TextStyle.clamp(anchorX, 0...1, Self.defaultAnchor)
+            s.anchorY = TextStyle.clamp(anchorY, 0...1, Self.defaultAnchor)
+            s.strength = strengthOrDefault
+            return s
+        }
+    }
+
     public enum Align: String, CaseIterable, Sendable {
         case left, center, right
         public var label: String { switch self { case .left: return "左"; case .center: return "中央"; case .right: return "右" } }
@@ -166,6 +240,14 @@ public struct TextStyle: Codable, Equatable, Sendable {
     public var gradient: Gradient?
     /// 外縁(縁取りのさらに外の色の帯)。未設定 = なし(従来の描画と同じ)。
     public var outer: Outer?
+    /// 外縁の 2 段目以降(内側から順に、`outer` のさらに外へ)。旧アプリでも `outer`(1 段目)は出るよう、1 段目は `outer` に残して別キーで持つ。未設定 = なし。
+    public var outers: [Outer]?
+    /// 縁取りの太さ(文字の大きさに対する、線の全幅。0.22 = 大きさの 22%)。未設定 = 0.22(従来どおり)。
+    public var outlineWidth: Double?
+    /// 押し出し(立体シャドウ)。未設定 = なし。
+    public var extrude: Extrude?
+    /// 中点ストレッチ(基準点へ向けて字形を伸ばす変形)。未設定 = なし。
+    public var stretch: Stretch?
     /// 字間(px)。未設定 = 0。
     public var letterSpacing: Double?
     /// 行間(文字の大きさに対する倍率)。未設定 = 1.2。
@@ -185,8 +267,17 @@ public struct TextStyle: Codable, Equatable, Sendable {
     public var vertical: Bool?
     public var extra: [String: JSONValue] = [:]
 
-    static let knownKeys: Set<String> = ["shadow", "box", "gradient", "outer", "letterSpacing", "lineHeight", "align", "bold", "weight", "italic", "highlight", "vertical"]
+    static let knownKeys: Set<String> = ["shadow", "box", "gradient", "outer", "outers", "outlineWidth", "extrude", "boxPerLine", "stretch", "letterSpacing", "lineHeight", "align", "bold", "weight", "italic", "highlight", "vertical"]
     public static let defaultLineHeight = 1.2
+    /// 縁取りの太さの既定(従来の固定値)。
+    public static let defaultOutlineWidth = 0.22
+    /// 縁取りの太さの範囲。上限 0.4 = 線の外側へ 0.2(文字の枠の余白の大きさ)。
+    public static let outlineWidthRange: ClosedRange<Double> = 0.04...0.4
+    /// 多重縁取り(`outer` + `outers`)の段数の上限(合計。`outers` は `maxOuters` 段まで)。
+    public static let maxOuters = 3
+    /// 外縁の帯の太さの合計の上限。縁取りの外側(最大 0.2)と合わせても大きさの 0.4 で、
+    /// 文字の枠の余白(0.2)を超えた分は `lineOverflow` で作業範囲へ足す(従来の `outer` 1 段は 0.19 以内で、足さない)。
+    public static let maxBandTotal = 0.2
 
     public init() {}
 
@@ -198,13 +289,18 @@ public struct TextStyle: Codable, Equatable, Sendable {
     public init(from decoder: Decoder) throws {
         let l = Lenient(c: try decoder.container(keyedBy: AnyKey.self), known: Self.knownKeys)
         shadow = l.value("shadow"); box = l.value("box"); gradient = l.value("gradient"); outer = l.value("outer")
+        outers = l.value("outers"); outlineWidth = l.double("outlineWidth"); extrude = l.value("extrude"); stretch = l.value("stretch")
         letterSpacing = l.double("letterSpacing"); lineHeight = l.double("lineHeight"); align = l.string("align")
         bold = l.bool("bold"); weight = l.string("weight"); italic = l.bool("italic")
         highlight = l.value("highlight")
         vertical = l.bool("vertical")
         extra = l.extra()
+        // 行ごとの帯は TextStyle 直下の `boxPerLine` に保存する(箱の中のキーは旧アプリで消えるため)。
+        if let raw: JSONValue = l.value("boxPerLine"), raw != .null {
+            if let on = l.bool("boxPerLine"), box != nil { if on { box?.perLine = true } } else { extra["boxPerLine"] = raw }
+        }
         // 読めなかった項目は捨てずに、そのまま書き戻す
-        for key in ["shadow", "box", "gradient", "outer", "letterSpacing", "lineHeight", "align", "bold", "weight", "italic", "highlight", "vertical"] {
+        for key in ["shadow", "box", "gradient", "outer", "outers", "outlineWidth", "extrude", "stretch", "letterSpacing", "lineHeight", "align", "bold", "weight", "italic", "highlight", "vertical"] {
             guard let raw: JSONValue = l.value(key), raw != .null else { continue }
             let ok: Bool
             switch key {
@@ -212,6 +308,10 @@ public struct TextStyle: Codable, Equatable, Sendable {
             case "box": ok = box != nil
             case "gradient": ok = gradient != nil
             case "outer": ok = outer != nil
+            case "outers": ok = outers != nil
+            case "outlineWidth": ok = outlineWidth != nil
+            case "extrude": ok = extrude != nil
+            case "stretch": ok = stretch != nil
             case "letterSpacing": ok = letterSpacing != nil
             case "lineHeight": ok = lineHeight != nil
             case "align": ok = align != nil
@@ -232,6 +332,11 @@ public struct TextStyle: Codable, Equatable, Sendable {
         try c.encodeIfPresent(box, forKey: AnyKey("box"))
         try c.encodeIfPresent(gradient, forKey: AnyKey("gradient"))
         try c.encodeIfPresent(outer, forKey: AnyKey("outer"))
+        try c.encodeIfPresent(outers, forKey: AnyKey("outers"))
+        try c.encodeIfPresent(outlineWidth, forKey: AnyKey("outlineWidth"))
+        try c.encodeIfPresent(extrude, forKey: AnyKey("extrude"))
+        if box?.perLine == true { try c.encode(true, forKey: AnyKey("boxPerLine")) }
+        try c.encodeIfPresent(stretch, forKey: AnyKey("stretch"))
         try c.encodeIfPresent(letterSpacing, forKey: AnyKey("letterSpacing"))
         try c.encodeIfPresent(lineHeight, forKey: AnyKey("lineHeight"))
         try c.encodeIfPresent(align, forKey: AnyKey("align"))
@@ -244,7 +349,7 @@ public struct TextStyle: Codable, Equatable, Sendable {
 
     /// 何も設定していない(知らない項目も無い)。
     public var isEmpty: Bool {
-        shadow == nil && box == nil && gradient == nil && outer == nil && letterSpacing == nil && lineHeight == nil && align == nil && bold == nil && weight == nil && italic == nil && highlight == nil && vertical == nil && extra.isEmpty
+        shadow == nil && box == nil && gradient == nil && outer == nil && outers == nil && outlineWidth == nil && extrude == nil && stretch == nil && letterSpacing == nil && lineHeight == nil && align == nil && bold == nil && weight == nil && italic == nil && highlight == nil && vertical == nil && extra.isEmpty
     }
 
     public var letterSpacingOrDefault: Double { Self.clamp(letterSpacing ?? 0, -50...200, 0) }
@@ -255,10 +360,26 @@ public struct TextStyle: Codable, Equatable, Sendable {
     public var weightValue: FontWeight? { weight.flatMap(FontWeight.init(rawValue:)) }
     public var italicOrDefault: Bool { italic ?? false }
     public var verticalOrDefault: Bool { vertical ?? false }
+    /// 描くときの縁取りの太さ(範囲に収めた値)。
+    public var outlineWidthOrDefault: Double { Self.clamp(outlineWidth ?? Self.defaultOutlineWidth, Self.outlineWidthRange, Self.defaultOutlineWidth) }
+
+    /// `outers` のうち描くもの(段数と、`outer` と合わせた太さの合計を上限に収めた写し)。
+    private var trimmedOuters: [Outer] {
+        var left = Self.maxBandTotal - (outer?.widthOrDefault ?? 0)
+        var out: [Outer] = []
+        for o in (outers ?? []).prefix(Self.maxOuters) {
+            var n = o.normalized
+            n.width = min(n.width, max(0, left)); left -= n.width
+            out.append(n)
+        }
+        return out
+    }
+    /// 縁取りの外の帯(内側から順に。`outer` が 1 段目、`outers` が 2 段目以降)。描画と余白の計算は必ずこちらを使う。
+    public var bands: [Outer] { (outer.map { [$0.normalized] } ?? []) + trimmedOuters }
 
     /// 1 行の画素(影・グラデーション・字形)に関わる設定がある(行のビットマップを別の道で作る)。箱・揃え・行間は行の絵に関係しない。
     var affectsLine: Bool {
-        (shadow?.opacity ?? 0) > 0 || gradient != nil || outer != nil || letterSpacingOrDefault != 0 || italicOrDefault || !boldOrDefault || weightValue != nil
+        (shadow?.opacity ?? 0) > 0 || gradient != nil || outer != nil || outers != nil || outlineWidth != nil || extrude != nil || (stretch?.strengthOrDefault ?? 0) != 0 || letterSpacingOrDefault != 0 || italicOrDefault || !boldOrDefault || weightValue != nil
     }
 
     /// 行のビットマップのキャッシュ鍵に足す文字列(`affectsLine` に関わる項目だけ)。
@@ -267,6 +388,10 @@ public struct TextStyle: Codable, Equatable, Sendable {
         if let sh = shadow { s += "|s\(sh.color),\(sh.dx),\(sh.dy),\(sh.blur),\(sh.opacity)" }
         if let g = gradient { s += "|g\(g.color1),\(g.color2),\(g.angle)" }
         if let o = outer { s += "|o\(o.color),\(o.widthOrDefault)" }
+        if outers != nil { s += "|O" + trimmedOuters.map { "\($0.color),\($0.widthOrDefault)" }.joined(separator: ";") }
+        if outlineWidth != nil { s += "|W\(outlineWidthOrDefault)" }
+        if let e = extrude { s += "|x\(e.color),\(e.angle),\(e.lengthOrDefault)" }
+        if let t = stretch, t.strengthOrDefault != 0 { s += "|t\(t.anchorX),\(t.anchorY),\(t.strengthOrDefault)" }
         if let w = weightValue { s += "|w\(w.rawValue)" }
         return s
     }
@@ -275,6 +400,15 @@ public struct TextStyle: Codable, Equatable, Sendable {
     public var normalized: TextStyle {
         var s = self
         s.shadow = shadow?.normalized; s.box = box?.normalized; s.gradient = gradient?.normalized; s.outer = outer?.normalized
+        // 段数と各段の範囲だけ収める(合計の切り詰めは描画 `bands` だけ。ここで切ると、スライダーを戻しても戻らない)
+        if outers != nil {
+            var list = Array(outers!.prefix(Self.maxOuters)).map { $0.normalized }
+            if s.outer == nil, !list.isEmpty { s.outer = list.removeFirst() }  // outer が無く outers だけ: 先頭を 1 段目へ
+            s.outers = list.isEmpty ? nil : list
+        }
+        s.extrude = extrude?.normalized
+        s.stretch = stretch?.normalized
+        if let w = outlineWidth { s.outlineWidth = Self.clamp(w, Self.outlineWidthRange, Self.defaultOutlineWidth) }
         if let v = letterSpacing { s.letterSpacing = Self.clamp(v, -50...200, 0) }
         if let v = lineHeight { s.lineHeight = Self.clamp(v, 0.6...3, Self.defaultLineHeight) }
         if let a = align, Align(rawValue: a) == nil { s.align = nil }
@@ -290,6 +424,15 @@ public struct TextStyle: Codable, Equatable, Sendable {
         if let sh = shadow, sh.opacity > 0 { m = max(m, max(abs(sh.dx), abs(sh.dy)) + sh.blur * 2) }
         if let b = box { m = max(m, max(b.paddingX, b.paddingY)) }
         return m
+    }
+
+    /// 文字の大きさ `size` に対して、縁取り・外縁の帯・押し出しが、文字の枠の余白(大きさの 0.2)を超えてはみ出す分(px)。
+    /// 既定の縁取り + 外縁 1 段(最大 0.19)は余白に収まるので 0。エフェクトの作業範囲の余白へ足す。
+    public func lineOverflow(size: Double) -> Double {
+        var half = size * (outlineWidthOrDefault / 2 + bands.reduce(0) { $0 + $1.widthOrDefault })
+        // 疑似ボールドの extra/2(大きさの 1/64 まで。フォントが取れないので上限で見積もる)。新項目があるときだけ足し、従来の作業範囲は変えない
+        if outlineWidth != nil || outers != nil || extrude != nil { half += size / 64 }
+        return max(0, half - size * 0.2) + (extrude?.lengthOrDefault ?? 0) * size
     }
 }
 
@@ -447,7 +590,9 @@ public enum TextAnimMath {
         guard total > 0 else { return 0 }
         guard duration > 0, rel.isFinite else { return total }
         let u = min(max(rel / duration, 0), 1)
-        return min(total, Int((Double(total) * u).rounded(.down)))
+        if u >= 1 { return total }
+        // Double(total) は Int.max で 2^63 へ丸まるため、変換前に total 未満へ抑える
+        return Int(min(Double(total) * u, Double(total - 1)).rounded(.down))
     }
 
     /// ポップ: 0.6 倍から始まり、60% の時点で 1.1 倍まで膨らみ(ゆっくり止まる)、1 倍に落ち着く。
@@ -481,7 +626,8 @@ public enum TextAnimMath {
     /// 1 文字ずつ動かす設定のとき、全文字が動き終わるまでの秒(長さ + (文字数 − 1) × 間隔)。
     public static func perCharTotal(_ a: TextAnim, count: Int) -> Double {
         guard let g = a.perCharOrNil, a.known != nil else { return a.durationOrDefault }
-        return a.durationOrDefault + Double(max(0, count - 1)) * g
+        // count - 1 は Int.min で溢れる。1 以下は間隔ぶんを足さない
+        return a.durationOrDefault + (count > 1 ? Double(count - 1) : 0) * g
     }
 
     /// 1 文字ずつの動きがまだ続いている(描画のキャッシュを使えない)。
@@ -587,7 +733,7 @@ public struct SavedTextStyle: Codable, Equatable, Identifiable, Sendable {
     public var isBuiltin: Bool { id.hasPrefix(TextStyleLibrary.builtinPrefix) }
 }
 
-/// アプリ全体の文字スタイル(組み込み 16 つ(うちアニメ付きタイトル 7 つ) + 保存したもの)。保存先は UserDefaults(JSON)。壊れていたら空として扱う。
+/// アプリ全体の文字スタイル(組み込み 18 つ(うちアニメ付きタイトル 7 つ) + 保存したもの)。保存先は UserDefaults(JSON)。壊れていたら空として扱う。
 public enum TextStyleLibrary {
     public static let defaultsKey = "textStyles.v1"
     public static let builtinPrefix = "builtin."
@@ -615,6 +761,19 @@ public enum TextStyleLibrary {
         SavedTextStyle(id: "builtin.fadein", name: "フェードイン", look: TextLook(anim: TextAnim(kind: TextAnimKind.fadeIn.rawValue, duration: 0.8))),
         SavedTextStyle(id: "builtin.typewriter", name: "タイプライター", look: TextLook(anim: TextAnim(kind: TextAnimKind.typewriter.rawValue, duration: 1.5))),
         SavedTextStyle(id: "builtin.pop", name: "ポップ", look: TextLook(anim: TextAnim(kind: TextAnimKind.pop.rawValue, duration: 0.5))),
+        // 実況系の装飾文字。太い縁取り + 押し出し(斜め下) + 行ごとの帯
+        SavedTextStyle(id: "builtin.jikkyo.big", name: "実況ビッグ", look: TextLook(
+            color: "#ffffff", outline: "#000000", style: style {
+                $0.outlineWidth = 0.3
+                $0.extrude = .init(color: "#000000", angle: 45, length: 0.12)
+                $0.box = .init(color: "#000000", opacity: 0.85, paddingX: 20, paddingY: 4, cornerRadius: 0, perLine: true)
+            })),
+        // 黄色い文字 + 白の縁 + 黒・白・黒の多重縁取り(下部字幕風)
+        SavedTextStyle(id: "builtin.jikkyo.yellow", name: "実況イエロー", look: TextLook(
+            color: "#ffe600", outline: "#ffffff", style: style {
+                $0.outer = .init(color: "#000000", width: 0.035)
+                $0.outers = [.init(color: "#ffffff", width: 0.015), .init(color: "#000000", width: 0.035)]
+            })),
     ] + animatedTitles
 
     /// アニメ付きタイトルのテンプレート(見た目 + 登場アニメーションの組)。id は `builtin.title.` で始まる。

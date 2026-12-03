@@ -8,16 +8,19 @@ struct AudioFxExtendedPanel: View {
     let clipId: String
     var forceExpanded = false
 
-    @State private var open: [String: Bool] = [:]
+    /// ユーザーが明示的に開閉した節だけを持つ(保存済みの値を読み込んで始める)。未登録の節は従来どおり forceExpanded か「効いている」で決まる。
+    @State private var open: [String: Bool] = InspectorDisclosurePersistence.savedExtended()
 
     fileprivate var clip: Clip? { model.clip(clipId) }
     private var fx: AudioFx.Extended? { clip?.audioFx?.extended }
 
+    private static func hzText(_ hz: Double) -> String { hz >= 1000 ? String(format: "%.2f kHz", hz / 1000) : String(format: "%.0f Hz", hz) }
     private static func db(_ v: Double) -> String { (v > 0 ? "+" : v < 0 ? "−" : "") + String(format: "%.1f dB", abs(v)) }
     private static func pct(_ v: Double) -> String { "\(Int((v * 100).rounded()))%" }
 
     private func expanded(_ key: String, active: Bool) -> Binding<Bool> {
-        Binding(get: { open[key] ?? (forceExpanded || active) }, set: { open[key] = $0 })
+        Binding(get: { open[key] ?? (forceExpanded || active) },
+                set: { open[key] = $0; InspectorDisclosurePersistence.save($0, id: "inspector.audioFx.ext.\(key)") })
     }
 
     private func fxSlider(_ label: String, value: Double, range: ClosedRange<Double>, step: Double, format: @escaping (Double) -> String,
@@ -37,6 +40,7 @@ struct AudioFxExtendedPanel: View {
             VStack(alignment: .leading, spacing: 8) {
                 filterGroup(c)
                 parametricEQGroup(c)
+                deEsserGroup(c)
                 distortionGroup(c)
                 tubeGroup(c)
                 chorusGroup(c)
@@ -107,15 +111,60 @@ struct AudioFxExtendedPanel: View {
                         _ = AudioFxEditing.setParametricEQ(&$0, band: band, db: $1)
                     }
                 }
+                DisclosureGroup(L10n.t("周波数とQ")) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach(AudioFxEditing.ParametricBand.allCases, id: \.self) { band in
+                            fxSlider(L10n.t("バンド") + " \(band.rawValue + 1) " + L10n.t("周波数"), value: log10(eq.freq(band.rawValue)),
+                                     range: log10(AudioFx.ParametricEQ.freqRange.lowerBound)...log10(AudioFx.ParametricEQ.freqRange.upperBound),
+                                     step: 0.005, format: { Self.hzText(pow(10, $0)) }, undo: "イコライザー（5バンド）の周波数の変更") {
+                                _ = AudioFxEditing.setParametricEQFreq(&$0, band: band, hz: pow(10, $1))
+                            }
+                            fxSlider(L10n.t("バンド") + " \(band.rawValue + 1) Q", value: eq.q(band.rawValue), range: AudioFx.ParametricEQ.qRange, step: 0.05,
+                                     format: { String(format: "%.2f", $0) }, undo: "イコライザー（5バンド）のQの変更") {
+                                _ = AudioFxEditing.setParametricEQQ(&$0, band: band, q: $1)
+                            }
+                        }
+                        Button(L10n.t("周波数とQを初期値に戻す")) { model.setAudioFx({ _ = AudioFxEditing.resetParametricEQShape(&$0) }, name: "イコライザー（5バンド）の周波数とQのリセット", clipId: clipId) }
+                            .disabled(!eq.hasCustomShape)
+                    }
+                    .padding(.top, 4)
+                }
                 HStack {
                     Spacer()
                     Button(L10n.t("リセット")) { model.setAudioFx({ _ = AudioFxEditing.resetParametricEQ(&$0) }, name: "イコライザー（5バンド）のリセット", clipId: clipId) }
-                        .disabled(!eq.isActive)
+                        .disabled(!(eq.isActive || eq.hasCustomShape))
                 }
             }
             .padding(.top, 4)
         } label: {
             Text(L10n.t("イコライザー（5バンド）")).font(MCDesign.Font.calloutSemibold).foregroundStyle(eq.isActive ? Color.primary : Color.secondary)
+        }
+    }
+
+    // MARK: ディエッサー
+
+    @ViewBuilder private func deEsserGroup(_ c: Clip) -> some View {
+        let d = fx?.deEsser
+        let on = d?.isActive ?? false
+        DisclosureGroup(isExpanded: expanded("deesser", active: on)) {
+            VStack(alignment: .leading, spacing: 6) {
+                Toggle(L10n.t("ディエッサーを使う"), isOn: onOff(d?.enabled ?? false, undo: "ディエッサーの切り替え") {
+                    _ = AudioFxEditing.setDeEsserEnabled(&$0, $1)
+                }).toggleStyle(.checkbox)
+                let k = d ?? AudioFx.DeEsser()
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(AudioFxEditing.DeEsserParam.allCases, id: \.self) { p in
+                        fxSlider(p.label, value: p.value(of: k), range: p.range, step: 0.5, format: Self.db, undo: p.undoName) {
+                            _ = AudioFxEditing.setDeEsser(&$0, p, $1)
+                        }
+                    }
+                    Text(L10n.t("サ行の「シャー」という歯擦音（5〜10 kHz）が、しきい値を超えたぶんだけ、その帯域を下げます。"))
+                        .font(MCDesign.Font.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }.opacity((d?.enabled ?? false) ? 1 : 0.45)
+            }
+            .padding(.top, 4)
+        } label: {
+            Text(L10n.t("ディエッサー")).font(MCDesign.Font.calloutSemibold).foregroundStyle(on ? Color.primary : Color.secondary)
         }
     }
 
@@ -341,6 +390,9 @@ struct AudioFxExtendedPanel: View {
                                  format: { p == .time ? String(format: L10n.t("%.2f 秒"), $0) : Self.pct($0) }, undo: p.undoName) {
                             _ = AudioFxEditing.setEcho(&$0, p, $1)
                         }
+                    }
+                    BpmSyncGroup(clip: c, range: AudioFx.Echo.timeRange, currentSeconds: k.timeSeconds) { sec in
+                        model.setAudioFx({ _ = AudioFxEditing.setEchoTime(&$0, seconds: sec) }, name: "エコーの時間（BPM 同期）", clipId: clipId)
                     }
                     Text(L10n.t("ディレイより柔らかく、繰り返すたびに高域が落ちます。"))
                         .font(MCDesign.Font.subheadline).foregroundStyle(.secondary)

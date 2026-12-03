@@ -127,6 +127,45 @@ final class TextGenerationTests: XCTestCase {
         return try! JSONSerialization.data(withJSONObject: obj)
     }
 
+    // MARK: CLI 接続先(仕様08 §6)
+
+    func testBackendRoundTrip() {
+        let d = freshDefaults()
+        XCTAssertEqual(TextGenerationSettings.load(from: d).backend, .http)
+        var s = TextGenerationSettings()
+        s.backend = .codex
+        s.save(to: d)
+        XCTAssertEqual(TextGenerationSettings.load(from: d).backend, .codex)
+        XCTAssertEqual(TextGenerationBackend.claudeCode.tool, .claudeCode)
+        XCTAssertNil(TextGenerationBackend.http.tool)
+    }
+
+    func testCLIProviderParsesSuggestions() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("fakecli.sh")
+        try "#!/bin/sh\ncat > /dev/null\nprintf 'れいむ: おはよう\\nまりさ: 行くぞ\\n'\n".write(to: url, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
+        let p = CLITextGenerationProvider(tool: .claudeCode, pathOverride: url.path, timeout: 10)
+        let req = DialogueGenerationRequest(theme: "朝", characterNames: ["れいむ", "まりさ"], count: 2)
+        let out = try await p.generateDialogue(req)
+        XCTAssertEqual(out.count, 2)
+        XCTAssertEqual(out.first?.characterName, "れいむ")
+        XCTAssertEqual(out.first?.text, "おはよう")
+    }
+
+    func testCLIProviderMissingTool() async {
+        let p = CLITextGenerationProvider(tool: .codex, pathOverride: "/nonexistent/codex", timeout: 10)
+        do {
+            _ = try await p.generateDialogue(DialogueGenerationRequest(theme: "x", characterNames: []))
+            XCTFail()
+        } catch let e as TextGenerationError {
+            guard case .transport(let msg) = e else { return XCTFail("\(e)") }
+            XCTAssertTrue(msg.contains("見つかりません"))
+        } catch { XCTFail("\(error)") }
+    }
+
     func testHTTPProviderParsesChatResponse() async throws {
         let transport = StubTransport(data: chatJSON("キャラ1: こんにちは\nキャラ3: やあ"))
         let provider = OpenAICompatibleTextProvider(endpoint: URL(string: "http://127.0.0.1:11434/v1/chat/completions")!,

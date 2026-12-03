@@ -133,6 +133,17 @@ final class TransitionAppTests: XCTestCase {
         XCTAssertEqual(undoSteps(m), 3)
     }
 
+    func testCrossfadeOnLockedLayerIsRefusedWithoutSuccessNotice() {
+        let m = makeModel()
+        m.selectedClipId = "v"
+        m.edit("lock") { $0.tracks[1].locked = true }
+        let before = m.project
+        m.statusText = ""
+        XCTAssertFalse(m.crossfadeSelected())
+        XCTAssertEqual(m.project, before)
+        XCTAssertEqual(m.statusText, ProjectModel.lockedNotice)
+    }
+
     func testCrossfadeSetsFadeInAndExplainsWhenThereIsNoOverlap() {
         let m = makeModel()
         m.selectedClipId = "v"                                    // 2〜8(レイヤー2)が a(0〜4・レイヤー1)の上に 2 秒重なる
@@ -165,7 +176,7 @@ final class TransitionAppTests: XCTestCase {
     func testMenuSpec() {
         let s = state { $0.canTransition = true; $0.hasTransitions = true; $0.canFadeInOut = true; $0.transitionInKind = "zoom"; $0.transitionOutKind = nil }
         let ins = AppMenuSpec.transitionKindItems(s, edge: .in)
-        XCTAssertEqual(ins.map(\.title), ["なし", "フェード", "ズーム", "スライド（左）", "スライド（右）", "スライド（上）", "スライド（下）", "ワイプ（左）", "ワイプ（右）", "ワイプ（上）", "ワイプ（下）", "円形ワイプ", "時計回りワイプ", "ぼかし", "回転", "ルールワイプ（横）", "ルールワイプ（縦）", "ルールワイプ（斜め）", "ルールワイプ（円）", "ルールワイプ（四角）", "ルールワイプ（菱形）", "ルールワイプ（時計回り）", "ルールワイプ（市松）", "ルールワイプ（横縞）", "ルールワイプ（縦縞）", "ルールワイプ（渦巻き）", "ルールワイプ（カスタム画像）", "フェードズーム", "ポップ拡大", "ぼかし解除", "モザイク解除", "境界ぼかし解除", "傾斜変形", "砕け散り", "バウンス", "起き上がり", "領域外（左）", "領域外（右）", "領域外（上）", "領域外（下）", "移動フェード（左）", "移動フェード（右）", "移動フェード（上）", "移動フェード（下）", "モーフカット"])
+        XCTAssertEqual(ins.map(\.title), ["なし", "フェード", "ズーム", "スライド（左）", "スライド（右）", "スライド（上）", "スライド（下）", "ワイプ（左）", "ワイプ（右）", "ワイプ（上）", "ワイプ（下）", "円形ワイプ", "時計回りワイプ", "ぼかし", "回転", "ルールワイプ（横）", "ルールワイプ（縦）", "ルールワイプ（斜め）", "ルールワイプ（円）", "ルールワイプ（四角）", "ルールワイプ（菱形）", "ルールワイプ（時計回り）", "ルールワイプ（市松）", "ルールワイプ（横縞）", "ルールワイプ（縦縞）", "ルールワイプ（渦巻き）", "ルールワイプ（カスタム画像）", "フェードズーム", "ポップ拡大", "ぼかし解除", "モザイク解除", "境界ぼかし解除", "傾斜変形", "砕け散り", "バウンス", "起き上がり", "領域外（左）", "領域外（右）", "領域外（上）", "領域外（下）", "移動フェード（左）", "移動フェード（右）", "移動フェード（上）", "移動フェード（下）", "モーフカット", "ホワイトアウト", "ブラックアウト", "フラッシュ"])
         XCTAssertEqual(ins.filter { $0.checked == true }.map(\.title), ["ズーム"])
         XCTAssertEqual(AppMenuSpec.transitionKindItems(s, edge: .out).filter { $0.checked == true }.map(\.title), ["なし"])
         XCTAssertTrue(ins.allSatisfy { $0.shortcut == nil && $0.enabled })

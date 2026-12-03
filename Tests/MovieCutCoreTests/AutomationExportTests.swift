@@ -31,6 +31,17 @@ final class AutomationExportTests: XCTestCase {
         XCTAssertNotEqual(plan.outputURL, url)
     }
 
+    /// プリセット無し・出力先省略のとき、既定の拡張子はプロジェクトのコーデックに従うこと
+    /// (ProRes なのに .mp4 名で .mov の中身が書かれていた不具合の回帰)。
+    func testPlanDefaultOutputExtensionFollowsProjectCodec() throws {
+        var p = Project.new()
+        p.codec = "prores422"
+        let url = tmp.appendingPathComponent("prores").appendingPathExtension(ProjectFileExtension.current)
+        try p.save(to: url)
+        let plan = try AutomationExport.plan(.init(projectPath: url.path))
+        XCTAssertEqual(plan.outputURL.pathExtension, "mov")
+    }
+
     func testPlanPreset() throws {
         let url = try saveProject()
         let plan = try AutomationExport.plan(.init(projectPath: url.path, presetName: "youtube1080"))
@@ -115,5 +126,16 @@ final class AutomationExportTests: XCTestCase {
         XCTAssertEqual(result, out)
         let size = try FileManager.default.attributesOfItem(atPath: out.path)[.size] as? Int
         XCTAssertGreaterThan(size ?? 0, 0)
+    }
+
+    func testOutputURLStaysInsideFolder() {
+        for name in ["../evil", "a/b", "..", ".", "/", "..\\x", "   "] {
+            let url = AutomationProjectFile.outputURL(folder: tmp, name: name)
+            XCTAssertEqual(url.deletingLastPathComponent().standardizedFileURL.path, tmp.standardizedFileURL.path, name)
+        }
+        XCTAssertEqual(AutomationProjectFile.outputURL(folder: tmp, name: "..").lastPathComponent,
+                       "名称未設定." + ProjectFileExtension.current)
+        XCTAssertEqual(AutomationProjectFile.outputURL(folder: tmp, name: "私の動画").lastPathComponent,
+                       "私の動画." + ProjectFileExtension.current)
     }
 }

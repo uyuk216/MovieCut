@@ -173,7 +173,7 @@ public enum ImageSequenceImporter {
         let base = PSDImporter.cacheKey(path: sequence.frames.map(\.path).joined(separator: "|"),
                                         modified: attrs?[.modificationDate] as? Date,
                                         size: (attrs?[.size] as? NSNumber)?.int64Value)
-        return base + "-\(sequence.frameCount)f-\(Int(ImageSequence.validFPS(fps)))fps"
+        return base + "-\(sequence.frameCount)f-\(ImageSequence.validFPS(fps))fps"
     }
 
     /// コマを 1 枚の画像として読む(読めなければ nil)。
@@ -228,8 +228,10 @@ public enum ImageSequenceImporter {
             try? fm.removeItem(at: part)
             throw ImageSequenceError.writeFailed
         }
-        try? fm.removeItem(at: url)
-        try fm.moveItem(at: part, to: url)
+        do { try AtomicReplace.place(part, at: url, fileManager: fm) } catch {
+            try? fm.removeItem(at: part)
+            throw error
+        }
     }
 
     /// 連番を APNG にまとめて `cacheDir` へ書き、そのパスを返す。すでにあれば作り直さない。

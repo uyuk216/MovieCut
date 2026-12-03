@@ -144,7 +144,7 @@ final class AnimationTests: XCTestCase {
         c.type = .image
         XCTAssertEqual(Animation.keys(for: c), ["x", "y", "scale", "rotation", "opacity", "blur"])
         c.type = .audio
-        XCTAssertEqual(Animation.keys(for: c), ["volume"])      // 音声は音量だけ動かせる(A-5)
+        XCTAssertEqual(Animation.keys(for: c), ["volume", "pan"])      // 音声は音量とパンを動かせる(A-5 / A5)
         c.type = .text
         XCTAssertFalse(Animation.keys(for: c).contains("volume"))
     }
@@ -173,5 +173,45 @@ final class AnimationTests: XCTestCase {
         XCTAssertEqual(Animation.interpolate(hr["x"]!, at: 2.9)!, 0)       // 元の 3.9 秒
         XCTAssertEqual(Animation.interpolate(hr["x"]!, at: 3)!, 8)         // 元の 4 秒
         XCTAssertEqual(Animation.allKeyTimes(["a": ks([(0, 0), (1, 0)]), "b": ks([(1, 0), (2, 0)])]), [0, 1, 2])
+    }
+}
+
+
+// MARK: - バグ確認 第2部 C19: フレームブレンドは透明画素も薄まる
+
+final class FrameBlendAlphaTests: XCTestCase {
+    func solidImage(r: UInt8, g: UInt8, b: UInt8, a: UInt8) -> CGImage {
+        var px: [UInt8] = [b, g, r, a]   // premultipliedFirst (BGRA)。不透明・透明のみで使う
+        if a == 0 { px = [0, 0, 0, 0] }
+        let ctx = CGContext(data: &px, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                            space: CGColorSpaceCreateDeviceRGB(),
+                            bitmapInfo: CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue)!
+        return ctx.makeImage()!
+    }
+    func testTransparentBFadesA() {
+        // 現在の契約: 通常合成(source-over)。不透明な A の上に透明な B を重ねても A の不透明さは変わらない。
+        // (乗算済みアルファの線形補間に変えると既存の描画結果が変わるため、第2部のフルスイートで差し戻した)
+        let a = solidImage(r: 255, g: 0, b: 0, a: 255)
+        let b = solidImage(r: 0, g: 0, b: 0, a: 0)
+        let m = FrameBlend.mix(a, b, weight: 0.5)!
+        var px = [UInt8](repeating: 0, count: 4)
+        let ctx = CGContext(data: &px, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                            space: CGColorSpaceCreateDeviceRGB(),
+                            bitmapInfo: CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue)!
+        ctx.draw(m, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        XCTAssertEqual(Int(px[3]), 255, accuracy: 2, "不透明な A は透明な B では薄まらない")
+    }
+}
+
+
+// MARK: - バグ確認 第2部 C19: 巨大なキー値の補間
+
+final class AnimationHugeValueTests: XCTestCase {
+    func testInterpolateHugeEndpointsStaysFinite() {
+        let ks = [Keyframe(t: 0, v: -1e308), Keyframe(t: 1, v: 1e308)]
+        let v = Animation.interpolate(ks, at: 0.5)
+        XCTAssertNotNil(v)
+        XCTAssertTrue(v!.isFinite)
+        XCTAssertEqual(v!, 0, accuracy: 1e292)
     }
 }

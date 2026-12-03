@@ -18,10 +18,12 @@ enum AudioRemap {
     /// 素材を開く関数(ミキサーの openSource と同じもの)。範囲の長さを渡す。
     typealias OpenSource = (_ clip: Clip, _ offset: Double, _ span: Double) throws -> PCMSource?
 
-    static func render(clip c: Clip, open: OpenSource, in dir: URL) throws -> URL {
+    /// `speedOverride` があるときは、その速さで素材の範囲 [offset, offset + duration × speed] を伸縮する(ボイスの伸縮用。逆再生・速度ランプは通らない)。
+    /// nil のときは従来どおり(クリップ自身の速度・逆再生・ランプ)。
+    static func render(clip c: Clip, open: OpenSource, in dir: URL, speedOverride: Double? = nil) throws -> URL {
         let sr = sampleRate
-        let speed = c.effectiveSpeed
-        let span = ClipTiming.sourceSpan(c)   // 速度ランプは積分(素材の長さ)
+        let speed = speedOverride ?? c.effectiveSpeed
+        let span = speedOverride.map { c.duration * $0 } ?? ClipTiming.sourceSpan(c)   // 速度ランプは積分(素材の長さ)
         let spanFrames = max(1, Int((span * sr).rounded()))
         let outFrames = max(1, Int((c.duration * sr).rounded()))
         guard let src = try open(c, c.offset, span) else { throw Failure.noSource }
@@ -58,7 +60,7 @@ enum AudioRemap {
 
         // 2. 逆順
         var cur = aURL
-        if c.effectiveReverse {
+        if speedOverride == nil, c.effectiveReverse {
             let bURL = dir.appendingPathComponent("\(id)-b.caf")
             let inFile = try AVAudioFile(forReading: cur)
             let out = try AVAudioFile(forWriting: bURL, settings: settings, commonFormat: .pcmFormatFloat32, interleaved: false)
@@ -80,10 +82,16 @@ enum AudioRemap {
         }
 
         // 3. 速度
-        if let ramp = c.rampPoints {
-            // 速度ランプ: 出力のコマごとに、積分で決まる素材の位置を直線補間で読む(音程は速度に従って変わる)
+        if speedOverride == nil, let ramp = c.rampPoints {
+            // 速度ランプ: 既定は出力のコマごとに、積分で決まる素材の位置を直線補間で読む
+            // (音程は速度に従って変わる)。ランプ専用トグルがオンなら、TimePitch の
+            // rate を塊ごとに今のランプ速度へ更新して描き、音程を保つ。
             let cURL = dir.appendingPathComponent("\(id)-c.caf")
-            try resampleRamp(from: cur, to: cURL, points: ramp, outFrames: outFrames, settings: settings)
+            if c.rampKeepPitchOrDefault {
+                try stretchRamp(from: cur, to: cURL, points: ramp, outFrames: outFrames, settings: settings)
+            } else {
+                try resampleRamp(from: cur, to: cURL, points: ramp, outFrames: outFrames, settings: settings)
+            }
             try? FileManager.default.removeItem(at: cur)
             cur = cURL
         } else if abs(speed - 1) > 1e-9 {
@@ -132,6 +140,68 @@ enum AudioRemap {
             ob.frameLength = AVAudioFrameCount(n)
             try out.write(from: ob)
             o += n
+        }
+    }
+
+    /// 速度ランプ+音程保持: TimePitch の rate を、出力の塊ごとにその時刻の
+    /// ランプ速度へ更新しながらオフラインで描く。処理器の状態は塊をまたいで
+    /// 続くので、区切りで音が途切れにくい。出力は outFrames フレームちょうど
+    /// (先頭の処理遅れは捨てる。`stretch` と同じ作法)。
+    private static func stretchRamp(from inURL: URL, to outURL: URL, points: [SpeedKey], outFrames: Int, settings: [String: Any]) throws {
+        let file = try AVAudioFile(forReading: inURL)
+        let fmt = file.processingFormat
+        let engine = AVAudioEngine()
+        let player = AVAudioPlayerNode()
+        let unit = ShuttleAudio.makeRateUnit(rate: SpeedRamp.speed(points, at: 0), keepPitch: true)
+        guard let timePitch = unit as? AVAudioUnitTimePitch else { throw Failure.engine("timepitch") }
+        engine.attach(player); engine.attach(unit)
+        engine.connect(player, to: unit, format: fmt)
+        engine.connect(unit, to: engine.mainMixerNode, format: fmt)
+        let maxFrames: AVAudioFrameCount = 1024   // rate を更新する粒度(約 21 ms)
+        do { try engine.enableManualRenderingMode(.offline, format: fmt, maximumFrameCount: maxFrames) }
+        catch { throw Failure.engine("manual rendering: \(error.localizedDescription)") }
+        engine.prepare()
+        do { try engine.start() } catch { throw Failure.engine("start: \(error.localizedDescription)") }
+        defer { player.stop(); engine.stop() }
+        var skip = Int((timePitch.latency * sampleRate).rounded())
+        player.scheduleFile(file, at: nil, completionHandler: nil)
+        player.play()
+
+        guard let buf = AVAudioPCMBuffer(pcmFormat: engine.manualRenderingFormat, frameCapacity: maxFrames) else { throw Failure.engine("buffer") }
+        let out = try AVAudioFile(forWriting: outURL, settings: settings, commonFormat: .pcmFormatFloat32, interleaved: false)
+        var written = 0
+        var stalls = 0
+        while written < outFrames {
+            // この塊で書く出力の中央の時刻でのランプ速度を rate にする(塊は小さめにして段差を細かく)。
+            let want = AVAudioFrameCount(min(Int(maxFrames), outFrames - written + skip))
+            let emit = max(0, Int(want) - skip)
+            let tMid = (Double(written) + Double(emit) / 2) / sampleRate
+            timePitch.rate = Float(min(max(SpeedRamp.speed(points, at: tMid), ClipTiming.minSpeed), ClipTiming.maxSpeed))
+            let st: AVAudioEngineManualRenderingStatus
+            do { st = try engine.renderOffline(want, to: buf) } catch { throw Failure.engine("render: \(error.localizedDescription)") }
+            switch st {
+            case .success:
+                stalls = 0
+            case .insufficientDataFromInputNode, .cannotDoInCurrentContext:
+                stalls += 1
+                if stalls > 200 { throw Failure.engine("render stalled") }
+                Thread.sleep(forTimeInterval: 0.001)
+                continue
+            case .error: throw Failure.engine("render error")
+            @unknown default: throw Failure.engine("render status")
+            }
+            guard let ch = buf.floatChannelData else { throw Failure.engine("channels") }
+            var n = Int(buf.frameLength)
+            var from = 0
+            if skip > 0 { let d = min(skip, n); skip -= d; from = d; n -= d }
+            n = min(n, outFrames - written)
+            if n > 0 {
+                guard let ob = AVAudioPCMBuffer(pcmFormat: out.processingFormat, frameCapacity: AVAudioFrameCount(n)), let och = ob.floatChannelData else { throw Failure.engine("buffer") }
+                ob.frameLength = AVAudioFrameCount(n)
+                och[0].update(from: ch[0] + from, count: n); och[1].update(from: ch[1] + from, count: n)
+                try out.write(from: ob)
+                written += n
+            }
         }
     }
 

@@ -39,13 +39,13 @@ public struct VoicevoxClient {
     /// 送信先の検査(ローカル以外は、設定で許可したホストだけ)。
     public func validatedBaseURL() throws -> URL { try policy.validate(baseURL) }
 
-    private func url(_ path: String) throws -> URL {
+    func url(_ path: String) throws -> URL {
         try policy.validate(baseURL)
         guard let u = URL(string: baseURL + path) else { throw VoiceError.message("VOICEVOX の URL が正しくありません: \(baseURL)") }
         return u
     }
 
-    private func send(_ req: URLRequest, _ what: String) async throws -> Data {
+    func send(_ req: URLRequest, _ what: String) async throws -> Data {
         let (data, resp) = try await session.data(for: req)
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(code) else { throw VoiceError.http(what, code) }
@@ -80,6 +80,20 @@ public struct VoicevoxClient {
         return phrases
     }
 
+    /// POST /mora_pitch → 核位置どおりに音高を計算し直したアクセント句(第6波)。
+    /// /synthesis は渡したモーラの音高をそのまま使うので、核位置(accent)を変えただけでは音が変わらない
+    /// (実エンジン 0.25.2 で確認)。核を変えたら、これで音高を作り直す。
+    public func moraPitch(accentPhrases: [VoicevoxAccentPhrase], speaker: Int) async throws -> [VoicevoxAccentPhrase] {
+        var req = URLRequest(url: try url("/mora_pitch?speaker=\(speaker)"))
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSONSerialization.data(withJSONObject: VoicevoxAccent.jsonObject(from: accentPhrases))
+        let data = try await send(req, "mora_pitch")
+        guard let raw = try? JSONSerialization.jsonObject(with: data),
+              let phrases = VoicevoxAccent.phrases(fromJSONObject: raw) else { throw VoiceError.badResponse("mora_pitch") }
+        return phrases
+    }
+
     /// POST /audio_query → パラメータ設定 → POST /synthesis → キャッシュへ書く。
     /// 間(pre / post / pause)は未指定なら上の既定値を使う(エンジン既定には任せない)。
     public func synthesize(text: String, speaker: Int, speed: Double? = nil, pitch: Double? = nil, intonation: Double? = nil, volume: Double? = nil, prePhonemeLength: Double? = nil, postPhonemeLength: Double? = nil, pauseLengthScale: Double? = nil, accentPhrases: [VoicevoxAccentPhrase]? = nil) async throws -> URL {
@@ -111,16 +125,15 @@ public struct VoicevoxClient {
         sreq.setValue("application/json", forHTTPHeaderField: "Content-Type")
         sreq.httpBody = try JSONSerialization.data(withJSONObject: query)
         let wav = try await send(sreq, "synthesis")
-        let tmp = out.appendingPathExtension("part")
+        let tmp = out.appendingPathExtension("part-\(UUID().uuidString)")
         try wav.write(to: tmp)
-        _ = try? FileManager.default.removeItem(at: out)
-        try FileManager.default.moveItem(at: tmp, to: out)
+        try VoiceCache.replaceItem(at: out, with: tmp)
         return out
     }
 
     /// 読み取り専用: 同じ設定で /audio_query を 1 回だけ叩き、モーラの発音タイミングを返す(合成・キャッシュには触らない)。
     /// 設定の既定値は `synthesize` と同じ。
-    public func moraTimeline(text: String, speaker: Int, speed: Double? = nil, pitch: Double? = nil, intonation: Double? = nil, pre: Double? = nil, post: Double? = nil, pause: Double? = nil) async throws -> [TimedViseme] {
+    public func moraTimeline(text: String, speaker: Int, speed: Double? = nil, pitch: Double? = nil, intonation: Double? = nil, pre: Double? = nil, post: Double? = nil, pause: Double? = nil, accentPhrases: [VoicevoxAccentPhrase]? = nil) async throws -> [TimedViseme] {
         var qreq = URLRequest(url: try url("/audio_query?text=\(Self.encode(text))&speaker=\(speaker)"))
         qreq.httpMethod = "POST"
         let qdata = try await send(qreq, "audio_query")
@@ -131,6 +144,8 @@ public struct VoicevoxClient {
         query["prePhonemeLength"] = pre ?? Self.defaultPrePhonemeLength
         query["postPhonemeLength"] = post ?? Self.defaultPostPhonemeLength
         query["pauseLengthScale"] = pause ?? Self.defaultPauseLengthScale
+        // アクセントの手修正があるときは、合成と同じく差し替えてから数える(タイミングが音声とずれないように)
+        if let accentPhrases { query["accent_phrases"] = try VoicevoxAccent.jsonObject(from: accentPhrases) }
         return VoicevoxMora.parse(query)
     }
 }
@@ -183,17 +198,21 @@ public final class VoicevoxEngine {
               VoiceEndpointPolicy.isLocalHost(host) else { return false }
         guard FileManager.default.isExecutableFile(atPath: binaryPath) else { return false }
         let port = comps.port ?? 50021
-        let alreadyStarted: Bool = lock.withLock { process?.isRunning == true }
-        if !alreadyStarted {
+        // 確認→起動→登録をロックの中で一息にやる。並列呼び出しが両方とも「未起動」と判定して
+        // 二重に起動し、片方のプロセスが管理外になる(止められなくなる)のを防ぐ。
+        let launchFailed: Bool = lock.withLock {
+            if process?.isRunning == true { return false }
             let p = Process()
             p.executableURL = URL(fileURLWithPath: binaryPath)
             p.arguments = ["--host", "127.0.0.1", "--port", String(port), "--cpu_num_threads", String(Self.cpuThreads())]
             p.standardOutput = FileHandle.nullDevice
             p.standardError = FileHandle.nullDevice
             p.standardInput = FileHandle.nullDevice
-            do { try p.run() } catch { return false }
-            lock.withLock { process = p }
+            do { try p.run() } catch { return true }
+            process = p
+            return false
         }
+        if launchFailed { return false }
         for _ in 0..<60 {
             if await Self.isAlive(baseURL: baseURL) { return true }
             try? await Task.sleep(nanoseconds: 500_000_000)

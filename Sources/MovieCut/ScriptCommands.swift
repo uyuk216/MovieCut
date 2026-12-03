@@ -10,6 +10,7 @@ import MovieCutCore
 //   tell application "Movie Cut"
 //     export project (POSIX file "/path/to/a.mcpjc") preset "youtube1080"
 //     project info (POSIX file "/path/to/a.mcpjc")
+//     edit project (POSIX file "/path/to/a.mcpjc") commands "[{\"op\":\"delete\",\"clipId\":\"…\"}]"
 //   end tell
 
 /// AppleScript の引数(ファイル・文字列)を素の値に直す。
@@ -55,12 +56,15 @@ final class ExportProjectScriptCommand: NSScriptCommand {
         suspendExecution()
         Task.detached { [self] in
             do {
-                let output = try await AutomationExport.run(request, vst3Provider: AppServices.vst3EffectProvider)
-                resumeExecution(withResult: NSURL(fileURLWithPath: output.path))
+                let output = try await AutomationExport.run(request, pluginEffectProviders: AppServices.pluginEffectProviders, vst3Provider: AppServices.vst3EffectProvider)
+                await MainActor.run { resumeExecution(withResult: NSURL(fileURLWithPath: output.path)) }
             } catch {
-                scriptErrorNumber = -1
-                scriptErrorString = error.localizedDescription
-                resumeExecution(withResult: nil)
+                let message = error.localizedDescription
+                await MainActor.run {
+                    scriptErrorNumber = -1
+                    scriptErrorString = message
+                    resumeExecution(withResult: nil)
+                }
             }
         }
         return nil
@@ -80,6 +84,28 @@ final class ProjectInfoScriptCommand: NSScriptCommand {
         } catch {
             scriptErrorNumber = -1
             scriptErrorString = error.localizedDescription
+            return nil
+        }
+    }
+}
+
+/// 「edit project」コマンド(第6波): JSON の命令列でファイルを編集して保存する(Core の `ScriptEditing.editFile`)。
+/// 1 つでも失敗したら保存しない。アプリで開いている書類は対象にしない前提(開いている側の保存で上書きされる)。
+final class EditProjectScriptCommand: NSScriptCommand {
+    override func performDefaultImplementation() -> Any? {
+        guard let projectPath = ScriptArgumentConversion.path(from: directParameter),
+              let json = evaluatedArguments.flatMap({ ScriptArgumentConversion.text(from: $0["commands"]) }) else {
+            scriptErrorNumber = -50
+            scriptErrorString = "プロジェクトのファイルと命令(commands)を指定してください"
+            return nil
+        }
+        let output = evaluatedArguments.flatMap { ScriptArgumentConversion.path(from: $0["output"]) }
+        do {
+            let n = try ScriptEditing.editFile(projectPath: projectPath, commandsJSON: Data(json.utf8), outputPath: output)
+            return "\(n) 件の命令を適用しました" as NSString
+        } catch {
+            scriptErrorNumber = -1
+            scriptErrorString = "\(error)"
             return nil
         }
     }

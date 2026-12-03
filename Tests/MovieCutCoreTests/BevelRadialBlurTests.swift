@@ -74,7 +74,7 @@ final class BevelRadialBlurTests: XCTestCase {
     // MARK: 仕様・登録
 
     func testNewKindsAreRegisteredWithLabelsAndParams() {
-        XCTAssertEqual(EffectKind.allCases.count, 48, "統合前 45 種 + 新規 3 種")
+        XCTAssertEqual(EffectKind.allCases.count, 52, "統合前 45 種 + 新規 3 種 + ミラー + RGBずらし・グリッチ + 自然な彩度")
         XCTAssertEqual(EffectKind.bevelAlpha.label, "ベベル（アルファ）")
         XCTAssertEqual(EffectKind.bevelEmboss.label, "ベベル＆エンボス")
         XCTAssertEqual(EffectKind.radialBlur.label, "放射ブラー")

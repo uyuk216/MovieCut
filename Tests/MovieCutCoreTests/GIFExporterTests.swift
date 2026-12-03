@@ -162,4 +162,31 @@ final class GIFExporterTests: XCTestCase {
         let leftovers = try FileManager.default.contentsOfDirectory(atPath: tmp.path).filter { $0.hasSuffix(".part") }
         XCTAssertEqual(leftovers, [], "一時ファイルを残さない")
     }
+
+    /// コマごとの遅延は 1/100 秒への丸めを累積で配るので、合計が本来の長さと一致すること。
+    func testGIFFrameDelaysSumToDuration() {
+        let p = GIFPlan(width: 320, height: 180, frames: 300, delay: 1.0 / 30)
+        var total = 0.0
+        for i in 0..<p.frames {
+            let d = p.frameDelay(at: i)
+            XCTAssertTrue(d == 0.03 || d == 0.04, "i=\(i) d=\(d)")
+            total += d
+        }
+        XCTAssertEqual(total, 10.0, accuracy: 0.001)
+        // 24fps(4.166cs)でも同様
+        let p24 = GIFPlan(width: 320, height: 180, frames: 240, delay: 1.0 / 24)
+        XCTAssertEqual((0..<p24.frames).map { p24.frameDelay(at: $0) }.reduce(0, +), 10.0, accuracy: 0.001)
+    }
+
+    func testExportRejectsInvalidFPSAtLibraryLevel() async {
+        for bad in [0, .nan, .infinity, 31, -1] as [Double] {
+            var o = GIFOptions.standard; o.fps = bad
+            do {
+                _ = try await GIFExporter.export(project: project(), options: o, to: tmp.appendingPathComponent("bad.gif"))
+                XCTFail("fps \(bad) は弾くはず")
+            } catch ExportError.invalidSize { }
+            catch { XCTFail("想定外のエラー: \(error)") }
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: tmp.appendingPathComponent("bad.gif").path))
+    }
 }

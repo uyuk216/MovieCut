@@ -471,8 +471,8 @@ final class AudioFxTests: XCTestCase {
 
     func testVolumeIsAnimatableKey() {
         var c = clip("/a.wav", duration: 4)
-        XCTAssertEqual(Animation.keys(for: c), ["volume"])
-        XCTAssertEqual(Animation.keys(for: clip("/v.mp4", duration: 1, type: .video)).last, "volume")
+        XCTAssertEqual(Animation.keys(for: c), ["volume", "pan"])
+        XCTAssertEqual(Animation.keys(for: clip("/v.mp4", duration: 1, type: .video)).last, "pan")   // 音量の次がパン
         XCTAssertTrue(Animation.keys(for: { var i = Clip(); i.type = .image; return i }()).allSatisfy { $0 != "volume" })
         c.volume = 0.8
         XCTAssertTrue(KeyframeEditing.toggle(&c, key: "volume", at: 1, tolerance: 0.01))

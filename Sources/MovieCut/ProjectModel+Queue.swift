@@ -13,13 +13,14 @@ extension ProjectModel {
         if reportMissingMediaForExport() { return }
         let panel = NSSavePanel()
         let isProRes = OutputPlan.isProRes(project.codec)
-        panel.allowedContentTypes = [isProRes ? .quickTimeMovie : .mpeg4Movie]
-        panel.nameFieldStringValue = documentName + "." + OutputPlan.fileExtension(forCodec: project.codec)
+        let isMov = OutputPlan.resolvedContainer(codec: project.codec, container: project.container) == .mov
+        panel.allowedContentTypes = [isMov ? .quickTimeMovie : .mpeg4Movie]
+        panel.nameFieldStringValue = documentName + "." + OutputPlan.fileExtension(forCodec: project.codec, container: project.container)
         panel.canCreateDirectories = true
         panel.title = L10n.t("書き出しキューに追加")
         let range = project.exportRange
-        panel.message = range.map { String(format: L10n.t("今の設定のまま、範囲 %.2f〜%.2f 秒を %@ にしてキューの最後に積みます。"), $0.start, $0.end, isProRes ? "ProRes の .mov" : "MP4") }
-            ?? "今の設定のまま \(isProRes ? "ProRes の .mov" : "MP4") にして、キューの最後に積みます。"
+        panel.message = range.map { String(format: L10n.t("今の設定のまま、範囲 %.2f〜%.2f 秒を %@ にしてキューの最後に積みます。"), $0.start, $0.end, isProRes ? "ProRes の .mov" : (isMov ? "MOV" : "MP4")) }
+            ?? "今の設定のまま \(isProRes ? "ProRes の .mov" : (isMov ? "MOV" : "MP4")) にして、キューの最後に積みます。"
         // 写しは保存先を選んだ時点で取る(パネルを開いている間の編集は含めない)
         let snapshot = project
         let run: (NSApplication.ModalResponse) -> Void = { [weak self] resp in

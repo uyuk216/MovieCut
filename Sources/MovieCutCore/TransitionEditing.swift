@@ -247,8 +247,8 @@ public enum TransitionEditing {
         guard supportsVideo(c.type) else { return .notSupported }
         let eps = ClipEditing.timeEpsilon
         var best: (track: Int, index: Int)?
-        for ti in stride(from: loc.track, through: 0, by: -1) {
-            for (ci, o) in project.tracks[ti].clips.enumerated() where o.id != c.id && supportsVideo(o.type) {
+        for ti in stride(from: loc.track, through: 0, by: -1) where !project.tracks[ti].isHidden {
+            for (ci, o) in project.tracks[ti].clips.enumerated() where o.id != c.id && supportsVideo(o.type) && !o.isDisabled {
                 if ti == loc.track && ci >= loc.index { continue }       // 同じレイヤーでは、前にあるものだけ
                 let oEnd = o.start + o.duration
                 guard o.start <= c.start + eps, oEnd > c.start + eps else { continue }
@@ -296,7 +296,7 @@ public enum TransitionEditing {
         let eps = ClipEditing.timeEpsilon
         // 前のクリップ: 同じレイヤーで、頭が自分以前にあり、終わりが一番遅いもの(すでに重なっているものも含む)
         var prev: Clip?
-        for o in track.clips where o.id != c.id && o.start <= c.start + eps {
+        for o in track.clips where o.id != c.id && !o.isDisabled && o.start <= c.start + eps {
             if prev == nil || o.start + o.duration > prev!.start + prev!.duration { prev = o }
         }
         guard let pv = prev else { return .noPreviousClip }

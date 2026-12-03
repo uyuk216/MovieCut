@@ -36,7 +36,7 @@ public struct MulticamGroup: Codable, Equatable, Identifiable {
 
     /// 基準の角度が占める時間(グループの時間軸)。
     public var range: ClosedRange<Double>? {
-        guard let r = angles.first?.clip else { return nil }
+        guard let r = angles.first?.clip, r.start.isFinite, r.duration.isFinite, r.duration >= 0 else { return nil }
         return r.start...(r.start + r.duration)
     }
 }
@@ -49,7 +49,7 @@ public enum Multicam {
 
     /// 角度にできるクリップか(素材のある映像で、速度変更・逆再生・フリーズ・速度ランプがない)。
     public static func isAngleCandidate(_ c: Clip) -> Bool {
-        c.type == .video && SilenceDetector.supportsOneToOne(c) && !c.isFreeze && c.effectiveSpeed == 1
+        c.type == .video && c.multicam == nil && SilenceDetector.supportsOneToOne(c) && !c.isFreeze && c.effectiveSpeed == 1
     }
 
     /// 選択から、基準を先頭にした角度の元クリップの並び(頭の早い順、同じなら下のレイヤー順)。作れなければ nil。
@@ -101,7 +101,11 @@ public enum Multicam {
         let track = Track(name: layerName)
         p.tracks.append(track)
         for c in cands.dropFirst() {
-            if let loc = ClipEditing.locate(c.id, in: p) { p.tracks[loc.track].clips[loc.index].volume = 0 }
+            if let loc = ClipEditing.locate(c.id, in: p) {
+                p.tracks[loc.track].clips[loc.index].volume = 0
+                // 音量キーフレームが残ると、ミキサーは固定音量よりキーフレームを優先して音が出てしまう
+                p.tracks[loc.track].clips[loc.index].keyframes["volume"] = nil
+            }
         }
         let g = MulticamGroup(name: name ?? "マルチカメラ\(project.multicams.count + 1)", angles: angles, targetTrackId: track.id)
         p.multicams.append(g)
@@ -115,6 +119,19 @@ public enum Multicam {
         project.multicams.first { g in
             (g.range.map { t >= $0.lowerBound && t < $0.upperBound } ?? false) && project.tracks.contains { $0.id == g.targetTrackId }
         }
+    }
+
+    /// グループ方式の角度が参照する素材のパスすべて(重複・空は除く)。
+    /// 「`clip.src` だけを見る」処理(欠落検出・パッケージ化・未使用判定・プロキシ収集)が、グループの角度の素材を見落とさないための共通の列挙。
+    /// 角度は映像クリップのコピー(`isAngleCandidate` が video のみ許可)のため、型の確認は要らない。
+    public static func groupSources(in project: Project) -> [String] {
+        var out: [String] = []
+        for g in project.multicams {
+            for a in g.angles {
+                if let s = a.clip.src, !s.isEmpty, !out.contains(s) { out.append(s) }
+            }
+        }
+        return out
     }
 
     // MARK: 切り替える

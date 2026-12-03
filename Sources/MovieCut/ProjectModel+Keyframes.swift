@@ -95,6 +95,7 @@ extension ProjectModel {
     static func undoName(forKey key: String) -> String {
         if let f = clipField(forKey: key) { return f.undoName }
         if EffectKey.parse(key) != nil { return "エフェクトの変更" }
+        if key == Animation.panKey { return ProjectModel.panUndoName }
         return key == "rotation" ? "回転の変更" : "値の変更"
     }
 
@@ -107,6 +108,9 @@ extension ProjectModel {
                 KeyframeEditing.setValue(&c, key: key, value, at: min(max(t - c.start, 0), c.duration), tolerance: tol)
             } else if let f = Self.clipField(forKey: key) {
                 f.apply(value, to: &c)
+            } else if key == Animation.panKey {
+                // パンは数値項目(ClipField)ではなく静的な `pan`。キーが無い間は従来どおり設定値を書く(0 は未設定に戻す)
+                _ = AudioFxEditing.setPan(&c, value)
             } else {
                 KeyframeEditing.setValue(&c, key: key, value, at: 0, tolerance: tol)
             }
@@ -186,6 +190,29 @@ extension ProjectModel {
         var probe = c
         guard preset.apply(to: &probe) else { return false }
         setClipProperty({ _ = preset.apply(to: &$0) }, name: preset.undoName, clipId: c.id)
+        return true
+    }
+
+    /// クリップ ▸ ビートでアニメーション: 選択クリップの範囲のマーカー(拍)から、拍パルス・シェイクのキーを書く。1 回の Undo。
+    /// 拍が無い・付けられないときは何も積まず、理由をステータスに出す。
+    @discardableResult
+    func applyBeatKeyframe(_ preset: BeatKeyframePreset) -> Bool {
+        guard !isLocked, let c = selectedClip else { return false }
+        let beats = BeatKeyframes.markerBeats(in: project, clip: c)
+        var probe = c
+        switch preset.apply(to: &probe, beats: beats) {
+        case .applied: break
+        case .noBeats:
+            statusText = "クリップの範囲にマーカー（拍）がありません。先に「ビートにマーカーを打つ」かマーカーを置いてください"
+            return false
+        case .unsupported:
+            statusText = "画像・動画・文字のクリップを選んでください"
+            return false
+        case .tooManyKeys:
+            statusText = "キーが多すぎます。クリップを短くしてください"
+            return false
+        }
+        setClipProperty({ _ = preset.apply(to: &$0, beats: beats) }, name: preset.undoName, clipId: c.id)
         return true
     }
 

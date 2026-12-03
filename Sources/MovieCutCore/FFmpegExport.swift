@@ -154,8 +154,15 @@ public enum WebVideoFormat: String, CaseIterable, Sendable {
         case .webmVP9:
             return ["-c:v", videoEncoder, "-b:v", "0", "-crf", "\(crf)", "-c:a", "libopus", "-b:a", "128k"]
         case .webmAV1:
+            // libaom-av1 には -preset が無く(起動エラーになる)、速度は -cpu-used、CRF には -b:v 0 が要る
+            if videoEncoder == "libaom-av1" {
+                return ["-c:v", videoEncoder, "-b:v", "0", "-crf", "\(crf)", "-cpu-used", "5", "-c:a", "libopus", "-b:a", "128k"]
+            }
             return ["-c:v", videoEncoder, "-crf", "\(crf)", "-preset", "8", "-c:a", "libopus", "-b:a", "128k"]
         case .mp4AV1:
+            if videoEncoder == "libaom-av1" {
+                return ["-c:v", videoEncoder, "-b:v", "0", "-crf", "\(crf)", "-cpu-used", "5", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart"]
+            }
             return ["-c:v", videoEncoder, "-crf", "\(crf)", "-preset", "8", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart"]
         case .animatedWebP:
             return ["-c:v", videoEncoder, "-loop", "0", "-an"]
@@ -249,7 +256,8 @@ public enum Img2WebPComposer {
         return out
     }
 
-    /// img2webp の引数(出力先 `-o` は呼び出し側が足す)。`-d` は後続フレームの表示時間(ms)で、
+    /// img2webp の引数(出力先 `-o` は呼び出し側が足す)。コマは相対名(`frame000001.png`)で渡し、
+    /// 呼び出し側がカレントをコマのフォルダにする(絶対パスを並べると約 7,000 コマで引数が長すぎて起動できない)。`-d` は後続フレームの表示時間(ms)で、
     /// 値が変わるときだけ差し込む(フレームごとに指定できることを対象 Mac で確認済み)。
     public static func arguments(frameFiles: [String], durationsMs: [Int], loopCount: Int = 0) -> [String] {
         var args = ["-loop", "\(max(0, loopCount))", "-lossy", "-q", "\(quality)"]
@@ -267,6 +275,15 @@ public enum Img2WebPComposer {
 public enum FFmpegVideoExporter {
     /// 中間 MP4 のビットレート(再エンコード前提なので高め。最終画質は crf で決まる)。
     public static let intermediateBitrate = 40_000_000
+
+    /// 中間ファイル用のプロジェクト。コーデックは H.264(DNxHR は ProRes)、コンテナは MP4 固定
+    /// (プロジェクトが MOV でも中間は MP4。DNxHR の ProRes は `resolvedContainer` で MOV になるので影響しない)。
+    static func intermediateProject(from project: Project, dnxProfile: DNxHRProfile?) -> Project {
+        var p = project
+        p.codec = dnxProfile.map { DNxExport.intermediateCodec(for: $0) } ?? "h264"
+        p.container = .mp4
+        return p
+    }
 
     /// 書き出し。進み具合は中間書き出しが 0〜0.7、変換が 0.7〜1。
     /// `loudness` は通常書き出し(MP4 等)と同じ設定で、中間 MP4 の書き出しにそのまま渡す(F-3)。
@@ -306,8 +323,7 @@ public enum FFmpegVideoExporter {
         // DNxHR の中間は ProRes(他の形式は従来どおり H.264 の MP4)。
         // H.264 中間だと HQX / 444 のビット深度・色差が変換前に落ちてしまうため。
         let intermediate = tmpDir.appendingPathComponent(format.dnxProfile == nil ? "intermediate.mp4" : "intermediate.\(DNxExport.intermediateFileExtension)")
-        var intermediateProject = project
-        intermediateProject.codec = format.dnxProfile.map { DNxExport.intermediateCodec(for: $0) } ?? "h264"
+        let intermediateProject = Self.intermediateProject(from: project, dnxProfile: format.dnxProfile)
         try await Exporter(project: intermediateProject, assets: assets, range: range, videoBitrate: intermediateBitrate, loudness: loudness, pluginEffectProviders: pluginEffectProviders, vst3Provider: vst3Provider)
             .export(to: intermediate) { v in progress?(v * 0.7) }
         if Task.isCancelled { throw CancellationError() }
@@ -327,8 +343,7 @@ public enum FFmpegVideoExporter {
                 progress?(0.7 + v * 0.3)
             }
         }
-        try? FileManager.default.removeItem(at: url)
-        do { try FileManager.default.moveItem(at: part, to: url) } catch { throw FFmpegExportError.ffmpegFailed(error.localizedDescription) }
+        do { try AtomicReplace.place(part, at: url) } catch { throw FFmpegExportError.ffmpegFailed(error.localizedDescription) }
         progress?(1.0)
     }
 
@@ -347,14 +362,14 @@ public enum FFmpegVideoExporter {
         let names = ((try? FileManager.default.contentsOfDirectory(atPath: framesDir.path)) ?? [])
             .filter { $0.hasSuffix(".png") }.sorted()
         guard !names.isEmpty else { throw FFmpegExportError.img2webpFailed("中間 MP4 からフレームを取り出せませんでした") }
-        let files = names.map { framesDir.appendingPathComponent($0).path }
-        let durations = Img2WebPComposer.frameDurationsMs(frameCount: files.count, fps: fps)
-        try await runImg2WebP(img2webp, arguments: Img2WebPComposer.arguments(frameFiles: files, durationsMs: durations) + ["-o", part.path])
+        let durations = Img2WebPComposer.frameDurationsMs(frameCount: names.count, fps: fps)
+        try await runImg2WebP(img2webp, arguments: Img2WebPComposer.arguments(frameFiles: names, durationsMs: durations) + ["-o", part.path],
+                              currentDirectory: framesDir)
         progress(1.0)
     }
 
     /// img2webp を実行する(進捗出力が無いので待つだけ)。失敗時は標準エラーの末尾つきで投げる。
-    private static func runImg2WebP(_ tool: URL, arguments: [String]) async throws {
+    private static func runImg2WebP(_ tool: URL, arguments: [String], currentDirectory: URL? = nil) async throws {
         let box = ProcessBox()
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
@@ -362,13 +377,14 @@ public enum FFmpegVideoExporter {
                 box.process = proc
                 proc.executableURL = tool
                 proc.arguments = arguments
+                proc.currentDirectoryURL = currentDirectory
                 let errPipe = Pipe()
                 proc.standardOutput = Pipe()
                 proc.standardError = errPipe
                 let errBuffer = ErrorTail()
                 errPipe.fileHandleForReading.readabilityHandler = { h in errBuffer.append(h.availableData) }
                 proc.terminationHandler = { p in
-                    errPipe.fileHandleForReading.readabilityHandler = nil
+                    errBuffer.drain(errPipe.fileHandleForReading)
                     if box.cancelled {
                         cont.resume(throwing: CancellationError())
                     } else if p.terminationStatus == 0 {
@@ -377,7 +393,12 @@ public enum FFmpegVideoExporter {
                         cont.resume(throwing: FFmpegExportError.img2webpFailed(errBuffer.tail))
                     }
                 }
-                do { try proc.run() } catch { cont.resume(throwing: FFmpegExportError.img2webpFailed(error.localizedDescription)) }
+                do {
+                    guard try box.launch(proc) else {
+                        errPipe.fileHandleForReading.readabilityHandler = nil
+                        cont.resume(throwing: CancellationError()); return
+                    }
+                } catch { cont.resume(throwing: FFmpegExportError.img2webpFailed(error.localizedDescription)) }
             }
         } onCancel: {
             box.cancel()
@@ -385,7 +406,7 @@ public enum FFmpegVideoExporter {
     }
 
     /// ffmpeg を実行し、`-progress` の `out_time_ms` から進み具合を出す。失敗時は標準エラーの末尾つきで投げる。
-    private static func runFFmpeg(_ ffmpeg: URL, arguments: [String], duration: Double, progress: @escaping (Double) -> Void) async throws {
+    static func runFFmpeg(_ ffmpeg: URL, arguments: [String], duration: Double, progress: @escaping (Double) -> Void) async throws {
         let box = ProcessBox()
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
@@ -411,7 +432,7 @@ public enum FFmpegVideoExporter {
                 }
                 proc.terminationHandler = { p in
                     outPipe.fileHandleForReading.readabilityHandler = nil
-                    errPipe.fileHandleForReading.readabilityHandler = nil
+                    errBuffer.drain(errPipe.fileHandleForReading)
                     if box.cancelled {
                         cont.resume(throwing: CancellationError())
                     } else if p.terminationStatus == 0 {
@@ -420,7 +441,14 @@ public enum FFmpegVideoExporter {
                         cont.resume(throwing: FFmpegExportError.ffmpegFailed(errBuffer.tail))
                     }
                 }
-                do { try proc.run() } catch { cont.resume(throwing: FFmpegExportError.ffmpegFailed(error.localizedDescription)) }
+                do {
+                    // 起動前にキャンセル済みなら起動しない(終了通知を待たずここで戻る)
+                    guard try box.launch(proc) else {
+                        errPipe.fileHandleForReading.readabilityHandler = nil
+                        outPipe.fileHandleForReading.readabilityHandler = nil
+                        cont.resume(throwing: CancellationError()); return
+                    }
+                } catch { cont.resume(throwing: FFmpegExportError.ffmpegFailed(error.localizedDescription)) }
             }
         } onCancel: {
             box.cancel()
@@ -432,9 +460,20 @@ public enum FFmpegVideoExporter {
         var process: Process?
         private var _cancelled = false
         var cancelled: Bool { lock.withLock { _cancelled } }
+        private var launched = false
         func cancel() {
-            lock.withLock { _cancelled = true }
-            process?.terminate()
+            // 未起動のプロセスに terminate を呼ぶと例外になるので、起動済みのときだけ止める
+            let p: Process? = lock.withLock { _cancelled = true; return launched ? process : nil }
+            p?.terminate()
+        }
+        /// キャンセル済みなら起動せず false。起動の判定とキャンセルを同じ鍵の中で行う(間に割り込まれない)。
+        func launch(_ proc: Process) throws -> Bool {
+            try lock.withLock {
+                if _cancelled { return false }
+                try proc.run()
+                launched = true
+                return true
+            }
         }
     }
 
@@ -447,6 +486,11 @@ public enum FFmpegVideoExporter {
                 data.append(chunk)
                 if data.count > 2048 { data = data.suffix(2048) }
             }
+        }
+        /// 終了時: ハンドラを外してから、パイプに残った分を読み切る(終了直前のエラー本文の最後の行を落とさない)。
+        func drain(_ pipe: FileHandle) {
+            pipe.readabilityHandler = nil
+            append((try? pipe.readToEnd()) ?? Data())
         }
         var tail: String { lock.withLock { String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) } }
     }

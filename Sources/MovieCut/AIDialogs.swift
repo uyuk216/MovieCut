@@ -11,7 +11,7 @@ enum AIDialogs {
         let sv = NSScrollView(frame: NSRect(x: 0, y: 0, width: 520, height: height))
         sv.hasVerticalScroller = true
         sv.borderType = .bezelBorder
-        let tv = NSTextView(frame: sv.bounds)
+        let tv = PlainRenderingTextView(frame: sv.bounds)
         tv.isEditable = editable
         tv.isRichText = false
         tv.font = .systemFont(ofSize: 12)
@@ -100,31 +100,126 @@ enum AIDialogs {
         return AIRewritePrompt.Mode.allCases[max(0, pop.indexOfSelectedItem)]
     }
 
-    /// ファイル ▸ AI の設定…。鍵は保存しない(コマンドだけ)。
+    /// ファイル ▸ AI の設定…。鍵は保存しない(パスとコマンドだけ。仕様08)。
     static func editSettings() {
-        var s = AISettings.load()
+        let ctl = AISettingsDialogController(settings: AISettings.load())
         let a = NSAlert()
         a.messageText = L10n.t("AI の設定")
-        a.informativeText = L10n.t("クラウドの鍵はこのアプリに保存しません。ご自分のコマンド(例: claude -p)を指定します。AI は、メニューから操作したときだけ呼ばれます。")
-        let box = NSView(frame: NSRect(x: 0, y: 0, width: 460, height: 90))
-        func row(_ label: String, _ y: CGFloat, _ view: NSView) {
-            let l = NSTextField(labelWithString: L10n.t(label)); l.frame = NSRect(x: 0, y: y + 4, width: 120, height: 20)
-            view.frame = NSRect(x: 125, y: y, width: 335, height: 26)
-            box.addSubview(l); box.addSubview(view)
-        }
-        let kind = NSPopUpButton(frame: .zero, pullsDown: false)
-        kind.addItems(withTitles: AIProviderKind.allCases.map { L10n.t($0.title) })
-        kind.selectItem(at: AIProviderKind.allCases.firstIndex(of: s.kind) ?? 0)
-        let cmd = NSTextField(string: s.command); cmd.placeholderString = "claude -p"
-        let timeout = NSTextField(string: String(s.timeoutSeconds))
-        row("使い方", 60, kind); row("コマンド", 30, cmd); row("待つ秒数", 0, timeout)
-        a.accessoryView = box
+        a.informativeText = L10n.t("クラウドの鍵はこのアプリに保存しません。Claude Code / Codex は、インストール済みの CLI をそのまま使います(ログインは CLI 側です)。パスは空なら自動で探します。AI は、メニューから操作したときだけ呼ばれます。")
+        a.accessoryView = ctl.view
         a.addButton(withTitle: L10n.t("保存"))
         a.addButton(withTitle: L10n.t("キャンセル"))
         guard a.runModal() == .alertFirstButtonReturn else { return }
-        s.kind = AIProviderKind.allCases[max(0, kind.indexOfSelectedItem)]
-        s.command = cmd.stringValue.trimmingCharacters(in: .whitespaces)
-        s.timeoutSeconds = min(max(Int(timeout.stringValue) ?? 120, AISettings.timeoutRange.lowerBound), AISettings.timeoutRange.upperBound)
-        s.save()
+        ctl.currentSettings().save()
+    }
+
+}
+
+/// AI の設定ダイアログの部品と状態(仕様08)。種類ごとに欄の値(コマンド／
+/// CLI のパス)を持ち替え、接続テストの結果をその場に出すためにクラスにしている。
+@MainActor
+private final class AISettingsDialogController: NSObject {
+    private let base: AISettings
+    private var kind: AIProviderKind
+    private var slots: [AIProviderKind: String]
+    let view = NSView(frame: NSRect(x: 0, y: 0, width: 460, height: 168))
+    private let kindPop = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let fieldLabel = NSTextField(labelWithString: "")
+    private let field = NSTextField(string: "")
+    private let timeoutField = NSTextField(string: "")
+    private let testButton = NSButton(title: "", target: nil, action: nil)
+    private let testResult = NSTextField(labelWithString: "")
+
+    init(settings: AISettings) {
+        base = settings
+        kind = settings.kind
+        slots = [.none: "", .command: settings.command, .claudeCode: settings.claudeCodePath, .codex: settings.codexPath]
+        super.init()
+        func label(_ text: String, _ y: CGFloat) -> NSTextField {
+            let l = NSTextField(labelWithString: L10n.t(text))
+            l.frame = NSRect(x: 0, y: y + 4, width: 120, height: 20)
+            view.addSubview(l)
+            return l
+        }
+        _ = label("使い方", 138)
+        kindPop.addItems(withTitles: AIProviderKind.allCases.map { L10n.t($0.title) })
+        kindPop.selectItem(at: AIProviderKind.allCases.firstIndex(of: kind) ?? 0)
+        kindPop.frame = NSRect(x: 125, y: 138, width: 335, height: 26)
+        kindPop.target = self
+        kindPop.action = #selector(kindChanged)
+        view.addSubview(kindPop)
+        fieldLabel.frame = NSRect(x: 0, y: 112, width: 120, height: 20)
+        view.addSubview(fieldLabel)
+        field.stringValue = slots[kind] ?? ""
+        field.frame = NSRect(x: 125, y: 108, width: 335, height: 26)
+        view.addSubview(field)
+        _ = label("待つ秒数", 78)
+        timeoutField.stringValue = String(settings.timeoutSeconds)
+        timeoutField.frame = NSRect(x: 125, y: 78, width: 335, height: 26)
+        view.addSubview(timeoutField)
+        testButton.title = L10n.t("接続テスト")
+        testButton.bezelStyle = .rounded
+        testButton.frame = NSRect(x: 125, y: 44, width: 120, height: 26)
+        testButton.target = self
+        testButton.action = #selector(testTapped)
+        view.addSubview(testButton)
+        testResult.frame = NSRect(x: 125, y: 2, width: 335, height: 38)
+        testResult.font = .systemFont(ofSize: 11)
+        testResult.usesSingleLineMode = false
+        testResult.lineBreakMode = .byWordWrapping
+        view.addSubview(testResult)
+        refreshField()
+    }
+
+    @objc private func kindChanged() {
+        slots[kind] = field.stringValue
+        kind = AIProviderKind.allCases[max(0, kindPop.indexOfSelectedItem)]
+        field.stringValue = slots[kind] ?? ""
+        testResult.stringValue = ""
+        refreshField()
+    }
+
+    private func refreshField() {
+        switch kind {
+        case .none:
+            fieldLabel.stringValue = L10n.t("コマンド")
+            field.placeholderString = ""
+            field.isEnabled = false
+        case .command:
+            fieldLabel.stringValue = L10n.t("コマンド")
+            field.placeholderString = "claude -p"
+            field.isEnabled = true
+        case .claudeCode, .codex:
+            fieldLabel.stringValue = L10n.t("パス")
+            field.placeholderString = kind.tool!.resolvedPath(override: "") ?? L10n.t("見つかりません")
+            field.isEnabled = true
+        }
+    }
+
+    @objc private func testTapped() {
+        let s = currentSettings()
+        testButton.isEnabled = false
+        testResult.stringValue = L10n.t("テスト中…")
+        Task { @MainActor in
+            do {
+                let reply = try await s.testConnection()
+                testResult.stringValue = String(format: L10n.t("つながりました: %@"), reply)
+            } catch {
+                testResult.stringValue = (error as? AIError)?.errorDescription ?? error.localizedDescription
+            }
+            testButton.isEnabled = true
+        }
+    }
+
+    /// いま画面に出ている値で設定を組み立てる(保存時とテスト時で共通)。
+    func currentSettings() -> AISettings {
+        slots[kind] = field.stringValue
+        var s = base
+        s.kind = kind
+        s.command = slots[.command] ?? ""
+        s.claudeCodePath = slots[.claudeCode] ?? ""
+        s.codexPath = slots[.codex] ?? ""
+        s.timeoutSeconds = min(max(Int(timeoutField.stringValue) ?? 120, AISettings.timeoutRange.lowerBound), AISettings.timeoutRange.upperBound)
+        return s
     }
 }

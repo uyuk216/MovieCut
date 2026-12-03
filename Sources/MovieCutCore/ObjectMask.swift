@@ -64,12 +64,15 @@ public struct ObjectMask: Codable, Equatable, Sendable {
     public var feather: Double
     /// true で外を残し、中を透明にする。
     public var invert: Bool
+    /// true で「領域を除去(周囲で埋める)」。対象の領域を `Inpainting` で周囲の絵から埋め、透明にはしない。
+    /// 除去のときは `invert` を使わない(対象そのものを埋める)。
+    public var removal: Bool
     /// サンプル列(時刻順)。
     public var samples: [ObjectMaskSample]
 
     public init(sourceClipId: String, seedTime: Double = 0, seedRect: TrackRect,
                 seedMask: String? = nil, feather: Double = 0, invert: Bool = false,
-                samples: [ObjectMaskSample] = []) {
+                samples: [ObjectMaskSample] = [], removal: Bool = false) {
         self.sourceClipId = sourceClipId
         self.seedTime = seedTime.isFinite ? max(0, seedTime) : 0
         self.seedRect = seedRect
@@ -77,12 +80,34 @@ public struct ObjectMask: Codable, Equatable, Sendable {
         self.feather = ClipMask.clampUnit(feather)
         self.invert = invert
         self.samples = samples
+        self.removal = removal
     }
 
     /// 検出の無い区間をまたいで補間してよい最大の間隔(秒)。`ObjectTrack.maxGap` と同じ。
     public static let maxGap = ObjectTrack.maxGap
 
     public var hasValidSamples: Bool { samples.contains { $0.rect?.isValid == true } }
+
+    /// 分割(全体精査 領域10 B1): 左は cut までのサンプル(境界を含む)、右は cut 以降を -cut して持つ。
+    /// サンプルが残らない側は nil(マスク無し)。種の時刻は右では -cut(0 未満にはしない。型の約束どおり)。
+    public func split(at cut: Double) -> (left: ObjectMask?, right: ObjectMask?) {
+        var l = self
+        l.samples = samples.filter { $0.t <= cut }
+        var r = self
+        r.samples = samples.filter { $0.t >= cut }.map { ObjectMaskSample(t: $0.t - cut, rect: $0.rect, mask: $0.mask) }
+        r.seedTime = max(0, seedTime - cut)
+        return (l.samples.isEmpty ? nil : l, r.samples.isEmpty ? nil : r)
+    }
+
+    /// 頭トリム(頭が d 進む): サンプルを -d する。新しい頭より前になるサンプルは落とす
+    /// (`normalized` が t < 0 を落とす約束と揃える。キーフレームの Animation.shifted と違い、
+    /// この型は負の時刻を持たない)。d が負(頭を前へ延ばす)なら全サンプルが残る。
+    public func shiftedByHead(_ d: Double) -> ObjectMask {
+        var o = self
+        o.samples = samples.map { ObjectMaskSample(t: $0.t - d, rect: $0.rect, mask: $0.mask) }.filter { $0.t >= 0 }
+        o.seedTime = max(0, seedTime - d)
+        return o
+    }
 
     /// 時刻・値の整え(読み込み時)。
     public var normalized: ObjectMask {
@@ -92,7 +117,7 @@ public struct ObjectMask: Codable, Equatable, Sendable {
         o.feather = ClipMask.clampUnit(feather)
         if let s = o.seedMask, s.isEmpty { o.seedMask = nil }
         o.samples = samples.filter { $0.t.isFinite && $0.t >= 0 }
-            .map { ObjectMaskSample(t: $0.t, rect: $0.rect?.normalized, mask: ($0.mask?.isEmpty == true) ? nil : $0.mask) }
+            .map { ObjectMaskSample(t: $0.t, rect: $0.rect.flatMap { $0.isValid ? $0.normalized : nil }, mask: ($0.mask?.isEmpty == true) ? nil : $0.mask) }
             .sorted { $0.t < $1.t }
         return o
     }
@@ -137,10 +162,10 @@ public struct ObjectMask: Codable, Equatable, Sendable {
 
     // MARK: ファイル形式(ClipMask と同じ作法)
 
-    enum CodingKeys: String, CodingKey { case sourceClipId, seedTime, seedRect, seedMask, feather, invert, samples }
+    enum CodingKeys: String, CodingKey { case sourceClipId, seedTime, seedRect, seedMask, feather, invert, samples, removal }
     /// 知らないキー(新しい版が書いた項目)。そのまま書き戻す。
     public var extra: [String: JSONValue] = [:]
-    static let knownKeys: Set<String> = ["sourceClipId", "seedTime", "seedRect", "seedMask", "feather", "invert", "samples"]
+    static let knownKeys: Set<String> = ["sourceClipId", "seedTime", "seedRect", "seedMask", "feather", "invert", "samples", "removal"]
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -151,6 +176,7 @@ public struct ObjectMask: Codable, Equatable, Sendable {
         feather = (try? c.decodeIfPresent(Double.self, forKey: .feather)) ?? 0
         invert = (try? c.decodeIfPresent(Bool.self, forKey: .invert)) ?? false
         samples = (try? c.decodeIfPresent([ObjectMaskSample].self, forKey: .samples)) ?? []
+        removal = (try? c.decodeIfPresent(Bool.self, forKey: .removal)) ?? false
         // init の整え(範囲外の値の丸め)を効かせる
         let fixed = ObjectMask(sourceClipId: sourceClipId, seedTime: seedTime, seedRect: seedRect,
                                seedMask: seedMask, feather: feather, invert: invert, samples: samples)
@@ -168,6 +194,7 @@ public struct ObjectMask: Codable, Equatable, Sendable {
         if feather > 0 { try c.encode(feather, forKey: AnyKey("feather")) }
         if invert { try c.encode(true, forKey: AnyKey("invert")) }
         try c.encode(samples, forKey: AnyKey("samples"))
+        if removal { try c.encode(true, forKey: AnyKey("removal")) }
     }
 }
 
@@ -183,11 +210,17 @@ public enum ObjectMaskPropagation {
     /// 追跡結果と種マスクからオブジェクトマスクを作る。有効なサンプルが無ければ nil。
     public static func build(sourceClipId: String, seedTime: Double, seedRect: TrackRect,
                              seedMaskBase64: String?, track: ObjectTrack,
-                             feather: Double = 0, invert: Bool = false) -> ObjectMask? {
+                             feather: Double = 0, invert: Bool = false, removal: Bool = false) -> ObjectMask? {
         guard track.hasValidSamples else { return nil }
         return ObjectMask(sourceClipId: sourceClipId, seedTime: seedTime, seedRect: seedRect,
                           seedMask: seedMaskBase64, feather: feather, invert: invert,
-                          samples: samples(from: track)).normalized
+                          samples: samples(from: track), removal: removal).normalized
+    }
+
+    /// 作り直し(再作成)で前のマスクから引き継ぐ項目。`invertOverride` があれば反転だけそれで上書きする。
+    public static func options(inheriting previous: ObjectMask?, invertOverride: Bool?)
+        -> (feather: Double, invert: Bool, removal: Bool) {
+        (previous?.feather ?? 0, invertOverride ?? previous?.invert ?? false, previous?.removal ?? false)
     }
 
     /// 2 矩形の重なり面積(正規化座標)。重ならなければ 0。
@@ -277,19 +310,16 @@ public enum ObjectMaskImage {
         return ctx.makeImage() ?? image
     }
 
-    /// マスク画像(白 = 前景)の白い画素の外接矩形(画像に対する割合・左上原点)。
+    /// マスク画像(白 = 前景)の白い画素の外接矩形(画像に対する割合・左上原点)。表示どおりの向きで測る。
     /// 閾値以上の画素が無ければ nil。グレースケールへ描き直して走査する。
-    public static func boundingRect(ofMask image: CGImage, threshold: UInt8 = 127) -> TrackRect? {
+    /// (旧 `boundingRect(ofMask:)` は上下反転して読むため上下逆の矩形を返していた。呼び出しが無くなったので削除した)
+    public static func boundingRectUpright(ofMask image: CGImage, threshold: UInt8 = 127) -> TrackRect? {
         let w = image.width, h = image.height
         guard w > 0, h > 0 else { return nil }
         var px = [UInt8](repeating: 0, count: w * h)
         guard let ctx = CGContext(data: &px, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w,
-                                  space: CGColorSpaceCreateDeviceGray(),
-                                  bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return nil }
-        // バッファの 1 行目が画像の上端になるよう上下を反転して描く
-        ctx.translateBy(x: 0, y: CGFloat(h))
-        ctx.scaleBy(x: 1, y: -1)
-        ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+                                  space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return nil }
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))   // 1 行目 = 画像の上端
         var minX = w, minY = h, maxX = -1, maxY = -1
         for y in 0..<h {
             let row = y * w
@@ -335,7 +365,8 @@ public enum ObjectMaskRenderer {
 
     /// キャンバス(左下原点の CI 座標)いっぱいの、白(残す)と黒(消す)のマスク。
     /// 時刻 t で対象が見つからなければ nil(呼び出し側は何もしない)。
-    public static func canvasImage(_ om: ObjectMask, at t: Double, width W: Double, height H: Double) -> CIImage? {
+    /// `ignoreInvert` は除去モード用(対象そのものの領域を得る)。
+    public static func canvasImage(_ om: ObjectMask, at t: Double, width W: Double, height H: Double, ignoreInvert: Bool = false) -> CIImage? {
         guard let rect = om.rect(at: t) else { return nil }
         let canvas = CGRect(x: 0, y: 0, width: W, height: H)
         let rx = rect.x * W, ry = H - (rect.y + rect.h) * H   // 左下原点の矩形の左下
@@ -358,15 +389,25 @@ public enum ObjectMaskRenderer {
         let sigma = om.feather * min(rw, rh) * 0.25
         if sigma > 0.01 { shape = shape.applyingGaussianBlur(sigma: sigma) }
         var out = shape.composited(over: CIImage(color: .black).cropped(to: canvas)).cropped(to: canvas)
-        if om.invert { out = out.applyingFilter("CIColorInvert") }
+        if om.invert && !ignoreInvert { out = out.applyingFilter("CIColorInvert") }
         return out
     }
+
+    /// 除去モードの埋めの作業解像度の上限(`Inpainting.workingMaxSide`)。
+    public static let defaultInpaintMaxSide = Inpainting.workingMaxSide
 
     /// `ShapeMask.apply` と同じ作法で、オブジェクトマスクを画素へかける。
     /// 時刻 t で対象が無ければ画像をそのまま返す。
     public static func apply(_ img: CIImage, objectMask om: ObjectMask, at t: Double,
                              canvasWidth W: Double, canvasHeight H: Double,
-                             originX: Double, originY: Double) -> CIImage {
+                             originX: Double, originY: Double, inpaintMaxSide: Int? = defaultInpaintMaxSide) -> CIImage {
+        if om.removal {
+            // 除去: 対象の領域を周囲の絵で埋める(透明にはしない)。見つからない時刻は何もしない
+            guard let region = canvasImage(om, at: t, width: W, height: H, ignoreInvert: true) else { return img }
+            let ext = img.extent
+            let local = region.transformed(by: CGAffineTransform(translationX: -originX, y: -(H - originY - ext.height)))
+            return Inpainting.apply(img, holeMask: local.cropped(to: ext), maxSide: inpaintMaxSide)
+        }
         guard let canvasMask = canvasImage(om, at: t, width: W, height: H) else { return img }
         let ext = img.extent
         let local = canvasMask.transformed(by: CGAffineTransform(translationX: -originX, y: -(H - originY - ext.height)))

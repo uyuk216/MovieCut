@@ -103,6 +103,12 @@ public enum PrprojImporter {
 
     // MARK: 入口
 
+    /// tick の差(あふれる細工入力でも落ちない。はみ出しは端に寄せ、範囲は出口の sanitizeLoaded が収める)
+    static func tickDiff(_ a: Int64, _ b: Int64) -> Int64 {
+        let r = a.subtractingReportingOverflow(b)
+        return r.overflow ? (a >= 0 ? Int64.max : Int64.min) : r.partialValue
+    }
+
     /// .prproj のデータ(gzip 圧縮または素の XML)をプロジェクトへ変換する。
     public static func parse(data: Data) throws -> Output {
         guard !data.isEmpty else { throw ImportError.emptyFile }
@@ -211,7 +217,12 @@ public enum PrprojImporter {
         var byID: [String: Node] = [:]
         var byUID: [String: Node] = [:]
         var notedWindowsPath = false
-        var notedClipMarkers = false
+        /// クリップマーカーをタイムライン時刻へ直したもの(convertSequence で project.markers へ合流)。
+        var clipMarkers: [Marker] = []
+        /// 入れ子変換中のシーケンス UID(循環検出用)。
+        var sequenceStack: [String] = []
+        /// 入れ子(複合クリップ)として取り込んだシーケンスの UID。
+        var nestedSequenceUIDs: Set<String> = []
 
         init(root: Node) {
             self.root = root
@@ -241,7 +252,9 @@ public enum PrprojImporter {
         func ticks(_ node: Node?, _ name: String) -> Int64? {
             guard let s = node?.str(name) else { return nil }
             if let v = Int64(s) { return v }
-            return Double(s).map { Int64($0) }
+            return Double(s).flatMap { d in
+                (d.isFinite && abs(d) < 9.223372036854776e18) ? Int64(d) : nil
+            }
         }
 
         /// Index 属性順に並べたリスト要素の子(参照解決済み)。
@@ -275,13 +288,18 @@ public enum PrprojImporter {
                 primaryIndex = i
                 break
             }
+            let project = convertSequence(sequences[primaryIndex])
+            // 入れ子として複合クリップに取り込んだシーケンスは「読み込んでいない」に数えない。
             for (i, seq) in sequences.enumerated() where i != primaryIndex {
+                if let uid = seq.attributes["ObjectUID"], nestedSequenceUIDs.contains(uid) { continue }
                 report.unsupported.append(Unsupported(
                     element: "Sequence", label: seq.str("Name") ?? "シーケンス \(i + 1)",
                     reason: "MovieCut のプロジェクトは 1 本のタイムラインのため、主シーケンス以外は読み込んでいません"))
             }
-            let project = convertSequence(sequences[primaryIndex])
-            return Output(project: project, report: report)
+            var p = project
+            try p.sanitizeLoaded()
+            p.fps = FrameRate.clamp(p.fps)
+            return Output(project: p, report: report)
         }
 
         /// シーケンスのクリップ総数(主シーケンス選び用。大まかに数える)。
@@ -331,8 +349,11 @@ public enum PrprojImporter {
             if let rectText = text(videoGroup, "FrameRect") {
                 let parts = rectText.split(separator: ",").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }
                 if parts.count == 4, parts[2] > parts[0], parts[3] > parts[1] {
-                    project.width = parts[2] - parts[0]
-                    project.height = parts[3] - parts[1]
+                    // 差が Int の範囲を超える細工入力でも落ちないように(上限は出口の sanitizeLoaded が収める)
+                    let w = parts[2].subtractingReportingOverflow(parts[0])
+                    let h = parts[3].subtractingReportingOverflow(parts[1])
+                    project.width = w.overflow ? Int.max : w.partialValue
+                    project.height = h.overflow ? Int.max : h.partialValue
                 } else {
                     report.notes.append("シーケンスの画面サイズが読めないため 1920×1080 として読み込みました")
                     project.width = 1920; project.height = 1080
@@ -346,48 +367,87 @@ public enum PrprojImporter {
                 report.notes.append("シーケンスの開始タイムコードは取り込めないため、タイムラインは 0 秒から始まります")
             }
 
-            var tracks: [Track] = []
+            sequenceStack.append(seq.attributes["ObjectUID"] ?? "")
             var pool: [String] = []
-            if let videoGroup {
-                for (i, trackNode) in trackNodes(of: videoGroup).enumerated() {
-                    tracks.append(convertTrack(trackNode, isAudio: false, index: i, pool: &pool))
-                }
+            let (builtTracks, captionCount) = convertTracks(of: seq, pool: &pool, depth: 0)
+            sequenceStack.removeLast()
+            if captionCount > 0 {
+                report.unsupported.append(Unsupported(
+                    element: "CaptionDataClipTrack", label: "字幕トラック",
+                    reason: "字幕(キャプション)トラックは読み込んでいません(\(captionCount) 件)"))
             }
-            if let audioGroup {
-                for (i, trackNode) in trackNodes(of: audioGroup).enumerated() {
-                    tracks.append(convertTrack(trackNode, isAudio: true, index: i, pool: &pool))
-                }
-            }
-            if let dataGroup {
-                var captionCount = 0
-                for trackNode in trackNodes(of: dataGroup) {
-                    captionCount += listEntries(trackNode.first("ClipTrack")?.first("ClipItems")?.first("TrackItems")).count
-                }
-                if captionCount > 0 {
-                    report.unsupported.append(Unsupported(
-                        element: "CaptionDataClipTrack", label: "字幕トラック",
-                        reason: "字幕(キャプション)トラックは読み込んでいません(\(captionCount) 件)"))
-                }
-            }
+            var tracks = builtTracks
             if tracks.isEmpty {
                 report.notes.append("トラックがありませんでした")
                 tracks = Track.defaultLayers()
             }
             project.tracks = tracks
             project.mediaPool = pool
-            project.markers = convertMarkers(seq)
+            project.markers = (convertMarkers(seq) + clipMarkers).sorted { $0.time < $1.time }
             if let name = seq.str("Name") {
                 report.notes.append("シーケンス「\(name)」を読み込みました")
             }
             return project
         }
 
+        /// シーケンスのトラック群を変換する(主シーケンスと入れ子で共用)。
+        /// 字幕トラックは変換せず、件数だけ数えて返す。
+        mutating func convertTracks(of seq: Node, pool: inout [String], depth: Int) -> (tracks: [Track], captionCount: Int) {
+            let groups = trackGroups(seq)
+            var tracks: [Track] = []
+            if let videoGroup = groups.first(where: { $0.kind == "VideoTrackGroup" })?.node {
+                for (i, trackNode) in trackNodes(of: videoGroup).enumerated() {
+                    tracks.append(convertTrack(trackNode, isAudio: false, index: i, pool: &pool, depth: depth))
+                }
+            }
+            if let audioGroup = groups.first(where: { $0.kind == "AudioTrackGroup" })?.node {
+                for (i, trackNode) in trackNodes(of: audioGroup).enumerated() {
+                    tracks.append(convertTrack(trackNode, isAudio: true, index: i, pool: &pool, depth: depth))
+                }
+            }
+            var captionCount = 0
+            if let dataGroup = groups.first(where: { $0.kind == "DataTrackGroup" })?.node {
+                for trackNode in trackNodes(of: dataGroup) {
+                    captionCount += listEntries(trackNode.first("ClipTrack")?.first("ClipItems")?.first("TrackItems")).count
+                }
+            }
+            return (tracks, captionCount)
+        }
+
+        /// 入れ子シーケンスを複合クリップの中身(トラック列)へ変換する。
+        /// 循環・深さ(8段)・空のシーケンスは理由を残して nil。
+        mutating func convertNestedTracks(seq: Node, label: String, pool: inout [String], depth: Int) -> [Track]? {
+            let uid = seq.attributes["ObjectUID"] ?? ""
+            if depth >= 8 || sequenceStack.contains(uid) {
+                report.unsupported.append(Unsupported(
+                    element: "SequenceSource", label: label,
+                    reason: "入れ子が循環しているか深すぎるため読み込んでいません"))
+                return nil
+            }
+            sequenceStack.append(uid)
+            nestedSequenceUIDs.insert(uid)
+            let (tracks, captionCount) = convertTracks(of: seq, pool: &pool, depth: depth + 1)
+            sequenceStack.removeLast()
+            if captionCount > 0 {
+                report.unsupported.append(Unsupported(
+                    element: "CaptionDataClipTrack", label: "字幕トラック",
+                    reason: "字幕(キャプション)トラックは読み込んでいません(\(captionCount) 件)"))
+            }
+            if tracks.allSatisfy({ $0.clips.isEmpty }) {
+                report.unsupported.append(Unsupported(
+                    element: "SequenceSource", label: label,
+                    reason: "入れ子先のシーケンスにクリップが無いため読み込んでいません"))
+                return nil
+            }
+            return tracks
+        }
+
         // MARK: マーカー
 
-        /// シーケンスのマーカー(MarkerOwner/Markers の各 Marker の DVAMarker JSON)。
-        mutating func convertMarkers(_ seq: Node) -> [Marker] {
-            guard let markersNode = seq.first("MarkerOwner")?.first("Markers") else { return [] }
-            var out: [Marker] = []
+        /// MarkerOwner/Markers の各 Marker の DVAMarker JSON を (開始 tick, 名前) に読む共通処理。
+        mutating func parseMarkerEntries(_ owner: Node?) -> [(ticks: Int64, name: String)] {
+            guard let markersNode = owner?.first("Markers") else { return [] }
+            var out: [(ticks: Int64, name: String)] = []
             for entry in markersNode.children {
                 let markerNode = deref(entry.first("Second")) ?? deref(entry)
                 guard let jsonText = markerNode?.str("DVAMarker"),
@@ -415,14 +475,44 @@ public enum PrprojImporter {
                 if let type = d["mType"] as? String, type != "Comment" {
                     report.notes.append("マーカーの種類「\(type)」は MovieCut では通常のマーカーとして読み込みました")
                 }
-                out.append(Marker(time: seconds(startTicks), name: name))
+                out.append((ticks: startTicks, name: name))
             }
-            return out.sorted { $0.time < $1.time }
+            return out
+        }
+
+        /// シーケンスのマーカー(MarkerOwner/Markers の各 Marker の DVAMarker JSON)。
+        mutating func convertMarkers(_ seq: Node) -> [Marker] {
+            parseMarkerEntries(seq.first("MarkerOwner"))
+                .map { Marker(time: seconds($0.ticks), name: $0.name) }
+                .sorted { $0.time < $1.time }
+        }
+
+        /// クリップのマーカー。DVAMarker の時刻は素材の時間軸(InPoint と同じ tick 系)なので、
+        /// 使用範囲の内側にあるものだけを、速度と向きを反映してタイムライン時刻へ直す。
+        mutating func convertClipMarkers(owner: Node?, clip: Clip, inTicks: Int64, speed: Double) {
+            let entries = parseMarkerEntries(owner).map { (time: seconds($0.ticks), name: $0.name) }
+            placeClipMarkers(entries, clip: clip, inSeconds: seconds(inTicks), speed: speed)
+        }
+
+        /// 素材(または入れ子)の時間軸の時刻 `time` を、クリップの使用範囲 [in, out) の内側だけタイムラインへ写す。
+        /// out は含めない(OutPoint はクリップの終わりの次のコマ。隣のクリップの頭と二重にならないように)。
+        /// `speed` は負なら逆再生。同じ時刻・名前のマーカーは 1 つにまとめる(映像と音声の両方から同じ素材を指す場合など)。
+        mutating func placeClipMarkers(_ entries: [(time: Double, name: String)], clip: Clip, inSeconds: Double, speed: Double) {
+            let eff = speed == 0 ? 1 : speed
+            let scale = abs(eff)
+            for entry in entries {
+                let rel = entry.time - inSeconds
+                guard rel >= 0, rel < clip.duration * scale - 1e-9 else { continue }
+                let offset = rel / scale
+                let time = eff < 0 ? clip.start + (clip.duration - offset) : clip.start + offset
+                if clipMarkers.contains(where: { abs($0.time - time) < 1e-6 && $0.name == entry.name }) { continue }
+                clipMarkers.append(Marker(time: time, name: entry.name))
+            }
         }
 
         // MARK: トラック
 
-        mutating func convertTrack(_ trackNode: Node, isAudio: Bool, index: Int, pool: inout [String]) -> Track {
+        mutating func convertTrack(_ trackNode: Node, isAudio: Bool, index: Int, pool: inout [String], depth: Int) -> Track {
             var track = Track(name: isAudio ? "A\(index + 1)" : "V\(index + 1)")
             let clipTrack = trackNode.first("ClipTrack")
             let meta = clipTrack?.first("Track")
@@ -440,7 +530,7 @@ public enum PrprojImporter {
             }
             var clips: [Clip] = []
             for item in listEntries(clipTrack?.first("ClipItems")?.first("TrackItems")) {
-                if let clip = convertClipItem(item, isAudio: isAudio, pool: &pool) {
+                if let clip = convertClipItem(item, isAudio: isAudio, pool: &pool, depth: depth) {
                     clips.append(clip)
                 }
             }
@@ -450,7 +540,7 @@ public enum PrprojImporter {
 
         // MARK: クリップ
 
-        mutating func convertClipItem(_ item: Node, isAudio: Bool, pool: inout [String]) -> Clip? {
+        mutating func convertClipItem(_ item: Node, isAudio: Bool, pool: inout [String], depth: Int) -> Clip? {
             let cti = item.first("ClipTrackItem") ?? item
             let sub = ref(cti, "SubClip")
             let label = sub?.str("Name") ?? "クリップ"
@@ -479,7 +569,7 @@ public enum PrprojImporter {
 
             var clip = Clip()
             clip.start = seconds(startTicks)
-            clip.duration = seconds(endTicks - startTicks)
+            clip.duration = seconds(tickDiff(endTicks, startTicks))
             if text(cti, "IsMuted") == "true" { clip.disabled = true }
 
             // 調整レイヤー(素材を持たない特殊な MasterClip)。
@@ -497,10 +587,40 @@ public enum PrprojImporter {
                 return clip
             }
             if source.name.hasSuffix("SequenceSource") {
-                report.unsupported.append(Unsupported(
-                    element: "SequenceSource", label: label,
-                    reason: "入れ子(ネスト)になったシーケンスは読み込んでいません"))
-                return nil
+                // 入れ子シーケンスは複合クリップとして取り込む。
+                // 中身のクリップのマーカーは入れ子の時間軸で集まるので、いったん分けておいて後で写す。
+                let outerMarkers = clipMarkers
+                clipMarkers = []
+                let nestedSeq = ref(source.first("SequenceSource"), "Sequence")
+                let converted = nestedSeq.flatMap { convertNestedTracks(seq: $0, label: label, pool: &pool, depth: depth) }
+                let innerMarkers = clipMarkers
+                clipMarkers = outerMarkers
+                guard let nestedSeq, let nested = converted else {
+                    if !report.unsupported.contains(where: { $0.element == "SequenceSource" && $0.label == label }) {
+                        report.unsupported.append(Unsupported(
+                            element: "SequenceSource", label: label,
+                            reason: "入れ子先のシーケンスが見つからなかったため読み込んでいません"))
+                    }
+                    return nil
+                }
+                clip.type = .compound
+                clip.tracks = nested
+                // InPoint は入れ子の時間軸での使用開始。複合クリップの offset(中身の窓の頭)がそのまま対応する。
+                let inTicks = ticks(clipBody, "InPoint") ?? 0
+                clip.offset = seconds(max(0, inTicks))
+                // 複合クリップは速度・逆再生を持たない(描画・音声とも等速の窓)。
+                let speed = clipBody?.first("PlaybackSpeed").flatMap { Double($0.text.trimmingCharacters(in: .whitespacesAndNewlines)) } ?? 1
+                if speed != 1, speed != 0 {
+                    report.unsupported.append(Unsupported(
+                        element: "PlaybackSpeed", label: label,
+                        reason: "入れ子クリップの速度(\(speed) 倍)は MovieCut の複合クリップで扱えないため、等速として読み込みました"))
+                }
+                let nestedMarkerTimes = parseMarkerEntries(nestedSeq.first("MarkerOwner")).map { (time: seconds($0.ticks), name: $0.name) }
+                    + innerMarkers.map { (time: $0.time, name: $0.name) }
+                placeClipMarkers(nestedMarkerTimes, clip: clip, inSeconds: clip.offset, speed: 1)
+                applyComponents(cti, to: &clip, label: label)
+                report.convertedCounts[clip.type.rawValue, default: 0] += 1
+                return clip
             }
             guard source.name.hasSuffix("MediaSource") else {
                 report.unsupported.append(Unsupported(
@@ -519,10 +639,20 @@ public enum PrprojImporter {
             let title = media.str("Title") ?? label
             var src = media.str("FilePath") ?? media.str("ActualMediaFilePath")
             if let s = src, !s.contains("/"), !s.contains("\\"), Int64(s) != nil {
-                report.unsupported.append(Unsupported(
-                    element: "Media", label: title,
-                    reason: "実ファイルを持たない生成素材のため読み込んでいません"))
-                return nil
+                // 生成素材は実ファイルを持たない。タイムラインから落とさず、全画面の
+                // 図形クリップとして取り込む。色は Media の Color(64bit
+                // 0xAA00RR00GG00BB00)があれば使い、特定できなければ黒で理由を残す。
+                clip.type = .shape
+                clip.x = 0.5; clip.y = 0.5; clip.w = 1; clip.h = 1
+                if let hex = Self.matteColorHex(media: media, stream: ref(media, "VideoStream")) {
+                    clip.figure = Figure(kind: "rect", fill: hex, stroke: Figure.noneColor, strokeWidth: 0).normalized
+                    report.notes.append("生成素材「\(title)」は単色(\(hex))の図形として読み込みました")
+                } else {
+                    clip.figure = Figure(kind: "rect", fill: "#000000", stroke: Figure.noneColor, strokeWidth: 0).normalized
+                    report.notes.append("生成素材「\(title)」は色を特定できなかったため、黒の図形として読み込みました")
+                }
+                report.convertedCounts[clip.type.rawValue, default: 0] += 1
+                return clip
             }
             if src == nil, let rel = media.str("RelativePath") {
                 src = rel
@@ -562,7 +692,7 @@ public enum PrprojImporter {
                 if inTicks < mediaStart {
                     report.notes.append("クリップ「\(label)」の開始点が素材の開始タイムコードより前のため、使用開始を 0 秒として読み込みました")
                 }
-                clip.offset = seconds(max(0, inTicks - mediaStart))
+                clip.offset = seconds(max(0, tickDiff(inTicks, mediaStart)))
             }
             let speed = clipBody?.first("PlaybackSpeed").flatMap { Double($0.text.trimmingCharacters(in: .whitespacesAndNewlines)) } ?? 1
             if clipBody?.first("TimeRemapping") != nil {
@@ -579,9 +709,12 @@ public enum PrprojImporter {
                 clip.speed = s == 1 ? nil : s
                 if speed < 0 { clip.reverse = true }
             }
-            if clipBody?.first("MarkerOwner") != nil, !notedClipMarkers {
-                notedClipMarkers = true
-                report.notes.append("クリップに付けられたマーカーは読み込んでいません(シーケンスのマーカーだけを読み込みます)")
+            // クリップのマーカー(MasterClip / Clip 本体 / その内側の MarkerOwner)。
+            // 静止画は素材の時間軸を持たないため対象外。
+            if !isStill, let owner = master?.first("MarkerOwner") ?? vc?.first("MarkerOwner") ?? clipBody?.first("MarkerOwner") {
+                // 速度は範囲に収めた後の値(タイムライン上の実際の長さと揃える)。
+                let placed = (clip.speed ?? 1) * (clip.reverse == true ? -1 : 1)
+                convertClipMarkers(owner: owner, clip: clip, inTicks: inTicks, speed: placed)
             }
 
             // 種別。
@@ -611,6 +744,75 @@ public enum PrprojImporter {
                 return (cv.split(separator: ",", omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespaces) }, animated)
             }
             return ([], animated)
+        }
+
+        /// Premiere のブレンドモードのメニュー位置(ParameterID 3)をスクリプト値(ParameterID 2)へ直す。
+        /// 2・8・14・22・27 はメニューの区切りで値が無い。値表は fileformats.org の prproj 形式ノートによる。
+        static func blendScriptingValue(menuPosition: Int) -> Int? {
+            switch menuPosition {
+            case 0: return 18; case 1: return 6; case 3: return 3; case 4: return 17
+            case 5: return 1; case 6: return 13; case 7: return 4; case 9: return 11
+            case 10: return 22; case 11: return 2; case 12: return 14; case 13: return 12
+            case 15: return 19; case 16: return 23; case 17: return 8; case 18: return 24
+            case 19: return 15; case 20: return 20; case 21: return 9; case 23: return 5
+            case 24: return 7; case 25: return 25; case 26: return 26; case 28: return 10
+            case 29: return 21; case 30: return 0; case 31: return 16
+            default: return nil
+            }
+        }
+
+        /// Premiere のブレンドモード(スクリプト値)に対応する MovieCut のモード。
+        /// Normal(18)と、対応モードが無いものは nil。
+        static func clipBlendMode(scriptingValue: Int) -> ClipBlendMode? {
+            switch scriptingValue {
+            case 0: return .color
+            case 1: return .colorBurn
+            case 2: return .colorDodge
+            case 3: return .darken
+            case 5: return .difference
+            case 7: return .exclusion
+            case 8: return .hardLight
+            case 10: return .hue
+            case 11: return .lighten
+            case 14: return .plusLighter
+            case 16: return .luminosity
+            case 17: return .multiply
+            case 19: return .overlay
+            case 21: return .saturation
+            case 22: return .screen
+            case 23: return .softLight
+            case 25: return .subtract
+            default: return nil
+            }
+        }
+
+        /// Premiere のブレンドモード(スクリプト値)の英語名(レポート用)。
+        static func blendModeName(scriptingValue: Int) -> String {
+            switch scriptingValue {
+            case 0: return "Color"; case 1: return "Color Burn"; case 2: return "Color Dodge"
+            case 3: return "Darken"; case 4: return "Darker Color"; case 5: return "Difference"
+            case 6: return "Dissolve"; case 7: return "Exclusion"; case 8: return "Hard Light"
+            case 9: return "Hard Mix"; case 10: return "Hue"; case 11: return "Lighten"
+            case 12: return "Lighter Color"; case 13: return "Linear Burn"; case 14: return "Linear Dodge (Add)"
+            case 15: return "Linear Light"; case 16: return "Luminosity"; case 17: return "Multiply"
+            case 18: return "Normal"; case 19: return "Overlay"; case 20: return "Pin Light"
+            case 21: return "Saturation"; case 22: return "Screen"; case 23: return "Soft Light"
+            case 24: return "Vivid Light"; case 25: return "Subtract"; case 26: return "Divide"
+            default: return "値 \(scriptingValue)"
+            }
+        }
+
+        /// 生成素材の色。Media か映像ストリームの Color(64bit 整数 0xAA00RR00GG00BB00、
+        /// 各チャンネルは16bit ワードの上位バイト)を読んで #rrggbb にする。無ければ nil。
+        static func matteColorHex(media: Node, stream: Node?) -> String? {
+            for text in [media.str("Color"), stream?.str("Color")] {
+                // 不透明(アルファ 0xFF)だと符号付き 64bit では負の数になるので、両方の書き方を受ける。
+                guard let t = text?.trimmingCharacters(in: .whitespaces),
+                      let v = UInt64(t) ?? Int64(t).map({ UInt64(bitPattern: $0) }) else { continue }
+                let r = (v >> 40) & 0xff, g = (v >> 24) & 0xff, b = (v >> 8) & 0xff
+                return String(format: "#%02x%02x%02x", r, g, b)
+            }
+            return nil
         }
 
         func paramFloat(_ param: Node) -> (value: Double, animated: Bool)? {
@@ -692,12 +894,27 @@ public enum PrprojImporter {
                         if o != 1 { clip.opacity = o }
                         noteAnimated("不透明度", v.animated)
                     }
-                    for p in params where (p.str("Name") ?? "").lowercased() == "blend mode" {
-                        let (fields, _) = paramStaticFields(p)
-                        if let first = fields.first, let mode = Int(first), mode != 18 {
+                    // ブレンドモード: 同名パラメータが2つあり、ParameterID 2 がスクリプト値(0〜27)、
+                    // ParameterID 3 がメニュー位置(0〜31)。スクリプト値を優先する。
+                    // 値表は公開された形式資料(fileformats.org の prproj 形式ノート)による。
+                    let blendParams = params.filter { ($0.str("Name") ?? "").lowercased() == "blend mode" }
+                    let blendParam = blendParams.first { ticks($0, "ParameterID") == 2 }
+                        ?? blendParams.first { ticks($0, "ParameterID") == 3 }
+                        ?? blendParams.first
+                    if let p = blendParam, let first = paramStaticFields(p).fields.first, let raw = Int(first) {
+                        let scripting = ticks(p, "ParameterID") == 3 ? Self.blendScriptingValue(menuPosition: raw) : raw
+                        if let scripting {
+                            if let mode = Self.clipBlendMode(scriptingValue: scripting) {
+                                clip.blendMode = mode
+                            } else if scripting != 18 {
+                                report.unsupported.append(Unsupported(
+                                    element: "VideoComponentParam", label: label,
+                                    reason: "ブレンドモード「\(Self.blendModeName(scriptingValue: scripting))」は MovieCut に対応するモードが無いため、通常として読み込みました"))
+                            }
+                        } else {
                             report.unsupported.append(Unsupported(
                                 element: "VideoComponentParam", label: label,
-                                reason: "ブレンドモード(値 \(mode))は読み込んでいません"))
+                                reason: "ブレンドモード(値 \(raw))は読み込んでいません"))
                         }
                     }
                 case _ where matchName.hasPrefix("Internal Volume"):

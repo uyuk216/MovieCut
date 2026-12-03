@@ -152,6 +152,20 @@ public struct VoicevoxFamilyPluginClient {
         return phrases
     }
 
+    /// POST /mora_pitch → 核位置どおりに音高を計算し直したアクセント句(第6波)。
+    /// /synthesis は渡したモーラの音高をそのまま使うので、核位置(accent)を変えただけでは音が変わらない
+    /// (VOICEVOX 実エンジンで確認。互換エンジンは未確認)。核を変えたら、これで音高を作り直す。
+    public func moraPitch(accentPhrases: [VoicevoxAccentPhrase], speaker: Int) async throws -> [VoicevoxAccentPhrase] {
+        var req = URLRequest(url: try url("/mora_pitch?speaker=\(speaker)"))
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSONSerialization.data(withJSONObject: VoicevoxAccent.jsonObject(from: accentPhrases))
+        let data = try await send(req, "mora_pitch")
+        guard let raw = try? JSONSerialization.jsonObject(with: data),
+              let phrases = VoicevoxAccent.phrases(fromJSONObject: raw) else { throw VoiceError.badResponse("mora_pitch") }
+        return phrases
+    }
+
     /// POST /audio_query → パラメータ設定 → POST /synthesis → キャッシュへ書く。
     /// パラメータ変換(speedScale / pitchScale / intonationScale / volumeScale / pre / post / pause)は
     /// VOICEVOX プラグインと同一。キャッシュキーの先頭タグと接続先だけがエンジンごとに違う。
@@ -184,10 +198,9 @@ public struct VoicevoxFamilyPluginClient {
         sreq.setValue("application/json", forHTTPHeaderField: "Content-Type")
         sreq.httpBody = try JSONSerialization.data(withJSONObject: query)
         let wav = try await send(sreq, "synthesis")
-        let tmp = out.appendingPathExtension("part")
+        let tmp = out.appendingPathExtension("part-\(UUID().uuidString)")
         try wav.write(to: tmp)
-        _ = try? FileManager.default.removeItem(at: out)
-        try FileManager.default.moveItem(at: tmp, to: out)
+        try VoiceCache.replaceItem(at: out, with: tmp)
         return out
     }
 }
@@ -230,6 +243,7 @@ public final class VoicevoxFamilyPluginProvider: VoicevoxAccentProviding {
             throw VoiceError.message("\(spec.displayName) に接続できません。\(spec.displayName) をインストールして起動するか、インスペクタでこのキャラの音声エンジンを切り替えてください(既定の接続先 \(spec.defaultBaseURL))。")
         }
         let url = try await client.synthesize(text: text, speaker: character.speaker ?? 3, speed: character.speed, pitch: character.pitch, intonation: character.intonation, prePhonemeLength: character.prePhonemeLength, postPhonemeLength: character.postPhonemeLength, pauseLengthScale: character.pauseLengthScale, accentPhrases: accentPhrases)
+        RealVoiceProvider.scheduleEnvelopeSidecar(wavURL: url, text: text)
         return VoiceResult(url: url, duration: try WavFile.duration(of: url))
     }
 }

@@ -22,7 +22,7 @@ extension ClipEditing {
         guard let loc = locate(clipId, in: project), !project.tracks[loc.track].isLocked else { return nil }   // ロックされたレイヤーの複製は作らない
         var p = project
         let src = p.tracks[loc.track].clips[loc.index]
-        var copy = CompoundEditing.freshIds(src)   // 複合の中の子にも新しい id
+        var copy = CompoundEditing.freshIds(src, dropScriptLink: true)   // 複合の中の子にも新しい id
         copy.group = nil   // 1 個だけの複製は元のグループに入れない(押したときに元グループ全員が選ばれてしまうため。グループごとの複製は複数複製・貼り付け側で新しいグループになる)
         copy.start = src.start + src.duration
         let end = copy.start + copy.duration
@@ -61,6 +61,10 @@ extension ClipEditing {
             c.speedRamp = SpeedRamp.split(ramp, at: cut).right
         } else if movesSource(c) && !c.effectiveReverse { c.offset += cut * c.effectiveSpeed }
         if c.hasKeyframes { c.keyframes = Animation.shifted(c.keyframes, by: -cut) }
+        // オブジェクトマスクと追跡も頭基準の時刻を持つので同じくずらす(全体精査 領域10 B1)
+        if let om = c.objectMask { c.objectMask = om.shiftedByHead(cut) }
+        if let tr = c.tracking { c.tracking = tr.shiftedByHead(cut) }
+        if let pc = c.pseudoCamera { c.pseudoCamera = pc.shiftedByHead(cut) }
         p.tracks[loc.track].clips[loc.index] = c
         return p
     }

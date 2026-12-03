@@ -64,6 +64,10 @@ public struct DataLocations: Sendable {
     public var exportPresets: URL { root.appendingPathComponent("export-presets.json") }
     public var recovery: URL { root.appendingPathComponent("Recovery", isDirectory: true) }
     public var qrCodes: URL { root.appendingPathComponent("QRCodes", isDirectory: true) }
+    /// 画像の切り抜き(X1)で書き出した画像の置き場所。
+    public var imageCrops: URL { root.appendingPathComponent("ImageCrops", isDirectory: true) }
+    /// 動画の区間切り出し(X2)で書き出した動画の置き場所。
+    public var videoCrops: URL { root.appendingPathComponent("VideoCrops", isDirectory: true) }
     public var aiImages: URL { root.appendingPathComponent("AIImages", isDirectory: true) }
     /// 生成メディア(API)で作った動画・音声・音楽の置き場所(画像は従来どおり `aiImages`)。
     public var generatedMedia: URL { root.appendingPathComponent("GeneratedMedia", isDirectory: true) }
@@ -77,10 +81,12 @@ public struct DataLocations: Sendable {
     public var builtinMedia: URL { root.appendingPathComponent("Bundled", isDirectory: true) }
     /// メディアインテリジェンス検索(第 1 段)の元になる文字起こしのキャッシュ(再構築可能)。
     public var transcriptCache: URL { root.appendingPathComponent("MediaTranscripts.json") }
+    /// ショートカット連携で URL なしに渡されたプロジェクトの受け取り場所(書き出し結果も同じフォルダに出る)。
+    public var shortcutsInbox: URL { root.appendingPathComponent("ShortcutsInbox", isDirectory: true) }
 
     /// 版が持つフォルダ・ファイルの全部(重なり検査・説明用)。
     public var allPaths: [URL] {
-        [fonts, proxies, voices, templates, exportPresets, recovery, qrCodes, aiImages, generatedMedia, psdCache, cutouts, versions, builtinMedia, inputCache, transcriptCache]
+        [fonts, proxies, voices, templates, exportPresets, recovery, qrCodes, imageCrops, videoCrops, aiImages, generatedMedia, psdCache, cutouts, versions, builtinMedia, inputCache, transcriptCache, shortcutsInbox]
     }
 
     /// 設定(UserDefaults)の置き場。personal は従来の `.standard`。

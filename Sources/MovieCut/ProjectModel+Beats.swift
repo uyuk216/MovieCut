@@ -12,8 +12,7 @@ extension ProjectModel {
         let clipId = c.id
         Task { [weak self] in
             let grid: BeatGrid? = await Task.detached(priority: .userInitiated) { () -> BeatGrid? in
-                guard let prof = SilenceDetector.analyze(clip: c) else { return nil }
-                return BeatDetector.analyze(profile: prof)
+                BeatDetector.analyze(clip: c)
             }.value
             guard let self, let grid, let current = self.clip(clipId) else { return }
             _ = self.applyBeatMarkers(BeatDetector.projectTimes(grid, clip: current), bpm: grid.bpm)
@@ -32,5 +31,32 @@ extension ProjectModel {
         let ok = edit(Self.beatUndoName) { $0 = r.project }
         if ok { statusText = String(format: L10n.t("ビート %d 個にマーカーを打ちました（約 %.0f BPM）"), r.added, bpm) }
         return ok
+    }
+}
+
+/// クリップ ▸ ビートでカット: 選択クリップを範囲内のマーカー(拍)すべてで割る(1 回で Undo)。トランジション付きなら各カット点に付ける。
+extension ProjectModel {
+    static func beatCutUndoName(_ t: BeatCut.CutTransition?) -> String {
+        t.map { String(format: L10n.t("拍でカット＋%@"), L10n.t($0.title)) } ?? L10n.t("拍でカット")
+    }
+
+    /// 拍が無い・割れないときは何も積まず、理由をステータスに出す。割れたら断片を選ぶ(左端が選択のまま)。
+    @discardableResult
+    func beatCutSelected(transition: BeatCut.CutTransition? = nil) -> Bool {
+        guard !isLocked, let id = selectedClipId else { return false }
+        guard !LayerEditing.editableIds([id], in: project).isEmpty else { statusText = Self.lockedNotice; return false }
+        switch BeatCut.cut(in: project, clipId: id, transition: transition) {
+        case .applied(let p, _, let cuts, let trs):
+            guard edit(Self.beatCutUndoName(transition), { $0 = p }) else { return false }
+            statusText = trs > 0 ? String(format: L10n.t("拍で %d か所カットし、トランジションを付けました"), cuts)
+                                 : String(format: L10n.t("拍で %d か所カットしました"), cuts)
+            return true
+        case .noBeats:
+            statusText = "クリップの範囲にマーカー（拍）がありません。先に「ビートにマーカーを打つ」かマーカーを置いてください"
+            return false
+        case .unsupported:
+            statusText = "映像・画像・音声のクリップを選んでください"
+            return false
+        }
     }
 }

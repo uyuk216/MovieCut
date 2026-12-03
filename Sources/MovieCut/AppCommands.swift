@@ -63,6 +63,7 @@ struct AppCommands: Commands {
         CommandGroup(replacing: .printItem) {
             MenuSection { s, run in
                 items(AppMenuSpec.file(s), run)
+                MenuItemView(spec: AppMenuSpec.otioImport(s), perform: run)
                 MenuItemView(spec: AppMenuSpec.subtitleImport(s), perform: run)
                 MenuItemView(spec: AppMenuSpec.mediaRelink(s), perform: run)
                 MenuItemView(spec: AppMenuSpec.unusedMediaItem(s), perform: run)
@@ -132,6 +133,14 @@ struct AppCommands: Commands {
                 Divider()
                 Menu(L10n.t("キーフレーム")) { items(AppMenuSpec.keyframeItems(s), run) }
                 Menu(L10n.t("アニメーション")) { items(AppMenuSpec.animationItems(s), run) }
+                Menu(L10n.t("ビートでアニメーション")) { items(AppMenuSpec.beatKeyframeItems(s), run) }
+                Menu(L10n.t("ビートでカット")) { items(AppMenuSpec.beatCutItems(s), run) }
+                Menu(L10n.t("画面分割")) {
+                    let all = AppMenuSpec.splitLayoutItems(s)
+                    items(Array(all.prefix(SplitPreset.allCases.count)), run)
+                    Divider()
+                    items(Array(all.suffix(SplitPreset.allCases.count)), run)
+                }
                 Menu(L10n.t("配置")) { items(AppMenuSpec.pipItems(s), run) }
                 Divider()
                 Menu(L10n.t("トランジション")) {
@@ -157,6 +166,10 @@ struct AppCommands: Commands {
                 MenuItemView(spec: AppMenuSpec.beatMarkersItem(s), perform: run)
                 MenuItemView(spec: AppMenuSpec.scaleDuplicateItem(s), perform: run)
                 MenuItemView(spec: AppMenuSpec.beatPlaceItem(s), perform: run)
+                MenuItemView(spec: AppMenuSpec.intervalPlaceItem(s), perform: run)
+                MenuItemView(spec: AppMenuSpec.sequencePlaceItem(s), perform: run)
+                MenuItemView(spec: AppMenuSpec.imageCropItem(s), perform: run)
+                MenuItemView(spec: AppMenuSpec.videoCropItem(s), perform: run)
                 MenuItemView(spec: AppMenuSpec.remixItem(s), perform: run)
                 MenuItemView(spec: AppMenuSpec.fillerCutItem(s), perform: run)
                 MenuItemView(spec: AppMenuSpec.transcriptEditItem(s), perform: run)
@@ -164,6 +177,7 @@ struct AppCommands: Commands {
                 MenuItemView(spec: AppMenuSpec.dictionaryItem(s), perform: run)
                 MenuItemView(spec: AppMenuSpec.scriptTableItem(s), perform: run)
                 MenuItemView(spec: AppMenuSpec.dialogueSuggestionsItem(s), perform: run)
+                MenuItemView(spec: AppMenuSpec.aiRoughCutItem(s), perform: run)
                 Divider()
                 MenuItemView(spec: AppMenuSpec.saveItemTemplateItem(s), perform: run)
                 Menu(L10n.t("アイテムテンプレートを適用")) { items(AppMenuSpec.itemTemplateApplyItems(s), run) }
@@ -194,6 +208,7 @@ struct AppCommands: Commands {
                 MenuItemView(spec: AppMenuSpec.lutLoadItem(s), perform: run)
                 MenuItemView(spec: AppMenuSpec.colorTransferItem(s), perform: run)
                 MenuItemView(spec: AppMenuSpec.autoWhiteBalanceItem(s), perform: run)
+                MenuItemView(spec: AppMenuSpec.autoColorItem(s), perform: run)
                 items(AppMenuSpec.cutoutItems(s), run)
             }
         }
@@ -284,9 +299,11 @@ struct AppCommands: Commands {
                 MenuItemView(spec: AppMenuSpec.ymmpExport(s), perform: run)
                 MenuItemView(spec: AppMenuSpec.webVideoExport(s), perform: run)
                 MenuItemView(spec: AppMenuSpec.pngWavExport(s), perform: run)
+                MenuItemView(spec: AppMenuSpec.stemExport(s), perform: run)
                 MenuItemView(spec: AppMenuSpec.exoExport(s), perform: run)
                 MenuItemView(spec: AppMenuSpec.fcpXmlExport(s), perform: run)
                 MenuItemView(spec: AppMenuSpec.edlExport(s), perform: run)
+                MenuItemView(spec: AppMenuSpec.otioExport(s), perform: run)
                 Menu(L10n.t("プラグイン形式で書き出す")) {
                     if s.pluginExportFormats.isEmpty {
                         Text(L10n.t("プラグイン形式はありません"))
@@ -327,12 +344,17 @@ struct AppCommands: Commands {
                 Divider()
                 Menu(L10n.t("プレビューの背景")) { items(AppMenuSpec.previewBackgroundItems(s), run) }
                 Menu(L10n.t("プレビュー画質")) { items(AppMenuSpec.previewTierItems(s), run) }
+                MenuItemView(spec: AppMenuSpec.previewGuidesVisibilityItem(s), perform: run)
                 Menu(L10n.t("ガイド線")) { items(AppMenuSpec.guideItems(s), run) }
+                MenuItemView(spec: AppMenuSpec.matchGuideItem(s), perform: run)
+                MenuItemView(spec: AppMenuSpec.matchGuideVisibilityItem(s), perform: run)
+                MenuItemView(spec: AppMenuSpec.matchGuideImageItem(s), perform: run)
                 MenuItemView(spec: AppMenuSpec.previewSnapItem(s), perform: run)
                 MenuItemView(spec: AppMenuSpec.previewProxy(s), perform: run)
                 MenuItemView(spec: AppMenuSpec.proxyAutoCreateItem(s), perform: run)
                 Divider()
                 MenuItemView(spec: AppMenuSpec.scopeItem(s), perform: run)
+                MenuItemView(spec: AppMenuSpec.scopePanelItem(s), perform: run)
                 Divider()
             }
         }

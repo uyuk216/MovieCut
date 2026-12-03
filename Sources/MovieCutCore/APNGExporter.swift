@@ -59,6 +59,8 @@ public enum APNGExporter {
     @discardableResult
     public static func export(project: Project, assets: RenderAssets = RenderAssets(), range: ExportRange? = nil,
                               options: APNGOptions = .standard, to url: URL, pluginEffectProviders: [any VideoEffectProviding] = [], progress: ((Double) -> Void)? = nil) async throws -> Result {
+        // 直接 API を叩く経路(0・NaN など)でも `1 / fps` が壊れないよう、ライブラリ層で弾く
+        guard APNGOptions.validFPS(options.fps) != nil else { throw ExportError.invalidSize("コマ数(fps)は 1〜60 の範囲で指定してください") }
         let p = plan(project: project, range: range, options: options)
         guard p.frames > 0 else { throw ExportError.emptyProject }
         guard p.width > 0, p.height > 0 else { throw ExportError.noOutputSize(width: project.width, height: project.height) }
@@ -68,7 +70,7 @@ public enum APNGExporter {
         let part = url.deletingLastPathComponent().appendingPathComponent(".moviecut-\(UUID().uuidString).png.part")
         let scaled = project.width == p.width ? project : project.scaledForResolution(newWidth: p.width, newHeight: p.height)
 
-        let work = Task.detached(priority: .userInitiated) { () throws -> Result in
+        let work = Task.detached(priority: .userInitiated) { try await ExportRenderThread.runCancellable { isCancelled throws -> Result in
             // ImageIO は途中の書きかけを `part` の隣(名前に印が付く)に置くことがあるので、同じ名前で始まるものを全部消す
             func cleanup() { ImageIOPartFiles.remove(part) }
             let renderer = Renderer(project: scaled, assets: assets, pluginEffectProviders: pluginEffectProviders)
@@ -82,27 +84,27 @@ public enum APNGExporter {
             defer { assets.endExportMode() }
             var last = -1.0
             for i in 0..<p.frames {
-                if Task.isCancelled { cleanup(); throw CancellationError() }
+                if isCancelled() { cleanup(); throw CancellationError() }
                 let frame: CGImage? = autoreleasepool { renderer.renderImage(t: t0 + Double(i) / fps) }
                 guard let img = frame else { cleanup(); throw ExportError.pixelBufferFailed(-1) }
                 CGImageDestinationAddImage(dest, img, [kCGImagePropertyPNGDictionary: [kCGImagePropertyAPNGDelayTime: p.delay]] as CFDictionary)
                 let v = Double(i + 1) / Double(p.frames)
                 if v - last >= 0.001 || i + 1 == p.frames { last = v; progress?(v) }
             }
-            if Task.isCancelled { cleanup(); throw CancellationError() }
+            if isCancelled() { cleanup(); throw CancellationError() }
             guard CGImageDestinationFinalize(dest) else { throw ExportError.writerFailed(nil) }
             }
             do { try write() } catch { cleanup(); throw error }
-            if Task.isCancelled { cleanup(); throw CancellationError() }
+            if isCancelled() { cleanup(); throw CancellationError() }
             do {
-                try? FileManager.default.removeItem(at: url)
-                try FileManager.default.moveItem(at: part, to: url)
+                try AtomicReplace.place(part, at: url)   // 既存があっても、置けなければ既存を残す
             } catch {
                 cleanup()
                 throw ExportError.cannotCreateWriter(error)
             }
             let bytes = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
             return Result(url: url, frameCount: p.frames, width: p.width, height: p.height, bytes: bytes, loopCount: loops)
+        }
         }
         return try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
     }

@@ -20,8 +20,9 @@ public enum ProxySources {
         func walk(_ tracks: [Track], context: ProxySourceContext, extra: Set<ProxySourceContext>, stack: [String]) {
             for tr in tracks {
                 for c in tr.clips {
-                    if c.type == .video, let s = c.src, !s.isEmpty {
-                        found[s, default: []].formUnion(extra.union([context]))
+                    if c.type == .video, !Multicam.allSources(of: c).isEmpty {
+                        // マルチカムの使っていないアングルの素材も(切り替えたときプレビューが重くならないように)
+                        for s in Multicam.allSources(of: c) { found[s, default: []].formUnion(extra.union([context])) }
                     } else if c.type == .compound {
                         // 循環(同じ id の入れ子)と深すぎる入れ子は辿らない
                         guard stack.count < CompoundEditing.maxDepth, !stack.contains(c.id) else { continue }
@@ -36,6 +37,8 @@ public enum ProxySources {
             }
         }
         walk(p.tracks, context: .topLevel, extra: [], stack: [])
+        // グループ方式の角度の素材も集める(角度は映像クリップのコピーのため .topLevel とする)。
+        for s in Multicam.groupSources(in: p) { found[s, default: []].formUnion([.topLevel]) }
         return found.keys.sorted().map { ProxySourceInfo(path: $0, contexts: found[$0] ?? []) }
     }
 
@@ -75,17 +78,20 @@ public enum ProxyLinks {
 
     public static func linkedProxy(for source: String, in p: Project) -> String? { p.proxyLinks[source] }
 
-    /// 外部リンク(ファイルが実在するとき)を優先し、無ければ生成済み。リンク先が消えていれば生成済みに落ちる(プレビューを壊さない)。
+    /// 外部リンク(ファイルが実在するとき)を優先し、無ければ生成済み(プロジェクト内の記録 → 従来のアプリ側)。
+    /// リンク先が消えていれば生成済みに落ちる(プレビューを壊さない)。`directory` は従来のアプリ側(暫定置き場)、`projectDir` はプロジェクトファイルのフォルダ(未保存は nil)。
     public static func status(for source: String, in p: Project, directory: URL = ProxyStore.defaultDirectory(),
+                              projectDir: URL? = nil,
                               fileExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }) -> ProxyStatus {
         if let link = p.proxyLinks[source], fileExists(link) { return .external(link) }
-        if let gen = ProxyStore.existingProxy(for: URL(fileURLWithPath: source), directory: directory) { return .generated(gen.path) }
+        if let gen = ProxyAssets.locate(source: source, in: p, projectDir: projectDir, legacyDirectory: directory) { return .generated(gen.url.path) }
         return .none
     }
 
     public static func resolve(for source: String, in p: Project, directory: URL = ProxyStore.defaultDirectory(),
+                               projectDir: URL? = nil,
                                fileExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }) -> String? {
-        switch status(for: source, in: p, directory: directory, fileExists: fileExists) {
+        switch status(for: source, in: p, directory: directory, projectDir: projectDir, fileExists: fileExists) {
         case .external(let s), .generated(let s): return s
         case .none: return nil
         }

@@ -63,8 +63,8 @@ final class ParametricEQProcessor {
     private var stateR: [BiquadState]
 
     init(_ eq: AudioFx.ParametricEQ, sr: Double) {
-        for (i, f) in AudioFx.ParametricEQ.frequencies.enumerated() where eq.gain(i) != 0 {
-            bands.append(.peaking(f0: f, gainDb: eq.gain(i), q: 1, sr: sr))
+        for i in 0..<5 where eq.gain(i) != 0 {
+            bands.append(.peaking(f0: eq.freq(i), gainDb: eq.gain(i), q: eq.q(i), sr: sr))
         }
         stateL = Array(repeating: BiquadState(), count: bands.count)
         stateR = Array(repeating: BiquadState(), count: bands.count)
@@ -72,8 +72,8 @@ final class ParametricEQProcessor {
 
     static func magnitude(_ eq: AudioFx.ParametricEQ, at f: Double, sr: Double) -> Double {
         var m = 1.0
-        for (i, f0) in AudioFx.ParametricEQ.frequencies.enumerated() where eq.gain(i) != 0 {
-            m *= Biquad.peaking(f0: f0, gainDb: eq.gain(i), q: 1, sr: sr).magnitude(at: f, sr: sr)
+        for i in 0..<5 where eq.gain(i) != 0 {
+            m *= Biquad.peaking(f0: eq.freq(i), gainDb: eq.gain(i), q: eq.q(i), sr: sr).magnitude(at: f, sr: sr)
         }
         return m
     }
@@ -408,9 +408,50 @@ final class RobotProcessor {
     }
 }
 
+// MARK: - ディエッサー
+
+/// 分割帯域のディエッサー。歯擦音の帯域(5〜10 kHz のバンドパス)を取り出して包絡を測り、
+/// しきい値を超えた分(上限 = 低減量)だけ、その帯域の成分を原音から引いて下げる。
+/// 帯域の外の音は触らず、しきい値を超えないときは原音そのまま(`x − (1−1)·bp = x`)。ステレオはリンクして検出する。
+final class DeEsserProcessor {
+    private let band: Biquad
+    private var stateL = BiquadState(), stateR = BiquadState()
+    private let thresholdDb: Double, maxReductionDb: Double
+    private let attack: Double, release: Double
+    private var env = 0.0
+
+    init(_ d: AudioFx.DeEsser, sr: Double) {
+        let lo = AudioFx.DeEsser.bandLow, hi = AudioFx.DeEsser.bandHigh
+        band = .bandPass(f0: (lo * hi).squareRoot(), q: (lo * hi).squareRoot() / (hi - lo), sr: sr)
+        thresholdDb = d.thresholdDb; maxReductionDb = d.reductionDb
+        attack = 1 - exp(-1 / (0.0005 * sr))     // 0.5 ms: 歯擦音の立ち上がりに追いつく
+        release = 1 - exp(-1 / (0.040 * sr))     // 40 ms
+    }
+
+    /// 帯域のレベル(包絡、線形)から、その帯域を下げる量(dB、0 以上)。
+    @inline(__always)
+    private func reductionDb(forEnvelope e: Double) -> Double {
+        guard e > 1e-9 else { return 0 }
+        return min(maxReductionDb, max(0, 20 * log10(e) - thresholdDb))
+    }
+
+    func process(_ l: UnsafeMutablePointer<Float>, _ r: UnsafeMutablePointer<Float>, _ n: Int) {
+        for i in 0..<n {
+            let bl = stateL.run(band, Double(l[i])), br = stateR.run(band, Double(r[i]))
+            let x = max(abs(bl), abs(br))
+            env += (x - env) * (x > env ? attack : release)
+            let red = reductionDb(forEnvelope: env)
+            if red > 0 {
+                let cut = 1 - pow(10, -red / 20)       // 帯域成分から引く割合
+                l[i] -= Float(bl * cut); r[i] -= Float(br * cut)
+            }
+        }
+    }
+}
+
 // MARK: - 拡張チェーン(順番固定)
 
-/// 拡張エフェクトの連なり。順番: ハイパス → ローパス → バンドパス → ノッチ → パラメトリックEQ
+/// 拡張エフェクトの連なり。順番: ハイパス → ローパス → バンドパス → ノッチ → パラメトリックEQ → ディエッサー
 /// → ディストーション → チューブ → ワウ → コーラス → フランジャー → フェイザー → トレモロ
 /// → ビブラート → エコー → ロボット → 低音質化。AudioFxChain の中(リミッターの前)で使う。
 final class ExtendedChain {
@@ -419,6 +460,7 @@ final class ExtendedChain {
     private let bandPass: FilterProcessor?
     private let notch: FilterProcessor?
     private let equalizer: ParametricEQProcessor?
+    private let deEsser: DeEsserProcessor?
     private let distortion: DistortionProcessor?
     private let tube: TubeProcessor?
     private let wah: WahProcessor?
@@ -438,6 +480,7 @@ final class ExtendedChain {
         }
         highPass = fp(.highPass); lowPass = fp(.lowPass); bandPass = fp(.bandPass); notch = fp(.notch)
         equalizer = x.equalizer.flatMap { $0.isActive ? ParametricEQProcessor($0, sr: sr) : nil }
+        deEsser = x.deEsser.flatMap { $0.isActive ? DeEsserProcessor($0, sr: sr) : nil }
         distortion = x.distortion.flatMap { $0.isActive ? DistortionProcessor($0, sr: sr) : nil }
         tube = x.tube.flatMap { $0.isActive ? TubeProcessor($0, sr: sr) : nil }
         wah = x.wah.flatMap { $0.isActive ? WahProcessor($0, sr: sr) : nil }
@@ -457,6 +500,7 @@ final class ExtendedChain {
         bandPass?.process(l, r, n)
         notch?.process(l, r, n)
         equalizer?.process(l, r, n)
+        deEsser?.process(l, r, n)
         distortion?.process(l, r, n)
         tube?.process(l, r, n)
         wah?.process(l, r, n)

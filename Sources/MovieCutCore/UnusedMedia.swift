@@ -12,7 +12,7 @@ public enum UnusedMedia {
     /// クリップが参照するファイルのパス(素材・エフェクトの LUT など)。複合クリップの中身も再帰的に集める。
     static func collect(_ clips: [Clip], into out: inout Set<String>) {
         for c in clips {
-            if let s = c.src, !s.isEmpty { out.insert(s) }
+            for s in Multicam.allSources(of: c) { out.insert(s) }   // マルチカムの使っていないアングルの素材も使用中
             for e in c.effects { if let p = e.path, !p.isEmpty { out.insert(p) } }
             for tr in c.tracks ?? [] { collect(tr.clips, into: &out) }
         }
@@ -22,6 +22,8 @@ public enum UnusedMedia {
     public static func usedPaths(in p: Project) -> Set<String> {
         var out = Set<String>()
         for tr in p.tracks { collect(tr.clips, into: &out) }
+        for s in p.scenes { for tr in s.tracks { collect(tr.clips, into: &out) } }   // シーンの中身も使用中として数える
+        for s in Multicam.groupSources(in: p) { out.insert(s) }   // グループ方式の角度の素材も使用中(切り替えたとき欠けないように)
         for ch in p.characters {
             for s in [ch.imgClosed, ch.imgOpen, ch.imgBlink] + Array((ch.imgVowels ?? [:]).values) { if let s, !s.isEmpty { out.insert(s) } }
             for s in (ch.expressions ?? [:]).values where !s.isEmpty { out.insert(s) }
@@ -41,7 +43,9 @@ public enum UnusedMedia {
     static func mediaSources(_ clips: [Clip]) -> [String] {
         var out: [String] = []
         for c in clips {
-            if [ClipType.video, .audio, .image].contains(c.type), let s = c.src, !s.isEmpty, !out.contains(s) { out.append(s) }
+            if [ClipType.video, .audio, .image].contains(c.type) {
+                for s in Multicam.allSources(of: c) where !out.contains(s) { out.append(s) }   // マルチカムの使っていないアングルの素材も含む
+            }
             for tr in c.tracks ?? [] { for s in mediaSources(tr.clips) where !out.contains(s) { out.append(s) } }
         }
         return out

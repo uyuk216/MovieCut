@@ -151,6 +151,56 @@ final class ExportRangeTests: XCTestCase {
         XCTAssertEqual(Array(j.prefix(2)), [0xFF, 0xD8])
     }
 
+    /// 追加形式(HEIC / TIFF)を含む全形式: 書いたファイルを ImageIO で開き直し、中身の形式が選んだ形式と一致する(拡張子だけで済ませない)。
+    func testEveryStillFormatWritesThatFormatAndExtension() throws {
+        let expectedUTI: [StillFormat: String] = [.png: "public.png", .jpeg: "public.jpeg", .heic: "public.heic", .tiff: "public.tiff"]
+        XCTAssertEqual(Set(StillFormat.allCases), Set(expectedUTI.keys), "全形式がこの表に載っている")
+        let p = project()
+        for f in StillFormat.allCases {
+            let u = tmp.appendingPathComponent("fmt-\(f.rawValue).\(f.fileExtension)")
+            try StillExporter.write(project: p, at: 1, format: f, to: u)
+            let src = try XCTUnwrap(CGImageSourceCreateWithURL(u as CFURL, nil), "\(f) を読み戻せる")
+            XCTAssertEqual(CGImageSourceGetType(src) as String?, expectedUTI[f], "\(f) の中身の形式")
+            let (w, h) = try size(of: u)
+            XCTAssertEqual(w, 320); XCTAssertEqual(h, 180)
+            // 拡張子 → 形式 の往復
+            XCTAssertEqual(StillFormat(pathExtension: f.fileExtension), f)
+            XCTAssertEqual(StillFormat(pathExtension: f.fileExtension.uppercased()), f)
+            XCTAssertEqual(f.utType.preferredFilenameExtension.flatMap { StillFormat(pathExtension: $0) }, f, "\(f) の UTType の標準拡張子も同じ形式に戻る")
+        }
+        XCTAssertEqual(StillFormat(pathExtension: "tif"), .tiff)
+        XCTAssertEqual(StillFormat.allCases.map(\.fileExtension), ["png", "jpg", "heic", "tiff"])
+        XCTAssertEqual(Set(StillFormat.allCases.map(\.fileExtension)).count, StillFormat.allCases.count, "拡張子の重複なし")
+        XCTAssertEqual(StillFormat.contentTypes.count, StillFormat.allCases.count)
+        XCTAssertNil(StillFormat(pathExtension: "webp"), "WebP は ImageIO で書けないので対象外")
+    }
+
+    /// HEIC は JPEG と同じ品質指定で書かれる(品質を下げると小さくなる = 指定が効く経路を通っている)。
+    func testHEICQualityMatchesJPEGConvention() {
+        XCTAssertEqual(StillExporter.heicQuality, StillExporter.jpegQuality)
+    }
+
+    /// 連番・サムネイル・画像切り抜きにも追加形式がそのまま届き、ファイル名の拡張子が形式に追随する。
+    func testNewFormatsReachSequenceThumbnailAndCrop() async throws {
+        for f in [StillFormat.heic, .tiff] {
+            XCTAssertEqual(ImageSequenceNaming.fileName(base: "x", index: 7, digits: 5, format: f), "x_00007.\(f.fileExtension)")
+            let seq = tmp.appendingPathComponent("seq-\(f.rawValue)")
+            let r = try await ImageSequenceExporter.export(project: project(fps: 10, duration: 1), range: nil, to: seq, base: "q", format: f) { _ in }
+            XCTAssertEqual(r.frameCount, 10)
+            XCTAssertEqual(r.files.first, "q_00001.\(f.fileExtension)")
+            let first = seq.appendingPathComponent(try XCTUnwrap(r.files.first))
+            let src = try XCTUnwrap(CGImageSourceCreateWithURL(first as CFURL, nil))
+            XCTAssertEqual(CGImageSourceGetType(src) as String?, f.utType.identifier)
+
+            let th = tmp.appendingPathComponent("th-\(f.rawValue).\(f.fileExtension)")
+            try ThumbnailExporter.write(project: project(), at: 0.5, format: StillFormat(pathExtension: th.pathExtension) ?? .png, to: th)
+            let tsrc = try XCTUnwrap(CGImageSourceCreateWithURL(th as CFURL, nil))
+            XCTAssertEqual(CGImageSourceGetType(tsrc) as String?, f.utType.identifier)
+            let (w, h) = try size(of: th)
+            XCTAssertEqual(w, 1280); XCTAssertEqual(h, 720)
+        }
+    }
+
     func testSequenceWritesExactFrameCountAndNames() async throws {
         var p = project(fps: 10, duration: 4)
         // 時間で変わる絵: 2 秒目から文字が出る

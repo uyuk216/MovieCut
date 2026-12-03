@@ -2,6 +2,18 @@ import Foundation
 
 // MARK: - 書き出し計画(サイズ・コーデックの決まり)
 
+/// H.264 / HEVC の書き出しで選べるコンテナ(ファイルの入れ物)。ProRes は .mov 固定なので、これを選んでも常に MOV。
+/// MKV は AVFoundation(AVAssetWriter)で書けないので選択肢に入れない。
+public enum OutputContainer: String, CaseIterable, Sendable {
+    case mp4, mov
+
+    public var fileExtension: String { rawValue }
+    public var title: String { self == .mp4 ? "MP4" : "MOV" }
+
+    /// 保存値(プロジェクトファイル・設定)から読む。未知の値は既定の MP4。
+    public init(stored: String?) { self = stored.flatMap { Self(rawValue: $0.lowercased()) } ?? .mp4 }
+}
+
 /// 書き出すときの実際のサイズとコーデック。アプリ(シート・メニュー・書き出し)とコマンドラインが同じ決まりを使う。
 public struct OutputPlan: Equatable, Sendable {
     /// 入力できる幅・高さの範囲。
@@ -19,6 +31,8 @@ public struct OutputPlan: Equatable, Sendable {
     /// 指定されたコーデックと、実際に使うコーデック("h264" / "hevc")。
     public var requestedCodec: String
     public var codec: String
+    /// 実際に使うコンテナ(ProRes は指定にかかわらず MOV)。
+    public var container: OutputContainer = .mp4
     /// 書き出せないときの理由(日本語)。nil なら書き出せる。
     public var error: String?
 
@@ -27,7 +41,7 @@ public struct OutputPlan: Equatable, Sendable {
     public var usesFallbackCodec: Bool { requestedCodec != codec }
 
     public static func == (a: OutputPlan, b: OutputPlan) -> Bool {
-        a.width == b.width && a.height == b.height && a.requestedCodec == b.requestedCodec && a.codec == b.codec && a.error == b.error
+        a.width == b.width && a.height == b.height && a.requestedCodec == b.requestedCodec && a.codec == b.codec && a.container == b.container && a.error == b.error
             && a.evenRoundedFrom?.width == b.evenRoundedFrom?.width && a.evenRoundedFrom?.height == b.evenRoundedFrom?.height
     }
 
@@ -66,9 +80,21 @@ public struct OutputPlan: Equatable, Sendable {
     public static func isProRes(_ codec: String) -> Bool { proResCodecs.contains(codec.lowercased()) }
     /// この計画のコーデックが ProRes か。
     public var isProRes: Bool { Self.isProRes(codec) }
-    /// 書き出すファイルの拡張子(ProRes は .mov、他は .mp4)。
-    public var fileExtension: String { Self.fileExtension(forCodec: codec) }
-    public static func fileExtension(forCodec codec: String) -> String { isProRes(codec) ? "mov" : "mp4" }
+    /// 書き出すファイルの拡張子(ProRes は .mov、他は選んだコンテナ。既定は .mp4)。
+    public var fileExtension: String { container.fileExtension }
+    public static func fileExtension(forCodec codec: String, container: OutputContainer = .mp4) -> String {
+        resolvedContainer(codec: codec, container: container).fileExtension
+    }
+    /// コーデックに合わせたコンテナ(ProRes は MOV に固定)。
+    public static func resolvedContainer(codec: String, container: OutputContainer) -> OutputContainer {
+        isProRes(codec) ? .mov : container
+    }
+    /// 出力先を明示したときのコンテナ。拡張子が .mp4 / .mov ならそれに合わせる(中身と名前を食い違わせない)。
+    /// ProRes は常に MOV。拡張子がそれ以外なら `fallback`(プロジェクトの設定)のまま。
+    public static func container(forOutputURL url: URL, codec: String, fallback: OutputContainer) -> OutputContainer {
+        if isProRes(codec) { return .mov }
+        return OutputContainer(rawValue: url.pathExtension.lowercased()) ?? fallback
+    }
     /// 表示名。
     public static func codecLabel(_ codec: String) -> String {
         switch codec.lowercased() {
@@ -82,11 +108,11 @@ public struct OutputPlan: Equatable, Sendable {
         }
     }
 
-    public static func make(width: Int, height: Int, codec: String) -> OutputPlan {
+    public static func make(width: Int, height: Int, codec: String, container: OutputContainer = .mp4) -> OutputPlan {
         let w = width & ~1, h = height & ~1
         let lower = codec.lowercased()
         let requested = lower == "hevc" ? "hevc" : (isProRes(lower) ? lower : "h264")
-        var plan = OutputPlan(width: w, height: h, requestedCodec: requested, codec: requested, error: nil, evenRoundedFrom: nil)
+        var plan = OutputPlan(width: w, height: h, requestedCodec: requested, codec: requested, container: resolvedContainer(codec: requested, container: container), error: nil, evenRoundedFrom: nil)
         if w != width || h != height { plan.evenRoundedFrom = (width, height) }
         if w < 2 || h < 2 {
             plan.error = "書き出しサイズが小さすぎます(\(width)×\(height))"
@@ -143,13 +169,15 @@ public struct ResolutionInput: Equatable {
     /// 幅を入力した。固定中は高さも合わせる。
     public mutating func setWidth(_ text: String) {
         widthText = text
-        if lockAspect, let a = lockedAspect, let w = width, w > 0 { heightText = String(max(1, Int((Double(w) / a).rounded()))) }
+        if lockAspect, let a = lockedAspect, let w = width, w > 0,
+           let n = Int(exactly: (Double(w) / a).rounded()) { heightText = String(max(1, n)) }
     }
 
     /// 高さを入力した。固定中は幅も合わせる。
     public mutating func setHeight(_ text: String) {
         heightText = text
-        if lockAspect, let a = lockedAspect, let h = height, h > 0 { widthText = String(max(1, Int((Double(h) * a).rounded()))) }
+        if lockAspect, let a = lockedAspect, let h = height, h > 0,
+           let n = Int(exactly: (Double(h) * a).rounded()) { widthText = String(max(1, n)) }
     }
 
     /// 縦横を入れ替える(固定中の縦横比も逆数にする)。

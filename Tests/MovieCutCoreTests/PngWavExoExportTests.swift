@@ -83,6 +83,17 @@ final class PngWavExoExportTests: XCTestCase {
         XCTAssertEqual(r.wavDuration, 0.5, accuracy: 0.02)
     }
 
+    /// 同じ出力先へ短い内容で書き直したとき、前回のコマが残らないこと。
+    func testPngWavReExportRemovesStaleFrames() async throws {
+        let dir = tmp.appendingPathComponent("out-reexport")
+        let long = try await PngWavExporter.export(project: silentProject(duration: 1.0), options: PngWavOptions(base: "frame"), to: dir)
+        XCTAssertEqual(long.frameCount, 10)
+        let short = try await PngWavExporter.export(project: silentProject(duration: 0.5), options: PngWavOptions(base: "frame"), to: dir)
+        XCTAssertEqual(short.frameCount, 5)
+        let pngs = try FileManager.default.contentsOfDirectory(atPath: dir.path).filter { $0.hasSuffix(".png") }.sorted()
+        XCTAssertEqual(pngs, short.files.sorted())
+    }
+
     // MARK: 連番 PNG + WAV: 音声つき + ラウドネス
 
     func testPngWavExportWithAudioAndLoudnessDifference() async throws {
@@ -135,6 +146,20 @@ final class PngWavExoExportTests: XCTestCase {
         XCTAssertEqual(ExoExporter.decodeHexText(hex), "あA", "UTF-16LE 16 進の往復")
         XCTAssertEqual(ExoExporter.exoColor("#FF8000"), "ff8000")
         XCTAssertNil(ExoExporter.exoColor("red"))
+    }
+
+    /// Shift_JIS に変換できない文字があっても、ファイル全体が UTF-8 にならないこと
+    /// (AviUtl が読めなくなる不具合の回帰)。変換できない文字は代替文字になり、注記が残る。
+    func testExoExportStaysShiftJISWithUnconvertibleCharacters() throws {
+        var p = Project.new()
+        p.width = 320; p.height = 180; p.fps = 30
+        var img = Clip(); img.type = .image; img.src = "/素材/動画😀.mp4"; img.start = 0; img.duration = 2; img.x = 0.5; img.y = 0.5
+        p.tracks[0].clips = [img]
+        let out = ExoExporter.export(project: p)
+        XCTAssertFalse(out.data.contains(Data("😀".utf8)), "UTF-8 のまま書き出されている")
+        let decoded = try XCTUnwrap(String(data: out.data, encoding: .shiftJIS))
+        XCTAssertEqual(decoded.data(using: .shiftJIS), out.data, "Shift_JIS として往復できる")
+        XCTAssertTrue(out.report.notes.contains { $0.contains("Shift_JIS") }, "注記が残る: \(out.report.notes)")
     }
 
     // MARK: exo: 構造の往復

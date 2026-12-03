@@ -5,7 +5,7 @@ import Foundation
 /// キャラクター・レイヤー(トラック)・設定・マーカーを残す。文字スタイルはアプリ全体の設定(UserDefaults)なので中身には入らない。
 public enum ProjectTemplate {
     /// 保存に使う拡張子(プロジェクトと同じ形式)。
-    public static let fileExtension = "mcpjc"
+    public static let fileExtension = ProjectFileExtension.current
     /// Application Support/MovieCut の下のフォルダ名。
     public static let folderName = "Templates"
     /// 名前の最大の長さ(文字数)。
@@ -64,11 +64,29 @@ public enum ProjectTemplate {
         } else {
             p.tracks = Track.defaultLayers()
         }
-        if !parts.contains(.characters) { p.characters = Character.defaults() }
+        if !parts.contains(.characters) {
+            p.characters = Character.defaults()
+            // 残したボイスのキャラクター参照が、置き換えた先に無いものは外す(参照切れで音声生成が迷わないように)
+            let valid = Set(p.characters.map(\.id))
+            func unref(_ tracks: inout [Track]) {
+                for ti in tracks.indices {
+                    for ci in tracks[ti].clips.indices {
+                        if let cid = tracks[ti].clips[ci].charId, !valid.contains(cid) { tracks[ti].clips[ci].charId = nil }
+                        if tracks[ti].clips[ci].tracks != nil {
+                            var inner = tracks[ti].clips[ci].tracks!
+                            unref(&inner)
+                            tracks[ti].clips[ci].tracks = inner
+                        }
+                    }
+                }
+            }
+            unref(&p.tracks)
+            for si in p.scenes.indices { unref(&p.scenes[si].tracks) }
+        }
         if !parts.contains(.markers) { p.markers = [] }
         if !parts.contains(.settings) {
             let d = Project()
-            p.width = d.width; p.height = d.height; p.fps = d.fps; p.bg = d.bg; p.codec = d.codec
+            p.width = d.width; p.height = d.height; p.fps = d.fps; p.bg = d.bg; p.codec = d.codec; p.container = d.container
             p.voicevoxUrl = d.voicevoxUrl; p.aquestalkCommand = d.aquestalkCommand
         }
         return p

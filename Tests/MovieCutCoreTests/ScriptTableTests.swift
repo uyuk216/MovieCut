@@ -63,6 +63,26 @@ final class ScriptTableTests: XCTestCase {
         XCTAssertNotNil(clip.src)
     }
 
+    func testApplyChangingSpokenTextClearsVoicevoxAccent() {
+        var p = sampleProject()
+        let id = p.tracks[0].clips[0].id
+        p.tracks[0].clips[0].voicevoxAccent = [VoicevoxAccentPhrase(moras: [], accent: 1)]
+        var lines = ScriptTable.lines(in: p)
+        lines[lines.firstIndex { $0.clipId == id }!].spoken = "別の文"
+        XCTAssertEqual(ScriptTable.apply(lines, to: &p), 1)
+        XCTAssertNil(p.allClips.first { $0.id == id }!.voicevoxAccent)
+    }
+
+    func testApplySubtitleOnlyChangeKeepsVoicevoxAccent() {
+        var p = sampleProject()
+        let id = p.tracks[0].clips[0].id
+        p.tracks[0].clips[0].voicevoxAccent = [VoicevoxAccentPhrase(moras: [], accent: 1)]
+        var lines = ScriptTable.lines(in: p)
+        lines[lines.firstIndex { $0.clipId == id }!].subtitle = "字幕だけ"
+        XCTAssertEqual(ScriptTable.apply(lines, to: &p), 1)
+        XCTAssertNotNil(p.allClips.first { $0.id == id }!.voicevoxAccent)
+    }
+
     func testApplySubtitleSameAsSpokenClearsSubtitleText() {
         var p = sampleProject()
         var lines = ScriptTable.lines(in: p)
@@ -86,6 +106,22 @@ final class ScriptTableTests: XCTestCase {
         XCTAssertEqual(clip.charId, p.characters[0].id, "実在しないキャラへは付け替えない")
         // 変更なしの行は数えない
         XCTAssertEqual(ScriptTable.apply(ScriptTable.lines(in: p), to: &p), 0)
+    }
+
+    func testApplySkipsLockedLayerAndLockedClipAndDoesNotCountThem() {
+        var p = sampleProject()
+        p.tracks[0].clips[1].locked = true                    // start 順の先頭ではなく配列 2 番目(start 0)
+        var other = Track(name: "ロック"); other.locked = true
+        var v = Clip(); v.type = .voice; v.text = "ろっく"; v.start = 9; v.duration = 1; v.src = "/v.wav"
+        other.clips = [v]; p.tracks.append(other)
+        let before = p
+        var lines = ScriptTable.lines(in: p)
+        for i in lines.indices { lines[i].spoken = "変更" + lines[i].spoken }
+        XCTAssertEqual(lines.count, 4)
+        XCTAssertEqual(ScriptTable.apply(lines, to: &p), 2, "ロックでない 2 行だけ")
+        XCTAssertEqual(p.tracks[0].clips[1], before.tracks[0].clips[1])
+        XCTAssertEqual(p.tracks[2], before.tracks[2])
+        XCTAssertEqual(p.tracks[0].clips[0].text, "変更あと")
     }
 
     func testApplyDoesNotTouchNonVoiceClips() {

@@ -226,10 +226,9 @@ public struct CoeiroinkV2Client {
         req.httpBody = try JSONSerialization.data(withJSONObject: Self.synthesisRequestBody(text: text, speakerUuid: speakerUuid, styleId: styleId, speed: speed, pitch: pitch, intonation: intonation, volume: volume, prePhonemeLength: pre, postPhonemeLength: post, outputSamplingRate: rate))
         let wav = try await send(req, "v1/synthesis")
         guard !wav.isEmpty else { throw VoiceError.badResponse("v1/synthesis") }
-        let tmp = out.appendingPathExtension("part")
+        let tmp = out.appendingPathExtension("part-\(UUID().uuidString)")
         try wav.write(to: tmp)
-        _ = try? FileManager.default.removeItem(at: out)
-        try FileManager.default.moveItem(at: tmp, to: out)
+        try VoiceCache.replaceItem(at: out, with: tmp)
         return out
     }
 
@@ -278,6 +277,7 @@ public final class CoeiroinkV2Provider: VoiceProvider {
     /// 音量はキャラに項目が無いため既定 1、間の倍率(pauseLengthScale)は v2 の 1 リクエスト合成に無いため渡さない。
     func synthesizeAvailable(character: Character, text: String) async throws -> VoiceResult {
         let url = try await client.synthesize(text: text, styleId: character.speaker ?? Self.defaultStyleId, speed: character.speed, pitch: character.pitch, intonation: character.intonation, prePhonemeLength: character.prePhonemeLength, postPhonemeLength: character.postPhonemeLength)
+        RealVoiceProvider.scheduleEnvelopeSidecar(wavURL: url, text: text)
         return VoiceResult(url: url, duration: try WavFile.duration(of: url))
     }
 }

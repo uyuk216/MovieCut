@@ -2190,6 +2190,24 @@ final class TimelineCanvas: NSView {
         menu.addItem(.separator())
         add("ロック", checked: tr.isLocked) { m.toggleLayerLock(i) }
         add("ソロ", checked: tr.isSolo) { m.toggleLayerSolo(i) }
+        add("同期ロック(挿入編集で一緒にずらす)", checked: tr.isSyncLocked) { m.toggleLayerSyncLock(i) }
+        if SubtitleFile.isSubtitleLayer(tr.name) {
+            // 字幕レイヤーの言語(言語別の字幕書き出しに使う)
+            let sub = NSMenu()
+            func addLang(_ title: String, _ code: String?) {
+                let item = NSMenuItem(title: title, action: #selector(MenuAction.run), keyEquivalent: "")
+                let a = MenuAction { m.setLayerLanguage(i, code) }
+                item.target = a
+                item.representedObject = a
+                item.state = tr.language == code ? .on : .off
+                sub.addItem(item)
+            }
+            addLang(L10n.t("なし"), nil)
+            for l in SubtitleTracks.menuLanguages(in: m.project) { addLang("\(l.label) (\(l.code))", l.code) }
+            let holder = NSMenuItem(title: L10n.t("字幕の言語"), action: nil, keyEquivalent: "")
+            holder.submenu = sub
+            menu.addItem(holder)
+        }
         menu.addItem(.separator())
         add("レイヤーを削除…", enabled: LayerEditing.deleteBlockedReason(in: m.project, index: i) == nil) { m.requestDeleteLayer(i) }
         menu.addItem(.separator())
@@ -2224,6 +2242,16 @@ final class TimelineCanvas: NSView {
         add("グループにする", enabled: m.selectedClipIDs.count >= 2) { m.groupSelectedClips() }
         add(m.selectionGroupAllDisabled ? "グループを有効にする" : "グループを無効にする", enabled: m.selectionHasGroup) { m.toggleGroupDisabledSelected() }
         add("グループを解除", enabled: m.selectionHasGroup) { m.ungroupSelectedClips() }
+        if let c = m.selectedMulticamClip, let info = c.multicam {
+            menu.addItem(.separator())
+            for (i, a) in info.angles.enumerated() {
+                add("アングル \(i + 1) に切り替え(\(a.name))" + (i == info.activeAngle ? " ✓" : "")) { m.multicamClipCut(angle: i, atPlayhead: true) }
+            }
+            for (i, a) in info.angles.enumerated() where i != info.audioAngle {
+                add("音声をアングル \(i + 1) にする(\(a.name))") { m.setMulticamAudioAngle(i) }
+            }
+            menu.addItem(.separator())
+        }
         add("複製", enabled: !m.selectedClipIDs.isEmpty) { m.duplicateSelected() }
         add("削除", enabled: !m.selectedClipIDs.isEmpty) { m.deleteSelected() }
         add("すき間を詰めて削除", enabled: !m.selectedClipIDs.isEmpty) { m.rippleDeleteSelected() }

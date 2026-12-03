@@ -1,7 +1,9 @@
 import Foundation
 
 // AI 連携の土台。クラウドの鍵はアプリに保存しない。
-// 使えるのは「ユーザーが指定したローカルのコマンド(claude -p / codex exec など)」だけ。
+// 使えるのは「接続先として選んだ CLI(Claude Code / Codex、仕様08)」と
+// 「ユーザーが指定したローカルのコマンド(claude -p / codex exec など)」だけ。
+// 認証は各 CLI 自身が持ち、アプリはパスとタイムアウトしか保存しない。
 // どの呼び出しも、ユーザーが操作したときだけ行う(自動送信なし)。
 
 /// 1 回の問い合わせ(プロンプト → 返事の文字)。
@@ -21,6 +23,8 @@ public enum AIError: Error, LocalizedError, Equatable {
     case outputTooLarge(Int)
     case emptyResponse
     case unparsable(String)
+    case cliNotInstalled(AICommandTool)
+    case cliNotLoggedIn(AICommandTool, String)
 
     public var errorDescription: String? {
         switch self {
@@ -36,18 +40,78 @@ public enum AIError: Error, LocalizedError, Equatable {
         case .outputTooLarge(let n): return "AI の返事が大きすぎます(\(n) バイトを超えました)。途中で止めました。"
         case .emptyResponse: return "AI の返事が空でした。"
         case .unparsable(let what): return "AI の返事から\(what)を読み取れませんでした。もう一度試すか、プロンプトを見直してください。"
+        case .cliNotInstalled(let tool): return "\(tool.displayName) が見つかりません。インストールするか、設定でパスを指定してください。"
+        case .cliNotLoggedIn(let tool, let detail):
+            let tail = detail.trimmingCharacters(in: .whitespacesAndNewlines)
+            return "\(tool.displayName) にログインしていないようです。\(tool.loginHint)" + (tail.isEmpty ? "" : "\n" + tail)
         }
     }
 }
 
 // MARK: - 設定(UserDefaults。鍵は持たない)
 
+/// 接続先として選べる CLI(仕様08)。認証は各 CLI 自身が持ち、アプリは
+/// パスとタイムアウトだけを持つ(キー・ログイン情報は保存しない)。
+public enum AICommandTool: String, CaseIterable, Sendable {
+    case claudeCode, codex
+
+    public var displayName: String {
+        switch self {
+        case .claudeCode: return "Claude Code"
+        case .codex: return "Codex"
+        }
+    }
+    /// 探す実行ファイル名。
+    public var executableName: String {
+        switch self {
+        case .claudeCode: return "claude"
+        case .codex: return "codex"
+        }
+    }
+    /// 起動の引数。プロンプトは標準入力で渡し、書き終えたら閉じる(共通の実行部品)。
+    /// Codex の --skip-git-repo-check は、アプリの作業フォルダが git リポジトリで
+    /// ないため必須。--sandbox read-only は、テキスト生成だけが目的なので
+    /// CLI にファイルを書き換えさせないため。
+    public var arguments: [String] {
+        switch self {
+        case .claudeCode: return ["-p"]
+        case .codex: return ["exec", "--skip-git-repo-check", "--sandbox", "read-only", "-"]
+        }
+    }
+    /// 未ログインのときに画面に出す案内。
+    public var loginHint: String {
+        switch self {
+        case .claudeCode: return "ターミナルで `claude` を一度実行して、ログインしてください。"
+        case .codex: return "ターミナルで `codex` を一度実行して、ログインしてください。"
+        }
+    }
+    /// 手動指定のパスがあればそれを、無ければ自動検出。実行できなければ nil。
+    public func resolvedPath(override: String) -> String? {
+        let o = override.trimmingCharacters(in: .whitespaces)
+        if !o.isEmpty {
+            let p = (o as NSString).expandingTildeInPath
+            return FileManager.default.isExecutableFile(atPath: p) ? p : nil
+        }
+        return AICommandLine.resolve(executableName)
+    }
+}
+
 public enum AIProviderKind: String, CaseIterable, Sendable {
-    case none, command
+    case none, claudeCode, codex, command
     public var title: String {
         switch self {
         case .none: return "使わない"
+        case .claudeCode: return "Claude Code"
+        case .codex: return "Codex"
         case .command: return "ローカルのコマンド"
+        }
+    }
+    /// CLI の種類(CLI でなければ nil)。
+    public var tool: AICommandTool? {
+        switch self {
+        case .claudeCode: return .claudeCode
+        case .codex: return .codex
+        default: return nil
         }
     }
 }
@@ -56,10 +120,15 @@ public struct AISettings: Equatable, Sendable {
     public var kind: AIProviderKind = .none
     /// 例: `claude -p` / `codex exec -`。プロンプトは標準入力で渡す。
     public var command: String = ""
+    /// Claude Code のパス手動指定(空なら自動検出。仕様08 §3)。
+    public var claudeCodePath: String = ""
+    /// Codex のパス手動指定(空なら自動検出。仕様08 §3)。
+    public var codexPath: String = ""
     public var timeoutSeconds: Int = 120
 
     public static let timeoutRange = 5...900
     static let kindKey = "ai.kind", commandKey = "ai.command", timeoutKey = "ai.timeout"
+    static let claudeCodePathKey = "ai.claudeCodePath", codexPathKey = "ai.codexPath"
 
     public init() {}
 
@@ -67,6 +136,8 @@ public struct AISettings: Equatable, Sendable {
         var s = AISettings()
         s.kind = d.string(forKey: kindKey).flatMap(AIProviderKind.init(rawValue:)) ?? .none
         s.command = d.string(forKey: commandKey) ?? ""
+        s.claudeCodePath = d.string(forKey: claudeCodePathKey) ?? ""
+        s.codexPath = d.string(forKey: codexPathKey) ?? ""
         let t = d.integer(forKey: timeoutKey)
         s.timeoutSeconds = t == 0 ? 120 : min(max(t, timeoutRange.lowerBound), timeoutRange.upperBound)
         return s
@@ -75,15 +146,41 @@ public struct AISettings: Equatable, Sendable {
     public func save(to d: UserDefaults = DataLocations.current.defaults) {
         d.set(kind.rawValue, forKey: Self.kindKey)
         d.set(command, forKey: Self.commandKey)
+        d.set(claudeCodePath, forKey: Self.claudeCodePathKey)
+        d.set(codexPath, forKey: Self.codexPathKey)
         d.set(timeoutSeconds, forKey: Self.timeoutKey)
+    }
+
+    /// CLI の種類に対応するパス手動指定。
+    public func pathOverride(for tool: AICommandTool) -> String {
+        switch tool {
+        case .claudeCode: return claudeCodePath
+        case .codex: return codexPath
+        }
     }
 
     /// 設定からプロバイダを作る。未設定・不正なら日本語のエラー。
     public func makeProvider() throws -> AIProvider {
+        try makeProvider(timeout: nil)
+    }
+
+    /// タイムアウトを差し替えて作る(接続テスト用)。
+    public func makeProvider(timeout: TimeInterval?) throws -> AIProvider {
+        let t = timeout ?? TimeInterval(timeoutSeconds)
         switch kind {
         case .none: throw AIError.notConfigured
-        case .command: return try CommandAIProvider(commandLine: command, timeout: TimeInterval(timeoutSeconds))
+        case .command: return try CommandAIProvider(commandLine: command, timeout: t)
+        case .claudeCode: return try CLIAIProvider(tool: .claudeCode, pathOverride: claudeCodePath, timeout: t)
+        case .codex: return try CLIAIProvider(tool: .codex, pathOverride: codexPath, timeout: t)
         }
+    }
+
+    /// 接続テスト(仕様08 §5)。固定文を送り、返事の先頭を返す。
+    /// タイムアウトは設定値と 60 秒の小さい方。
+    public func testConnection() async throws -> String {
+        let provider = try makeProvider(timeout: TimeInterval(min(timeoutSeconds, 60)))
+        let reply = try await provider.complete("接続テストです。「OK」とだけ答えてください。")
+        return String(reply.trimmingCharacters(in: .whitespacesAndNewlines).prefix(200))
     }
 
     /// 送信先の説明(送信前のプレビューに出す)。
@@ -91,6 +188,12 @@ public struct AISettings: Equatable, Sendable {
         switch kind {
         case .none: return "(未設定)"
         case .command: return "コマンド: \(command)"
+        case .claudeCode, .codex:
+            let tool = kind.tool!
+            if let p = tool.resolvedPath(override: pathOverride(for: tool)) {
+                return "\(tool.displayName): \(p)"
+            }
+            return "\(tool.displayName): 見つかりません"
         }
     }
 }
@@ -150,6 +253,14 @@ public struct CommandAIProvider: AIProvider {
     public let timeout: TimeInterval
     public let maxOutputBytes: Int
 
+    /// 解決済みの実行ファイルと引数から作る(CLI 種別用)。
+    public init(executable: String, arguments: [String], timeout: TimeInterval = 120, maxOutputBytes: Int = CommandAIProvider.defaultMaxOutputBytes) {
+        self.executable = executable
+        self.arguments = arguments
+        self.timeout = timeout
+        self.maxOutputBytes = maxOutputBytes
+    }
+
     public init(commandLine: String, timeout: TimeInterval = 120, maxOutputBytes: Int = CommandAIProvider.defaultMaxOutputBytes) throws {
         let parts = AICommandLine.split(commandLine)
         guard let first = parts.first else { throw AIError.emptyCommand }
@@ -170,6 +281,55 @@ public struct CommandAIProvider: AIProvider {
     }
 }
 
+// MARK: - CLI 種別(Claude Code / Codex)
+
+/// 名前のある CLI を接続先にする(仕様08)。検出と、CLI らしいエラーへの
+/// 読み替え(未ログイン・ERROR 行の抽出)だけを担当し、実行は CommandAIProvider。
+public struct CLIAIProvider: AIProvider {
+    public let tool: AICommandTool
+    public let executable: String
+    private let inner: CommandAIProvider
+
+    public init(tool: AICommandTool, pathOverride: String = "", timeout: TimeInterval = 120, maxOutputBytes: Int = CommandAIProvider.defaultMaxOutputBytes) throws {
+        guard let path = tool.resolvedPath(override: pathOverride) else { throw AIError.cliNotInstalled(tool) }
+        self.tool = tool
+        self.executable = path
+        self.inner = CommandAIProvider(executable: path, arguments: tool.arguments, timeout: timeout, maxOutputBytes: maxOutputBytes)
+    }
+
+    public func complete(_ prompt: String) async throws -> String {
+        do { return try await inner.complete(prompt) }
+        catch let e as AIError {
+            if case .nonZeroExit(let code, let err) = e { throw Self.mapExit(tool: tool, code: code, stderr: err) }
+            throw e
+        }
+    }
+
+    /// CLI の標準エラーを画面向けに読み替える(純粋関数・テスト対象)。
+    public static func mapExit(tool: AICommandTool, code: Int32, stderr: String) -> AIError {
+        if looksLikeLoginError(stderr) { return .cliNotLoggedIn(tool, String(stderr.suffix(500))) }
+        if let line = lastErrorLine(stderr) { return .nonZeroExit(code, line) }
+        return .nonZeroExit(code, stderr)
+    }
+
+    /// 未ログインらしい文面か(大文字小文字は見ない)。
+    public static func looksLikeLoginError(_ stderr: String) -> Bool {
+        let s = stderr.lowercased()
+        return ["not logged in", "login required", "please log in", "please login", "unauthorized", "authentication", "ログイン", "認証"]
+            .contains { s.contains($0) }
+    }
+
+    /// `ERROR: ...` の最後の行(あれば)。CLI の長い前置きから要点だけ拾う。
+    public static func lastErrorLine(_ stderr: String) -> String? {
+        var found: String? = nil
+        for raw in stderr.components(separatedBy: .newlines) {
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            if line.hasPrefix("ERROR") || line.contains(" ERROR: ") { found = line }
+        }
+        return found
+    }
+}
+
 /// 1 回のプロセス実行。terminate は何度呼んでもよい。
 final class ProcessRun: @unchecked Sendable {
     private let process = Process()
@@ -178,6 +338,7 @@ final class ProcessRun: @unchecked Sendable {
     private var outcome: AIError?          // 先に決まった理由(時間切れ・キャンセル・大きすぎ)
     private var finished = false
     private let input: Data, timeout: TimeInterval, cap: Int
+    private var restTail = Data()
 
     init(executable: String, arguments: [String], input: Data, timeout: TimeInterval, maxOutputBytes: Int, environment: [String: String] = [:]) {
         process.executableURL = URL(fileURLWithPath: executable)
@@ -195,7 +356,30 @@ final class ProcessRun: @unchecked Sendable {
         let first = outcome == nil && !finished
         if first { outcome = e }
         lock.unlock()
-        if first, process.isRunning { process.terminate() }
+        if first { terminateForcefully() }
+    }
+
+    /// SIGTERM で止まらないコマンドのために、2秒後に SIGKILL へ格上げする。
+    private func terminateForcefully() {
+        guard process.isRunning else { return }
+        process.terminate()
+        let pid = process.processIdentifier
+        DispatchQueue.global().asyncAfter(deadline: .now() + 2) { [weak self] in
+            guard let self, self.process.isRunning, self.process.processIdentifier == pid else { return }
+            kill(pid, SIGKILL)
+        }
+    }
+
+    /// 終了後の残り読み。子孫プロセスが出力を握っていると EOF が来ないため、待ちに上限を付ける。
+    private func readRestCapped(_ handle: FileHandle) -> Data {
+        let sem = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async { [weak self] in
+            let d = (try? handle.readToEnd()) ?? Data()
+            if let self { self.lock.lock(); self.restTail = d; self.lock.unlock() }
+            sem.signal()
+        }
+        guard sem.wait(timeout: .now() + 0.5) == .success else { return Data() }
+        return lock.withLock { restTail }
     }
 
     func cancel() { setOutcome(.cancelled) }
@@ -228,6 +412,9 @@ final class ProcessRun: @unchecked Sendable {
                 cont.resume(throwing: AIError.launchFailed(error.localizedDescription))
                 return
             }
+            // 起動の前後でキャンセル・時間切れが入っていたら、起動したプロセスを止める
+            lock.lock(); let postOutcome = outcome; lock.unlock()
+            if postOutcome != nil { terminateForcefully() }
             let data = input
             DispatchQueue.global().async {
                 try? stdin.fileHandleForWriting.write(contentsOf: data)
@@ -241,7 +428,7 @@ final class ProcessRun: @unchecked Sendable {
         stdout.fileHandleForReading.readabilityHandler = nil
         stderr.fileHandleForReading.readabilityHandler = nil
         // 残りを読む(上限まで)
-        let rest = (try? stdout.fileHandleForReading.readToEnd()) ?? Data()
+        let rest = readRestCapped(stdout.fileHandleForReading)
         let (why, o, e) = lock.withLock { () -> (AIError?, Data, Data) in
             finished = true
             if out.count <= cap { out.append(rest.prefix(max(0, cap + 1 - out.count))) }
@@ -273,7 +460,7 @@ public final class FakeAIProvider: AIProvider, @unchecked Sendable {
         case .reply(let s): return s
         case .fail(let e): throw e
         case .delay(let s, let r):
-            do { try await Task.sleep(nanoseconds: UInt64(s * 1_000_000_000)) } catch { throw AIError.cancelled }
+            do { try await Task.sleep(nanoseconds: UInt64((s.isFinite ? max(0, min(s, 3600)) : 0) * 1_000_000_000)) } catch { throw AIError.cancelled }
             return r
         }
     }

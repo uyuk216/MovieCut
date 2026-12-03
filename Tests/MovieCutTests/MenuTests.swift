@@ -6,6 +6,11 @@ import MovieCutCore
 /// M5: メニューバーの構成・有効/無効・ラジオ、依存バナー、Dock、ヘルプ文書、About。
 @MainActor
 final class MenuTests: XCTestCase {
+    override func setUp() {
+        super.setUp()
+        SettingsWindowController.suppressWindow = true   // 実ウィンドウは出さない(要求の回数だけ数える)
+    }
+
     private func makeModel() -> ProjectModel {
         let m = ProjectModel(project: .new())
         m.voiceProviderFactory = { _ in ToneVoiceProvider() }
@@ -33,11 +38,11 @@ final class MenuTests: XCTestCase {
         XCTAssertEqual(AppMenuSpec.settings(s).title, "設定…")
         XCTAssertEqual(AppMenuSpec.settings(s).shortcut, sc(",", .command))
         let file = AppMenuSpec.file(s)
-        XCTAssertEqual(file.map(\.title), ["素材を追加…", "画面を収録…", "PSDを読み込む…", "SVGを読み込む…", "MIDIを読み込む…", "連番画像を読み込む…", "立ち絵パーツのフォルダを読み込む…", "PSDから立ち絵を作る…", "FCP XMLを読み込む…", "Premiere Pro プロジェクト(.prproj)を読み込む…", "素材ブラウザを開く…", "フォントを追加…"])
-        XCTAssertEqual(file.map(\.shortcut), [sc("i", .command), nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil])
+        XCTAssertEqual(file.map(\.title), ["素材を追加…", "画面を収録…", "ボイスオーバー・カメラを収録…", "PSDを読み込む…", "SVGを読み込む…", "MIDIを読み込む…", "連番画像を読み込む…", "立ち絵パーツのフォルダを読み込む…", "PSDから立ち絵を作る…", "FCP XMLを読み込む…", "Premiere Pro プロジェクト(.prproj)を読み込む…", "素材ブラウザを開く…", "フォントを追加…"])
+        XCTAssertEqual(file.map(\.shortcut), [sc("i", .command), nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil])
         XCTAssertEqual(AppMenuSpec.exportCurrent(s).title, "MP4 を書き出す…")
         XCTAssertEqual(AppMenuSpec.exportCurrent(s).shortcut, sc("e", .command))
-        XCTAssertEqual(AppMenuSpec.clipEdit(s).map(\.title), ["クリップを分割", "クリップを複製", "クリップをロック", "クリップを消音", "立ち絵クリップを声の長さに合わせる", "クリップを削除", "すき間を詰めて削除", "選択クリップを再生ヘッドに揃える", "選択クリップをつなげて並べる", "1 コマ前へ動かす", "1 コマ後ろへ動かす", "手ぶれ補正（映像を滑らかにする）", "縦動画に自動リフレーム", "動きに追従させる", "複合クリップにまとめる", "複合クリップを解除", "複合クリップの中を編集", "複合クリップから出る", "選択からシーンを作成", "シーン一覧…", "シーンを開く", "シーンから出る", "グループにする", "グループを解除", "グループを無効にする", "グループを複合クリップにまとめる(画像を合成)"])
+        XCTAssertEqual(AppMenuSpec.clipEdit(s).map(\.title), ["クリップを分割", "クリップを複製", "クリップをロック", "クリップを消音", "立ち絵クリップを声の長さに合わせる", "クリップを削除", "すき間を詰めて削除", "選択クリップを再生ヘッドに揃える", "選択クリップをつなげて並べる", "1 コマ前へ動かす", "1 コマ後ろへ動かす", "手ぶれ補正（映像を滑らかにする）", "縦動画に自動リフレーム", "動きに追従させる", "擬似カメラロール…", "複合クリップにまとめる", "複合クリップを解除", "複合クリップの中を編集", "複合クリップから出る", "選択からシーンを作成", "シーン一覧…", "シーンを開く", "シーンから出る", "グループにする", "グループを解除", "グループを無効にする", "グループを複合クリップにまとめる(画像を合成)"])
         // 編集メニューに残るのはキャラクターと台本だけ。テキスト・ぼかし範囲はクリップメニューへ移った
         let add = AppMenuSpec.editAdd(s)
         XCTAssertEqual(add.map(\.title), ["キャラクターを追加", "台本から音声を作る"])
@@ -56,7 +61,7 @@ final class MenuTests: XCTestCase {
         XCTAssertEqual(AppMenuSpec.customFps(s).title, "カスタム…")
         XCTAssertEqual(AppMenuSpec.codecItems(s).map(\.title), ["H.264", "HEVC", "ProRes 422（.mov）", "ProRes 422 HQ（.mov）", "ProRes 422 LT（.mov）", "ProRes 422 Proxy（.mov・下書き用）", "ProRes 4444（.mov・透明を残せる）"])
         XCTAssertEqual(AppMenuSpec.backgroundItems(s).map(\.title), ["黒", "白", "緑（クロマキー）", "透明（ProRes 4444・APNG 用）"])
-        XCTAssertEqual(AppMenuSpec.help.map { $0.map(\.title) }, [["キーボードショートカット一覧"], ["VOICEVOX 公式サイト", "AquesTalkPlayer 公式サイト"], ["ライセンス", "第三者の規約"]])
+        XCTAssertEqual(AppMenuSpec.help.map { $0.map(\.title) }, [["キーボードショートカット一覧"], ["VOICEVOX 公式サイト", "AquesTalkPlayer 公式サイト"], ["ライセンス", "第三者の規約"], ["システムレポートを書き出す…"]])
     }
 
     func testNoDuplicateAcceleratorsAndNoClashWithSystemOnes() {
@@ -100,7 +105,8 @@ final class MenuTests: XCTestCase {
         XCTAssertFalse(s.hasDocument)
         for spec in AppMenuSpec.all(s) {
             switch spec.command {
-            case .about, .checkForUpdates, .welcomeAtLaunchToggle, .helpShortcuts, .helpVoicevox, .helpAquestalk, .helpLicense, .helpThirdParty, .previewBackground, .previewTier, .previewProxyToggle, .proxyAutoCreateToggle, .guide, .previewSnapToggle, .addFont: XCTAssertTrue(spec.enabled, "\(spec.title)")
+            // 設定… はアプリ設定のため、プロジェクト無しでも常時有効
+            case .settings, .about, .checkForUpdates, .welcomeAtLaunchToggle, .helpShortcuts, .helpVoicevox, .helpAquestalk, .helpLicense, .helpThirdParty, .systemReport, .previewBackground, .previewTier, .previewProxyToggle, .proxyAutoCreateToggle, .guide, .previewSnapToggle, .previewGuidesVisibilityToggle, .addFont: XCTAssertTrue(spec.enabled, "\(spec.title)")
             default: XCTAssertFalse(spec.enabled, "\(spec.title) が有効です")
             }
         }
@@ -148,7 +154,8 @@ final class MenuTests: XCTestCase {
         let s = state { $0.isLocked = true; $0.hasSelection = true; $0.canSplit = true }
         for spec in AppMenuSpec.all(s) {
             switch spec.command {
-            case .about, .checkForUpdates, .welcomeAtLaunchToggle, .helpShortcuts, .helpVoicevox, .helpAquestalk, .helpLicense, .helpThirdParty, .fullScreen, .previewBackground, .previewTier, .previewProxyToggle, .proxyAutoCreateToggle, .guide, .previewSnapToggle, .addFont: XCTAssertTrue(spec.enabled, "\(spec.title)")
+            // 設定… はアプリ設定のため、書き出し中でも常時有効
+            case .settings, .about, .checkForUpdates, .welcomeAtLaunchToggle, .helpShortcuts, .helpVoicevox, .helpAquestalk, .helpLicense, .helpThirdParty, .systemReport, .fullScreen, .previewBackground, .previewTier, .previewProxyToggle, .proxyAutoCreateToggle, .guide, .previewSnapToggle, .previewGuidesVisibilityToggle, .addFont: XCTAssertTrue(spec.enabled, "\(spec.title)")
             default: XCTAssertFalse(spec.enabled, "\(spec.title) が書き出し中も有効です")
             }
         }
@@ -160,6 +167,7 @@ final class MenuTests: XCTestCase {
         noModel.welcomeAtLaunch = WelcomeSettings.showAtLaunch()   // 起動時の画面の設定は本人の環境の値を読む
         noModel.previewTier = PreviewTierStore.current              // プレビュー画質も保存された値を読む
         noModel.previewSnapEnabled = PreviewSnapStore.current       // スナップも保存された値を読む
+        noModel.previewGuidesVisible = PreviewGuideStore.isVisible   // ガイド線の表示 ON/OFF も保存された値を読む
         noModel.proxyAutoCreateEnabled = ProxySettings.autoCreateEnabled()   // プロキシの自動作成も保存された値を読む
         XCTAssertEqual(MenuState(model: nil), noModel)
         var s = MenuState(model: m)
@@ -238,6 +246,12 @@ final class MenuTests: XCTestCase {
     }
 
     func testCustomFpsOpensSheetAndAppliesInOneUndoStep() {
+        // applyCustomFps は「最近使ったカスタム fps」(本番と同じ recentCustomFrameRates キー)に書く。
+        // 本人の履歴を消さないよう、開始時に退避し、終了時に元へ戻す(無かったときはキーごと削除)。
+        let recent = RecentCustoms.frameRates()
+        let savedRecent = recent.defaults.object(forKey: recent.key)
+        defer { if let savedRecent { recent.defaults.set(savedRecent, forKey: recent.key) } else { recent.clear() } }
+        recent.clear()
         let m = makeModel()
         AppMenu.perform(.fpsCustom, model: m)
         XCTAssertTrue(m.showFpsSheet)
@@ -248,7 +262,6 @@ final class MenuTests: XCTestCase {
         XCTAssertEqual(m.project.fps, 60)
         m.setFps(500)
         XCTAssertEqual(m.project.fps, 60); XCTAssertNotNil(m.errorMessage)
-        RecentCustoms.frameRates().clear()
     }
 
     func testCodecItemShowsCautionForHugeSizes() {
@@ -267,15 +280,24 @@ final class MenuTests: XCTestCase {
         XCTAssertEqual(m.project.fps, 60)
     }
 
-    func testVideoSettingsItemOpensTheSheetLikeSettings() {
+    func testSettingsItemIsAlwaysEnabledAndOpensTheWindow() {
+        XCTAssertTrue(AppMenuSpec.settings(MenuState()).enabled, "プロジェクト無しでも開ける")
+        XCTAssertTrue(AppMenuSpec.settings(state { $0.isLocked = true }).enabled, "ロック中でも開ける(アプリ設定のため)")
+        let n = SettingsWindowController.showRequestCount
+        AppMenu.perform(.settings, model: nil)
+        XCTAssertEqual(SettingsWindowController.showRequestCount, n + 1, "モデルが無くても設定ウィンドウを開く")
+    }
+
+    func testVideoSettingsItemOpensTheWindowLikeSettings() {
         let s = state()
         XCTAssertEqual(AppMenuSpec.videoSettings(s).title, "動画の設定…")
         XCTAssertNil(AppMenuSpec.videoSettings(s).shortcut, "⌘, は設定…が持つ")
         XCTAssertFalse(AppMenuSpec.videoSettings(MenuState()).enabled)
         XCTAssertFalse(AppMenuSpec.videoSettings(state { $0.isLocked = true }).enabled)
         let m = makeModel()
+        let n = SettingsWindowController.showRequestCount
         AppMenu.perform(.videoSettings, model: m)
-        XCTAssertTrue(m.showSettings)
+        XCTAssertEqual(SettingsWindowController.showRequestCount, n + 1)
     }
 
     func testOutputMenuOrderIsBetweenGoAndView() {
@@ -312,8 +334,9 @@ final class MenuTests: XCTestCase {
         AppMenu.perform(.resolution(ResolutionPresets.customKey), model: m)
         XCTAssertTrue(m.showResolutionSheet)
         m.showResolutionSheet = false
+        let n = SettingsWindowController.showRequestCount
         AppMenu.perform(.settings, model: m)
-        XCTAssertTrue(m.showSettings)
+        XCTAssertEqual(SettingsWindowController.showRequestCount, n + 1)
         AppMenu.perform(.addText, model: nil)
     }
 
@@ -336,11 +359,12 @@ final class MenuTests: XCTestCase {
         AppMenu.perform(.addText, model: m)
         AppMenu.perform(.background("#ffffff"), model: m)
         AppMenu.perform(.codec("hevc"), model: m)
-        AppMenu.perform(.settings, model: m)
+        let n = SettingsWindowController.showRequestCount
+        AppMenu.perform(.settings, model: m)   // 設定ウィンドウはロック中でも開ける(アプリ設定のため)
+        XCTAssertEqual(SettingsWindowController.showRequestCount, n + 1)
         XCTAssertTrue(m.project.allClips.isEmpty)
         XCTAssertEqual(m.project.bg, "#000000")
         XCTAssertEqual(m.project.codec, "h264")
-        XCTAssertFalse(m.showSettings)
     }
 
     func testSplitAndDeleteThroughMenu() {
@@ -395,7 +419,8 @@ final class MenuTests: XCTestCase {
         XCTAssertTrue(a.state.hasDocument)
         XCTAssertEqual(a.state.codec, "h264")
         m.setCodec("hevc")
-        try? await Task.sleep(nanoseconds: 100_000_000)
+        // 状態の更新は main キューの次の周回(DispatchQueue.main.async)。固定の待ちでなく、反映されるまで最大 2 秒だけ待つ。
+        for _ in 0..<100 where a.state.codec != "hevc" { try? await Task.sleep(nanoseconds: 20_000_000) }
         XCTAssertEqual(a.state.codec, "hevc")
         let other = makeModel()
         a.deactivate(other)             // 前面でないものを外しても変わらない

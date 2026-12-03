@@ -70,6 +70,33 @@ public struct ObjectTrack: Codable, Equatable, Sendable {
 
     public var hasValidSamples: Bool { samples.contains { $0.rect?.isValid == true } }
 
+    /// 分割(全体精査 領域10 B1): オブジェクトマスクと同じ規則。見失い時刻も振り分ける
+    /// (見失いが左側にあるなら、右側は追跡が成立していないので nil)。
+    public func split(at cut: Double) -> (left: ObjectTrack?, right: ObjectTrack?) {
+        var l = self
+        l.samples = samples.filter { $0.t <= cut }
+        var r = self
+        r.samples = samples.filter { $0.t >= cut }.map { TrackSample(t: $0.t - cut, rect: $0.rect) }
+        if let lost = lostAt {
+            if lost < cut { return (l.samples.isEmpty ? nil : l, nil) }
+            if lost > cut { l.lostAt = nil }
+            r.lostAt = lost - cut
+        }
+        return (l.samples.isEmpty ? nil : l, r.samples.isEmpty ? nil : r)
+    }
+
+    /// 頭トリム(頭が d 進む): サンプルと見失い時刻を -d する。頭より前は落とす
+    /// (`normalized` の約束と揃える)。見失いが新しい頭より前なら、残りは全て見失い後なのでサンプルは空にする。
+    public func shiftedByHead(_ d: Double) -> ObjectTrack {
+        var o = self
+        o.samples = samples.map { TrackSample(t: $0.t - d, rect: $0.rect) }.filter { $0.t >= 0 }
+        if let lost = lostAt {
+            o.lostAt = max(0, lost - d)
+            o.samples = o.samples.filter { $0.t <= o.lostAt! }
+        }
+        return o
+    }
+
     /// 見失いで打ち切られた結果か。
     public var isLost: Bool { lostAt != nil }
 
@@ -83,7 +110,7 @@ public struct ObjectTrack: Codable, Equatable, Sendable {
         var o = self
         o.startRect = startRect.normalized
         o.samples = samples.filter { $0.t.isFinite && $0.t >= 0 }
-            .map { TrackSample(t: $0.t, rect: $0.rect?.normalized) }
+            .map { TrackSample(t: $0.t, rect: $0.rect.flatMap { $0.isValid ? $0.normalized : nil }) }
             .sorted { $0.t < $1.t }
         if let l = o.lostAt {
             if l.isFinite && l >= 0 {
@@ -177,7 +204,8 @@ public enum ObjectTracking {
                                   frame: (Double) -> CGImage?,
                                   progress: ((Double) -> Void)? = nil,
                                   shouldCancel: (() -> Bool)? = nil) -> TrackingRun? {
-        let n = max(1, Int((max(duration, 0) * sampleRate).rounded(.up)) + 1)
+        let nd = (max(duration.isFinite ? duration : 0, 0) * sampleRate).rounded(.up)
+        let n = max(1, (nd.isFinite && nd < 10_000_000) ? Int(nd) + 1 : 1)
         var out: [CGRect?] = []
         out.reserveCapacity(n)
         var started = false
@@ -305,7 +333,8 @@ public enum ObjectTracking {
         guard canFollow(clip), let ks = keyframes(track: track, follower: clip) else { return false }
         let before = clip
         clip.tracking = track
-        for key in followKeys(for: clip) { clip.keyframes[key] = nil }
+        // 再生成されるキーだけを置き換える(大きさが一定で scale キーが生成されないとき、既存の scale キーまで消さない)
+        for key in followKeys(for: clip) where ks[key] != nil { clip.keyframes[key] = nil }
         for (k, v) in ks { clip.keyframes[k] = v }
         return clip != before
     }

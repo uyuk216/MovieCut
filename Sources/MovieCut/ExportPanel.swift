@@ -36,11 +36,15 @@ final class ExportPanelOptions: NSObject {
     /// 字幕トラック(mov_text)の埋め込み(既定オフ = 従来どおり)。MP4 のときだけ効く。
     private let embedBox = NSButton(checkboxWithTitle: L10n.t("字幕を埋め込む"), target: nil, action: nil)
     private let loudnessPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    /// 音声チャンネル(ステレオ / 5.1 サラウンド。既定はステレオ = 従来どおり)。保存パネル内の一時選択で、プロジェクトには保存しない。
+    private let channelsPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     weak var panel: NSSavePanel?
     /// 「現在の設定」で書き出すときのコーデック(ProRes なら .mov)。
     private let projectCodec: String
+    /// コンテナ(MP4 / MOV)。H.264 / HEVC の「現在の設定」のときだけ選べる(プリセットは自分の .mp4、ProRes は .mov 固定)。初期値はプロジェクトの設定。
+    private let containerPopup = NSPopUpButton(frame: .zero, pullsDown: false)
 
-    init(documentName: String, initial: ExportChoice, custom: [ExportSpec], projectCodec: String = "h264") {
+    init(documentName: String, initial: ExportChoice, custom: [ExportSpec], projectCodec: String = "h264", projectContainer: OutputContainer = .mp4) {
         self.documentName = documentName
         self.projectCodec = projectCodec
         var list: [ExportChoice] = [.current] + ExportPreset.allCases.map { .builtin($0) } + custom.map { .custom($0) }
@@ -65,11 +69,31 @@ final class ExportPanelOptions: NSObject {
         loudnessPopup.selectItem(at: Self.loudnessTargetChoices.firstIndex(of: LoudnessNormalizationSettings.defaultTargetLUFS) ?? 0)
         loudnessPopup.isEnabled = false
         loudnessPopup.setAccessibilityIdentifier("export-loudness-target")
+        for c in ExportAudioChannels.allCases { channelsPopup.addItem(withTitle: L10n.t(c.label)) }
+        channelsPopup.selectItem(at: ExportAudioChannels.allCases.firstIndex(of: .stereo) ?? 0)
+        channelsPopup.toolTip = L10n.t("5.1 サラウンドは mp4 / m4a の AAC 6ch で書き出します。ラウドネス正規化と ProRes(.mov)の音声はステレオのままです。")
+        channelsPopup.setAccessibilityIdentifier("export-audio-channels")
+        for c in OutputContainer.allCases { containerPopup.addItem(withTitle: c.title) }
+        containerPopup.selectItem(at: OutputContainer.allCases.firstIndex(of: projectContainer) ?? 0)
+        containerPopup.target = self
+        containerPopup.action = #selector(kindChanged(_:))
+        containerPopup.setAccessibilityIdentifier("export-container")
+        containerPopup.isEnabled = initial.spec == nil && !OutputPlan.isProRes(projectCodec)
         embedBox.state = .off
         embedBox.setAccessibilityIdentifier("export-embed-subtitles")
         // 最初の選択が音声のみ / ProRes のときは、最初から無効にしておく(kindChanged と同じ条件)
-        embedBox.isEnabled = !initial.audioOnly && !(initial.spec == nil && OutputPlan.isProRes(projectCodec))
+        embedBox.isEnabled = !initial.audioOnly && !(initial.spec == nil && OutputPlan.isProRes(projectCodec)) && !(initial.spec == nil && selectedContainer == .mov)
     }
+
+    /// 選んだコンテナ(音声のみ・プリセット・ProRes のときはプロジェクト側の値を使わせないよう nil)。
+    var selectedContainer: OutputContainer {
+        let i = containerPopup.indexOfSelectedItem
+        return i >= 0 && i < OutputContainer.allCases.count ? OutputContainer.allCases[i] : .mp4
+    }
+    /// 「現在の設定」で、実際に書くコンテナ(ProRes は MOV 固定)。
+    private var currentContainer: OutputContainer { OutputPlan.resolvedContainer(codec: projectCodec, container: selectedContainer) }
+    /// 書き出しに渡すコンテナの上書き(「現在の設定」のときだけ。それ以外は nil = プリセット優先)。
+    var containerOverride: OutputContainer? { selectedChoice.spec == nil ? selectedContainer : nil }
 
     @objc func loudnessToggled(_ sender: Any?) { loudnessPopup.isEnabled = loudnessBox.state == .on }
 
@@ -86,6 +110,12 @@ final class ExportPanelOptions: NSObject {
         embedBox.state == .on ? SubtitleEmbedSettings(enabled: true) : .disabled
     }
 
+    /// 選んだ音声チャンネル(既定はステレオ)。
+    var selectedAudioChannels: ExportAudioChannels {
+        let i = channelsPopup.indexOfSelectedItem
+        return i >= 0 && i < ExportAudioChannels.allCases.count ? ExportAudioChannels.allCases[i] : .stereo
+    }
+
     var selectedChoice: ExportChoice { choices[max(0, min(kindPopup.indexOfSelectedItem, choices.count - 1))] }
     var selectedBitrate: Double? {
         let i = ratePopup.indexOfSelectedItem
@@ -96,23 +126,24 @@ final class ExportPanelOptions: NSObject {
     @objc func kindChanged(_ sender: Any?) {
         let c = selectedChoice
         guard let panel else { return }
+        containerPopup.isEnabled = c.spec == nil && !OutputPlan.isProRes(projectCodec)
         panel.allowedContentTypes = [contentType(for: c)]
-        panel.nameFieldStringValue = c.spec?.suggestedFileName(documentName: documentName) ?? documentName + "." + OutputPlan.fileExtension(forCodec: projectCodec)
-        panel.title = c.spec.map { String(format: L10n.t("書き出し — %@"), $0.name) } ?? (OutputPlan.isProRes(projectCodec) ? String(format: L10n.t("%@ 書き出し"), OutputPlan.codecLabel(projectCodec)) : L10n.t("MP4 書き出し"))
-        // 埋め込みは MP4 だけ(音声のみと ProRes の .mov では字幕トラックを入れない)
-        embedBox.isEnabled = !c.audioOnly && !(c.spec == nil && OutputPlan.isProRes(projectCodec))
+        panel.nameFieldStringValue = c.spec?.suggestedFileName(documentName: documentName) ?? documentName + "." + currentContainer.fileExtension
+        panel.title = c.spec.map { String(format: L10n.t("書き出し — %@"), $0.name) } ?? (OutputPlan.isProRes(projectCodec) ? String(format: L10n.t("%@ 書き出し"), OutputPlan.codecLabel(projectCodec)) : String(format: L10n.t("%@ 書き出し"), currentContainer.title))
+        // 埋め込みは MP4 だけ(音声のみ・プリセット以外の ProRes / MOV では字幕トラックを入れない)
+        embedBox.isEnabled = !c.audioOnly && !(c.spec == nil && currentContainer == .mov)
     }
 
-    /// 保存先の種類。音声のみは m4a、「現在の設定」で ProRes のときは .mov、他は mp4。
+    /// 保存先の種類。音声のみは m4a、「現在の設定」で MOV(ProRes を含む)なら .mov、他は mp4。
     func contentType(for c: ExportChoice) -> UTType {
         if c.audioOnly { return .mpeg4Audio }
-        if c.spec == nil, OutputPlan.isProRes(projectCodec) { return .quickTimeMovie }
+        if c.spec == nil, currentContainer == .mov { return .quickTimeMovie }
         return .mpeg4Movie
     }
 
     /// 保存パネルのアクセサリ(範囲のチェックがあれば上に置く)。
     func accessoryView(rangeBox: NSButton?) -> NSView {
-        let rows: [(String, NSView)] = [("書き出しの種類", kindPopup), ("ビットレート", ratePopup), ("目標ラウドネス", loudnessPopup)]
+        let rows: [(String, NSView)] = [("書き出しの種類", kindPopup), ("コンテナ", containerPopup), ("ビットレート", ratePopup), ("音声チャンネル", channelsPopup), ("目標ラウドネス", loudnessPopup)]
         // 行: 範囲(あれば)+ 種類・ビットレート + ラウドネスのチェック + 目標ラウドネス + 字幕埋め込みのチェック
         let h: CGFloat = CGFloat(rows.count + 2 + (rangeBox == nil ? 0 : 1)) * 30 + 8
         let wrap = NSView(frame: NSRect(x: 0, y: 0, width: 380, height: h))
@@ -128,10 +159,14 @@ final class ExportPanelOptions: NSObject {
                 wrap.addSubview(loudnessBox)
                 y -= 30
             }
-            let l = NSTextField(labelWithString: label)
+            let l = NSTextField(labelWithString: L10n.t(label))
             l.frame = NSRect(x: 12, y: y + 2, width: 96, height: 20)
             control.frame = NSRect(x: 112, y: y, width: 250, height: 24)
-            if label != "目標ラウドネス" { control.setAccessibilityIdentifier(label == "ビットレート" ? "export-bitrate" : "export-kind") }
+            switch label {
+            case "ビットレート": control.setAccessibilityIdentifier("export-bitrate")
+            case "書き出しの種類": control.setAccessibilityIdentifier("export-kind")
+            default: break   // 音声チャンネル / 目標ラウドネスは生成時に設定済み
+            }
             wrap.addSubview(l)
             wrap.addSubview(control)
             y -= 30

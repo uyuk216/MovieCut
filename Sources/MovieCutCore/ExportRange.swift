@@ -84,16 +84,41 @@ public enum ExportRangeEditing {
 // MARK: - 画像の形式と連番の名前
 
 public enum StillFormat: String, CaseIterable {
-    case png, jpeg
+    case png, jpeg, heic, tiff
 
-    public var fileExtension: String { self == .png ? "png" : "jpg" }
-    public var title: String { self == .png ? "PNG" : "JPEG" }
-    var utType: UTType { self == .png ? .png : .jpeg }
+    public var fileExtension: String {
+        switch self {
+        case .png: return "png"
+        case .jpeg: return "jpg"
+        case .heic: return "heic"
+        case .tiff: return "tiff"
+        }
+    }
+    public var title: String {
+        switch self {
+        case .png: return "PNG"
+        case .jpeg: return "JPEG"
+        case .heic: return "HEIC"
+        case .tiff: return "TIFF"
+        }
+    }
+    var utType: UTType {
+        switch self {
+        case .png: return .png
+        case .jpeg: return .jpeg
+        case .heic: return .heic
+        case .tiff: return .tiff
+        }
+    }
+    /// 保存パネルに渡す、選べる形式の一覧。
+    public static var contentTypes: [UTType] { allCases.map(\.utType) }
 
     public init?(cliName: String) {
         switch cliName.lowercased() {
         case "png": self = .png
         case "jpg", "jpeg": self = .jpeg
+        case "heic": self = .heic
+        case "tif", "tiff": self = .tiff
         default: return nil
         }
     }
@@ -116,8 +141,10 @@ public enum ImageSequenceNaming {
 
 public enum StillExporter {
     public static let jpegQuality = 0.92
+    /// HEIC も JPEG と同じ品質で書く(非可逆の形式は品質を揃える)。
+    public static let heicQuality = jpegQuality
 
-    /// 1 コマを描いて、PNG / JPEG で書く(プロジェクトの解像度・ビューアと同じ `Renderer`)。
+    /// 1 コマを描いて、PNG / JPEG / HEIC / TIFF で書く(プロジェクトの解像度・ビューアと同じ `Renderer`)。
     public static func write(project: Project, assets: RenderAssets = RenderAssets(), at t: Double, format: StillFormat, to url: URL,
                              pluginEffectProviders: [any VideoEffectProviding] = []) throws {
         guard project.width > 0, project.height > 0 else { throw ExportError.noOutputSize(width: project.width, height: project.height) }
@@ -132,6 +159,7 @@ public enum StillExporter {
         }
         var props: [CFString: Any] = [:]
         if format == .jpeg { props[kCGImageDestinationLossyCompressionQuality] = jpegQuality }
+        if format == .heic { props[kCGImageDestinationLossyCompressionQuality] = heicQuality }
         CGImageDestinationAddImage(dest, img, props as CFDictionary)
         guard CGImageDestinationFinalize(dest) else { throw ExportError.writerFailed(nil) }
     }
@@ -165,7 +193,7 @@ public enum ImageSequenceExporter {
         catch { throw ExportError.cannotCreateWriter(error) }
         let rate = project.frameRate
         let t0 = range?.start ?? 0
-        let work = Task.detached(priority: .userInitiated) { () throws -> Result in
+        let work = Task.detached(priority: .userInitiated) { try await ExportRenderThread.runCancellable { isCancelled throws -> Result in
             let renderer = Renderer(project: project, assets: assets, pluginEffectProviders: pluginEffectProviders)
             assets.beginExportMode()
             defer { assets.endExportMode() }
@@ -173,7 +201,7 @@ public enum ImageSequenceExporter {
             func cleanup() { for f in written { try? FileManager.default.removeItem(at: directory.appendingPathComponent(f)) } }
             var last = -1.0
             for i in 0..<p.frames {
-                if Task.isCancelled { cleanup(); throw CancellationError() }
+                if isCancelled() { cleanup(); throw CancellationError() }
                 let name = ImageSequenceNaming.fileName(base: base, index: i + 1, digits: p.digits, format: format)
                 do {
                     try autoreleasepool {
@@ -186,6 +214,7 @@ public enum ImageSequenceExporter {
                 if v - last >= 0.001 || i + 1 == p.frames { last = v; progress?(v) }
             }
             return Result(directory: directory, frameCount: written.count, files: written)
+        }
         }
         return try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
     }

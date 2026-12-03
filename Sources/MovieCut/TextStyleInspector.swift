@@ -13,6 +13,8 @@ struct TextStyleInspector: View {
     @State private var showSave = false
     @State private var draftName = ""
     @State private var renamingId: String?
+    /// 文字ごとの装飾: 足す対象の文字列の入力欄。
+    @State private var draftSpanBase = ""
 
     private var clip: Clip? { model.clip(clipId) }
     private static let pct: (Double) -> String = { "\(Int(($0 * 100).rounded()))%" }
@@ -30,7 +32,7 @@ struct TextStyleInspector: View {
     // MARK: 吹き出し(B-2)
 
     @ViewBuilder private func bubbleSection(_ c: Clip) -> some View {
-        InspectorSection(title: L10n.t("吹き出し"))
+        InspectorSubsection("inspector.textStyle.balloon") {
         Toggle(L10n.t("吹き出しを付ける"), isOn: Binding(get: { c.bubble != nil }, set: { on in
             model.setBubble(on ? Bubble() : nil, name: on ? "吹き出しを付ける" : "吹き出しを外す", clipId: clipId)
         }))
@@ -56,6 +58,7 @@ struct TextStyleInspector: View {
             }
             .padding(.leading, 10)
             .disabled(model.isLocked)
+        }
         }
     }
 
@@ -97,7 +100,7 @@ struct TextStyleInspector: View {
     // MARK: スタイル
 
     @ViewBuilder private func styleSection(_ c: Clip) -> some View {
-        InspectorSection(title: L10n.t("スタイル"))
+        InspectorSubsection("inspector.textStyle.style") {
         HStack(spacing: 8) {
             Menu {
                 ForEach(TextStyleLibrary.builtins.filter { !$0.id.hasPrefix(TextStyleLibrary.titlePrefix) }) { s in Button(s.name) { model.applyTextStyle(id: s.id, clipId: clipId) } }
@@ -142,6 +145,7 @@ struct TextStyleInspector: View {
                 Button(L10n.t("変更")) { if let id = renamingId { model.renameTextStyle(id: id, to: draftName) }; renamingId = nil }
                 Button(L10n.t("キャンセル"), role: .cancel) { renamingId = nil }
             }
+        }
     }
 
     // MARK: 装飾
@@ -169,7 +173,7 @@ struct TextStyleInspector: View {
 
     @ViewBuilder private func decorationSections(_ c: Clip) -> some View {
         let st = c.textStyle ?? TextStyle()
-        InspectorSection(title: c.type == .voice ? "字幕の装飾" : "装飾")
+        InspectorSubsection("inspector.textStyle.decoration", title: c.type == .voice ? "字幕の装飾" : "装飾") {
         // 影
         toggle("影", isOn: st.shadow != nil, name: "影の変更") { $0.shadow = $1 ? TextStyle.Shadow() : nil }
         if let sh = st.shadow {
@@ -182,16 +186,61 @@ struct TextStyleInspector: View {
             }
             .padding(.leading, 10)
         }
-        // 外縁(縁取りのさらに外に、色の帯を 1 本。二重縁取り)
-        toggle("外側の縁（二重縁取り）", isOn: st.outer != nil, name: "外縁の変更") { $0.outer = $1 ? TextStyle.Outer() : nil }
+        // 縁取りの太さ(未設定 = 従来の 0.22)
+        slider("縁取りの太さ（文字の大きさに対して）", value: st.outlineWidthOrDefault, range: TextStyle.outlineWidthRange, step: 0.01,
+               format: { String(format: "%.2f", $0) }, name: "縁取りの太さの変更") {
+            $0.outlineWidth = abs($1 - TextStyle.defaultOutlineWidth) < 0.001 ? nil : $1
+        }
+        // 外縁(縁取りのさらに外に、色の帯。1 段目 + 2 段目以降で多重縁取り)
+        toggle("外側の縁（二重縁取り）", isOn: st.outer != nil, name: "外縁の変更") { $0.outer = $1 ? TextStyle.Outer() : nil; if !$1 { $0.outers = nil } }
         if let o = st.outer {
             VStack(alignment: .leading, spacing: 6) {
                 color("縁の色", hex: o.color, name: "外縁の色の変更") { $0.outer?.color = $1 }
                 slider("太さ（文字の大きさに対して）", value: o.widthOrDefault, range: 0...TextStyle.Outer.maxWidth, step: 0.01,
                        format: { String(format: "%.2f", $0) }, name: "外縁の変更") { $0.outer?.width = $1 }
+                ForEach(Array((st.outers ?? []).enumerated()), id: \.offset) { i, ob in
+                    Divider()
+                    HStack {
+                        Text(L10n.t("\(i + 2) 段目")).font(MCDesign.Font.callout)
+                        Spacer()
+                        Button(L10n.t("削除")) { edit("外縁の段の削除") { if $0.outers?.indices.contains(i) == true { $0.outers?.remove(at: i) } } }
+                            .controlSize(.small).disabled(model.isLocked)
+                    }
+                    color("縁の色", hex: ob.color, name: "外縁の色の変更") { if $0.outers?.indices.contains(i) == true { $0.outers?[i].color = $1 } }
+                    slider("太さ（文字の大きさに対して）", value: ob.widthOrDefault, range: 0...TextStyle.Outer.maxWidth, step: 0.01,
+                           format: { String(format: "%.2f", $0) }, name: "外縁の変更") { if $0.outers?.indices.contains(i) == true { $0.outers?[i].width = $1 } }
+                }
+                if 1 + (st.outers?.count ?? 0) < 1 + TextStyle.maxOuters {
+                    Button(L10n.t("段を追加")) { edit("外縁の段の追加") { $0.outers = ($0.outers ?? []) + [TextStyle.Outer(color: "#000000", width: 0.03)] } }
+                        .controlSize(.small).disabled(model.isLocked)
+                }
             }
             .padding(.leading, 10)
         }
+        // 押し出し(立体シャドウ。向きへ文字の形を重ねて、斜めに伸びる影にする)
+        toggle("押し出し（立体シャドウ）", isOn: st.extrude != nil, name: "押し出しの変更") { $0.extrude = $1 ? TextStyle.Extrude() : nil }
+        if let e = st.extrude {
+            VStack(alignment: .leading, spacing: 6) {
+                color("押し出しの色", hex: e.color, name: "押し出しの色の変更") { $0.extrude?.color = $1 }
+                slider("長さ（文字の大きさに対して）", value: e.lengthOrDefault, range: 0...TextStyle.Extrude.maxLength, step: 0.01,
+                       format: { String(format: "%.2f", $0) }, name: "押し出しの変更") { $0.extrude?.length = $1 }
+                slider("角度（°。0 = 右、90 = 下）", value: e.angle, range: -180...180, step: 1,
+                       format: { "\(Int($0.rounded()))°" }, name: "押し出しの変更") { $0.extrude?.angle = $1 }
+            }
+            .padding(.leading, 10)
+        }
+        // 中点ストレッチ(基準点からの距離で字形を放射状に伸ばす。基準点は文字ブロック全体に対する割合)
+        toggle("中点ストレッチ（基準点から放射状に伸ばす）", isOn: st.stretch != nil, name: "中点ストレッチの変更") { $0.stretch = $1 ? TextStyle.Stretch() : nil }
+        if let sx = st.stretch {
+            VStack(alignment: .leading, spacing: 6) {
+                slider("基準点 横（0 = 左端、1 = 右端）", value: sx.anchorX, range: 0...1, step: 0.01, format: { String(format: "%.2f", $0) }, name: "中点ストレッチの変更") { $0.stretch?.anchorX = $1 }
+                slider("基準点 縦（0 = 上端、1 = 下端）", value: sx.anchorY, range: 0...1, step: 0.01, format: { String(format: "%.2f", $0) }, name: "中点ストレッチの変更") { $0.stretch?.anchorY = $1 }
+                slider("強さ（正で外へ伸び、負で縮む）", value: sx.strengthOrDefault, range: TextStyle.Stretch.strengthRange, step: 0.01, format: { String(format: "%.2f", $0) }, name: "中点ストレッチの変更") { $0.stretch?.strength = $1 }
+            }
+            .padding(.leading, 10)
+        }
+        // 文字ごとの装飾(本文の中の指定した文字列だけ、色・回転・拡大・傾けを変える)
+        if c.type == .text { charDecorEditor(c) }
         // カラオケ字幕(文字クリップだけ。話している部分の色を、クリップの時間で増やす)
         if c.type == .text {
             toggle("カラオケ字幕（話した部分の色を変える）", isOn: st.highlight != nil, name: "カラオケ字幕の変更") { $0.highlight = $1 ? Highlight() : nil }
@@ -218,6 +267,7 @@ struct TextStyleInspector: View {
                 slider("左右の余白（px）", value: b.paddingX, range: 0...200, step: 1, format: Self.px, name: "箱の変更") { $0.box?.paddingX = $1 }
                 slider("上下の余白（px）", value: b.paddingY, range: 0...200, step: 1, format: Self.px, name: "箱の変更") { $0.box?.paddingY = $1 }
                 slider("角の丸み（px）", value: b.cornerRadius, range: 0...100, step: 1, format: Self.px, name: "箱の変更") { $0.box?.cornerRadius = $1 }
+                toggle("行ごとの帯（各行の文字幅に合わせる）", isOn: b.perLineOrDefault, name: "箱の変更") { $0.box?.perLine = $1 ? true : nil }
             }
             .padding(.leading, 10)
         }
@@ -264,12 +314,88 @@ struct TextStyleInspector: View {
         Button { model.setTextStyle({ $0 = TextStyle() }, name: "装飾をリセット", clipId: clipId) } label: { Text(L10n.t("装飾をリセット")).frame(maxWidth: .infinity) }
             .controlSize(.small)
             .disabled(model.isLocked || c.textStyle == nil)
+        }
+    }
+
+    // MARK: 文字ごとの装飾(第2弾)
+
+    private func spanSlider(_ label: String, index i: Int, value: Double, range: ClosedRange<Double>, step: Double, format: @escaping (Double) -> String,
+                            name: String, _ f: @escaping (inout CharStyleSpan, Double) -> Void) -> some View {
+        LiveSlider(label: label, key: nil, value: value, range: range, step: step, format: format,
+                   begin: { model.beginGesture() },
+                   change: { v in model.liveCharDecor({ if $0.indices.contains(i) { f(&$0[i], v) } }, name: name, clipId: clipId) },
+                   end: { model.commitGesture(name) })
+    }
+
+    private struct SpanRow: Identifiable { let id: String; let index: Int; let span: CharStyleSpan }
+
+    private func statusText(_ st: CharDecor.Status) -> String? {
+        switch st {
+        case .applied: return nil
+        case .notFound: return L10n.t("本文に見つからないので、描かれません")
+        case .beforePrevious: return L10n.t("前の指定より前（または重なり）にあるので、描かれません。指定は本文の順に当たります")
+        case .noEffect: return L10n.t("色も変形も未設定なので、何も変わりません")
+        }
+    }
+
+    @ViewBuilder private func charDecorEditor(_ c: Clip) -> some View {
+        let status = CharDecor.diagnose(c.charDecor, in: c.text ?? "")
+        Text(L10n.t("文字ごとの装飾（指定した文字列だけ、色・回転・拡大・傾き）")).font(MCDesign.Font.callout)
+        VStack(alignment: .leading, spacing: 6) {
+            // 行の鍵は編集中だけ安定な開始位置(添字だと、追加・削除で別の span にスライダー・色ピッカーの状態が移る)
+            let keys = CharDecorEditing.rowKeys(c.charDecor, in: c.text ?? "")
+            ForEach(Array(zip(keys, c.charDecor).enumerated()).map { SpanRow(id: $1.0, index: $0, span: $1.1) }) { row in
+                let i = row.index, sp = row.span
+                Divider()
+                HStack {
+                    Text("「\(sp.base)」").font(MCDesign.Font.callout)
+                    Spacer()
+                    Button(L10n.t("削除")) { model.editCharDecor({ if $0.indices.contains(i) { $0.remove(at: i) } }, name: "文字ごとの装飾の削除", clipId: clipId) }
+                        .controlSize(.small).disabled(model.isLocked)
+                }
+                if i < status.count, let msg = statusText(status[i]) {
+                    Text(msg).font(MCDesign.Font.caption).foregroundStyle(.orange)
+                }
+                Toggle(L10n.t("文字色を変える"), isOn: Binding(get: { sp.colorOrNil != nil }, set: { on in
+                    model.editCharDecor({ if $0.indices.contains(i) { $0[i].color = on ? "#ffd400" : nil } }, name: "文字ごとの色の変更", clipId: clipId)
+                })).toggleStyle(.checkbox).font(MCDesign.Font.callout).disabled(model.isLocked)
+                if let col = sp.colorOrNil {
+                    ColorField(label: L10n.t("文字色"), hex: col) { h in
+                        model.coalescedCharDecor({ if $0.indices.contains(i) { $0[i].color = h } }, name: "文字ごとの色の変更", clipId: clipId)
+                    }
+                }
+                spanSlider("回転（°。正 = 時計回り）", index: i, value: sp.rotationOrDefault, range: CharStyleSpan.rotationRange, step: 1,
+                           format: { "\(Int($0.rounded()))°" }, name: "文字ごとの回転の変更") { $0.rotation = $1 }
+                spanSlider("拡大（倍）", index: i, value: sp.scaleOrDefault, range: CharStyleSpan.scaleRange, step: 0.05,
+                           format: { String(format: "%.2f", $0) }, name: "文字ごとの拡大の変更") { $0.scale = $1 }
+                spanSlider("傾き（°。正 = 上が右へ）", index: i, value: sp.skewOrDefault, range: CharStyleSpan.skewRange, step: 1,
+                           format: { "\(Int($0.rounded()))°" }, name: "文字ごとの傾きの変更") { $0.skew = $1 }
+            }
+            HStack(spacing: 8) {
+                TextField(L10n.t("対象の文字列（本文の一部）"), text: $draftSpanBase)
+                    .textFieldStyle(.roundedBorder).font(MCDesign.Font.callout)
+                    .onSubmit { addSpanFromDraft() }
+                Button(L10n.t("追加")) { addSpanFromDraft() }
+                    .controlSize(.small)
+                    .disabled(draftSpanBase.isEmpty || c.charDecor.count >= CharDecorEditing.maxSpans)
+            }
+            .disabled(model.isLocked)
+            if !c.charDecor.isEmpty {
+                Text(L10n.t("縦書き・文字アニメ・タグ付きの文では効きません"))
+                    .font(MCDesign.Font.caption).foregroundStyle(.secondary)
+            }
+        }
+        .padding(.leading, 10)
+    }
+
+    private func addSpanFromDraft() {
+        if model.addCharDecor(base: draftSpanBase, clipId: clipId) { draftSpanBase = "" }
     }
 
     // MARK: カウントダウン(文字クリップ)
 
     @ViewBuilder private func counterSection(_ c: Clip) -> some View {
-        InspectorSection(title: L10n.t("カウントダウン"))
+        InspectorSubsection("inspector.textStyle.countdown") {
         Toggle(L10n.t("カウントダウンを付ける"), isOn: Binding(get: { c.counter != nil }, set: { on in
             model.setCounter(on ? TextCounter() : nil, name: on ? "カウントダウンにする" : "カウントダウンを外す", clipId: clipId)
         }))
@@ -297,16 +423,21 @@ struct TextStyleInspector: View {
             .disabled(model.isLocked)
             Text(L10n.t("クリップの頭から終わりまで、開始から終わりへ直線に変わります。文字は「テキスト」の後ろに続きます。")).font(MCDesign.Font.subheadline).foregroundStyle(.secondary)
         }
+        }
     }
 
     // MARK: 他のクリップの値(文字クリップ)
 
     @ViewBuilder private func valueRefSection(_ c: Clip) -> some View {
         let cands = model.valueRefCandidates(for: c.id)
-        InspectorSection(title: L10n.t("他のクリップの値"))
+        InspectorSubsection("inspector.textStyle.otherClips") {
         Toggle(L10n.t("他のクリップの値を表示"), isOn: Binding(get: { c.valueRef != nil }, set: { on in
-            guard let first = cands.first else { return }
-            model.setValueRef(on ? ValueRef(clipId: first.id) : nil, name: on ? "他のクリップの値を表示" : "値の表示を外す", clipId: clipId)
+            if on {
+                guard let first = cands.first else { return }
+                model.setValueRef(ValueRef(clipId: first.id), name: "他のクリップの値を表示", clipId: clipId)
+            } else {
+                model.setValueRef(nil, name: "値の表示を外す", clipId: clipId)
+            }
         }))
         .toggleStyle(.checkbox).font(MCDesign.Font.callout).disabled(model.isLocked || (c.valueRef == nil && cands.isEmpty))
         if let r = c.valueRef {
@@ -340,6 +471,7 @@ struct TextStyleInspector: View {
             .disabled(model.isLocked)
             Text(L10n.t("再生位置での値(キーフレーム反映)が「テキスト」の後ろに続きます。参照先が無いときは「—」。カウントダウンがあるときはそちらが先です。")).font(MCDesign.Font.subheadline).foregroundStyle(.secondary)
         }
+        }
     }
 
     private static func candidateLabel(_ k: Clip) -> String {
@@ -355,7 +487,7 @@ struct TextStyleInspector: View {
 
     @ViewBuilder private func animationSection(_ c: Clip) -> some View {
         let kind = c.textAnim?.known ?? .none
-        InspectorSection(title: L10n.t("文字アニメーション"))
+        InspectorSubsection("inspector.textStyle.animation") {
         InspectorField(label: L10n.t("種類")) {
             Picker("", selection: Binding(get: { c.textAnim == nil ? TextAnimKind.none.rawValue : c.textAnim!.kind },
                                           set: { v in model.setTextAnim(TextAnimKind(rawValue: v) ?? .none, clipId: clipId) })) {
@@ -391,6 +523,7 @@ struct TextStyleInspector: View {
             } else {
                 Text(L10n.t("クリップの頭からこの長さだけ動きます。")).font(MCDesign.Font.subheadline).foregroundStyle(.secondary)
             }
+        }
         }
     }
 }

@@ -8,6 +8,8 @@ public struct ResolvedEffect: Equatable, Sendable {
     public var values: [String: Double]
     public var color: String
     public var path: String? = nil
+    /// クリップ頭からの時刻(秒)。時刻で絵が変わるグリッチだけに入れる(他は 0 のまま = 描画キャッシュの鍵を変えない)。
+    public var time: Double = 0
 
     public func v(_ key: String) -> Double { values[key] ?? kind.spec(key)?.defaultValue ?? 0 }
 }
@@ -17,6 +19,12 @@ public struct ResolvedEffect: Equatable, Sendable {
 public enum ResolvedClipEffect: Equatable, Sendable {
     case builtin(ResolvedEffect)
     case plugin(ResolvedPluginEffect)
+    /// 入力色空間 → 作業空間(Rec.709)の変換(33^3 の 3D LUT に焼いて適用)。`ColorManagement`。
+    case colorSpace(InputColorSpace)
+    /// グレーディングノード 1 つ(中身を直列にかけ、不透明度で入力と混ぜる)。`GradeNode`。
+    case gradeNode(ResolvedGradeNode)
+    /// ショットマッチ(第7波): 隣のショットの色の統計へ寄せる(`ColorTransfer`)。強さ 0〜1。
+    case shotMatch(ColorTransfer.Stats, Double)
 }
 
 /// エフェクトを CIFilter の連なりにして画像にかける(UI にも Undo にも依存しない純粋な処理)。
@@ -35,6 +43,7 @@ public enum EffectPipeline {
         case .brightness: return abs(v("amount")) < eps
         case .contrast: return abs(v("amount") - 1) < eps
         case .saturation: return abs(v("amount") - 1) < eps
+        case .vibrance: return abs(v("amount")) < eps
         case .hue: return abs(v("degrees")) < eps
         case .exposure: return abs(v("ev")) < eps
         case .sharpen: return v("amount") < eps
@@ -74,6 +83,9 @@ public enum EffectPipeline {
         case .bevelAlpha: return v("size") < eps || (v("highlight") < eps && v("shadow") < eps)
         case .bevelEmboss: return v("depth") < eps || v("strength") < eps
         case .radialBlur: return v("amount") < eps
+        case .mirror: return MirrorEffect.isIdentity(direction: v("direction"), split: v("split"))
+        case .rgbShift: return v("amount") < eps
+        case .glitch: return v("amount") < eps
         }
     }
 
@@ -90,7 +102,7 @@ public enum EffectPipeline {
         }
         if isIdentity(kind, { vals[$0] ?? 0 }) { return nil }
         if kind == .lut || kind == .colorTransfer, (e.path ?? "").isEmpty { return nil }
-        return ResolvedEffect(kind: kind, values: vals, color: e.colorOrDefault, path: e.path)
+        return ResolvedEffect(kind: kind, values: vals, color: e.colorOrDefault, path: e.path, time: kind == .glitch && (vals["fixed"] ?? 0) < 0.5 ? r : 0)
     }
 
     /// プラグインエフェクト 1 件の解決。担当プロバイダが無ければ nil(従来どおり「知らない種類は何もしない」)。
@@ -147,8 +159,12 @@ public enum EffectPipeline {
             case .bokehBlur: m += e.v("radius") * scale * 1.1 + 4
             case .dropShadow: m += max(abs(e.v("dx")), abs(e.v("dy"))) * scale + 3 * e.v("blur") * scale * 0.5
             case .outline: m += e.v("width") * scale
-            case .edgeBlur: m += 3 * e.v("radius") * scale * 0.5
+            case .edgeBlur: m += 3 * e.v("radius") * scale
             case .echo: m += e.v("distance") * e.v("count") * scale
+            // 描画側(applyOne → RGBShift)と同じ丸め順序: (amount × scale) を丸める。
+            case .rgbShift: m += (e.v("amount") * scale).rounded()
+            // 帯ずれの最大値は maxShift を丸めた値以下(round((u*2-1)*m) で |u*2-1|≤1)だが、念のため 1px の安全マージンを足す。
+            case .glitch: m += (e.v("amount") * scale).rounded() + 1
             default: break
             }
         }
@@ -198,6 +214,12 @@ public enum EffectPipeline {
             switch e {
             case .builtin(let b):
                 img = applyOne(b, img, rect: rect, bounds: bounds, scale: scale, faces: faces)
+            case .colorSpace(let cs):
+                img = ColorManagement.apply(img, from: cs)
+            case .gradeNode(let n):
+                img = applyNode(n, img, bounds: bounds, scale: scale)
+            case .shotMatch(let ref, let strength):
+                img = ColorTransfer.apply(img, ref: ref, strength: strength, extent: rect)
             case .plugin(let p):
                 guard let provider = pluginProviders.first(where: { $0.descriptor(forEffectID: p.effectID) != nil }),
                       let out = provider.apply(effectID: p.effectID, image: img, values: p.values, color: p.color, bounds: bounds, scale: scale) else { continue }
@@ -221,6 +243,8 @@ public enum EffectPipeline {
             return img.applyingFilter("CIColorControls", parameters: ["inputBrightness": 0, "inputContrast": e.v("amount"), "inputSaturation": 1])
         case .saturation:
             return img.applyingFilter("CIColorControls", parameters: ["inputBrightness": 0, "inputContrast": 1, "inputSaturation": e.v("amount")])
+        case .vibrance:
+            return img.applyingFilter("CIVibrance", parameters: ["inputAmount": e.v("amount")])
         case .hue:
             return img.applyingFilter("CIHueAdjust", parameters: ["inputAngle": e.v("degrees") * Double.pi / 180])
         case .exposure:
@@ -364,6 +388,13 @@ public enum EffectPipeline {
             // 量は割合ベースの量なので px と違い拡縮しない(中心からの距離そのものが解像度で伸びる)。
             let c = CGPoint(x: bounds.minX + e.v("centerX") * bounds.width, y: bounds.maxY - e.v("centerY") * bounds.height)
             return RadialBlur.apply(img, center: c, amount: e.v("amount"), mode: RadialBlur.mode(value: e.v("mode")))
+        case .mirror:
+            return MirrorEffect.apply(img, bounds: bounds, direction: MirrorEffect.direction(value: e.v("direction")), split: e.v("split"))
+        case .rgbShift:
+            return RGBShift.apply(img, amount: e.v("amount") * scale, direction: RGBShift.direction(value: e.v("direction")))
+        case .glitch:
+            return GlitchEffect.apply(img, bounds: bounds, bands: Int(e.v("bands").rounded()), maxShift: e.v("amount") * scale,
+                                      seed: Int(e.v("seed").rounded()), tick: e.v("fixed") >= 0.5 ? 0 : GlitchEffect.tick(atClipTime: e.time))
         case .lut:
             guard let p = e.path, let c = LUTCache.shared.cube(atPath: p) else { return img }
             return LUTApply.apply(img, lut: c.lut, dimension: c.dimension, data: c.data, intensity: e.v("intensity"))

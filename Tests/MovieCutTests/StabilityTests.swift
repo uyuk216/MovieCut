@@ -131,6 +131,69 @@ final class AutosaveRecoveryAppTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
     }
 
+    /// 項目5(B-4 の (2)): 復元した書類を保存したら復旧フラグが下がり、次の周期で写しが消える
+    func testSaveLowersRestoredFlagSoRecoveryFileIsRemoved() throws {
+        let dir = try tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let m = ProjectModel(project: Project.new())
+        m.restoredFromRecovery = true
+        m.autosaveTick(directory: dir, edited: m.restoredFromRecovery, synchronous: true)
+        let file = dir.appendingPathComponent(AutosaveRecovery.fileName(sessionID: m.recoverySessionID))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
+
+        m.documentDidSave()
+        XCTAssertFalse(m.restoredFromRecovery, "保存成功でフラグが下がる")
+        m.autosaveTick(directory: dir, edited: m.restoredFromRecovery, synchronous: true)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path), "保存済みなので写しを消す")
+    }
+
+    /// 項目5の修正: 書けていない(保存失敗)ときはフラグを下げず、中身が一致して初めて下げる
+    func testRestoredFlagLowersOnlyWhenDiskMatchesSnapshot() throws {
+        let dir = try tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let snap = try Project.new().encoded()
+        let url = dir.appendingPathComponent("a.mcpjc")
+        // 書けていない(ファイルが無い / 古い中身)
+        XCTAssertFalse(ProjectModel.fileMatches(url: url, snapshot: snap))
+        try Data("old".utf8).write(to: url)
+        XCTAssertFalse(ProjectModel.fileMatches(url: url, snapshot: snap))
+        XCTAssertFalse(ProjectModel.fileMatches(url: nil, snapshot: snap))
+        let m = ProjectModel(project: Project.new())
+        m.restoredFromRecovery = true
+        m.confirmSavedToDisk(snapshot: snap, attempt: 99)  // 見直しの上限: 失敗扱い
+        XCTAssertTrue(m.restoredFromRecovery, "保存失敗ではフラグが下がらない")
+        // 書けた
+        try snap.write(to: url)
+        XCTAssertTrue(ProjectModel.fileMatches(url: url, snapshot: snap))
+    }
+
+    /// fileURL がある経路(モデル経由): 古い中身では上限に達しても下がらず、一致する中身なら下がる
+    func testConfirmSavedToDiskWithFileURLStaleKeepsFlag() throws {
+        let dir = try tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let snap = try Project.new().encoded()
+        let url = dir.appendingPathComponent("a.mcpjc")
+        try Data("old".utf8).write(to: url)
+        let m = ProjectModel(project: Project.new())
+        m.fileURL = url
+        m.restoredFromRecovery = true
+        m.confirmSavedToDisk(snapshot: snap, attempt: 99)
+        XCTAssertTrue(m.restoredFromRecovery, "古い中身ではフラグが下がらない")
+    }
+
+    func testConfirmSavedToDiskWithFileURLMatchingLowersFlag() throws {
+        let dir = try tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let snap = try Project.new().encoded()
+        let url = dir.appendingPathComponent("a.mcpjc")
+        try snap.write(to: url)
+        let m = ProjectModel(project: Project.new())
+        m.fileURL = url
+        m.restoredFromRecovery = true
+        m.confirmSavedToDisk(snapshot: snap)
+        XCTAssertFalse(m.restoredFromRecovery, "一致する中身ならフラグが下がる")
+    }
+
     func testRecoveryListSkipsBrokenFilesAndSortsByTime() throws {
         let dir = try tempDir()
         defer { try? FileManager.default.removeItem(at: dir) }

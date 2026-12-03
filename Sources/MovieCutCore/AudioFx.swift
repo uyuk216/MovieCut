@@ -4,7 +4,7 @@ import Foundation
 
 /// クリップの音声エフェクト(イコライザー・コンプレッサー・リバーブ・ノーマライズ)。
 /// どれも optional で、1 つも無ければ `audioFx` ごとファイルに書かない。知らないキーは `extra` に残して書き戻す。
-/// 処理の順番は 速度(AudioRemap)→ ノイズ除去 → ノイズゲート → EQ → コンプレッサー → リバーブ → ディレイ → 拡張エフェクト → リミッター → ノーマライズ → 音量(キーフレーム)→ フェード → パン → ミックス。
+/// 処理の順番は 速度(AudioRemap)→ ノイズ除去 → 反響除去 → ノイズゲート → EQ → コンプレッサー → リバーブ → ディレイ → 拡張エフェクト → リミッター → ノーマライズ → 音量(キーフレーム)→ フェード → パン → ミックス。
 public struct AudioFx: Codable, Equatable, Sendable {
     public var eq: EQ?
     public var compressor: Compressor?
@@ -14,6 +14,12 @@ public struct AudioFx: Codable, Equatable, Sendable {
     public var denoise: Double?
     /// ノイズ除去を「強(スペクトル)」にする。true のときだけ書く(未設定 = 簡易)。強さが 0 のときは意味を持たない。
     public var denoiseSpectral: Bool?
+    /// 反響除去の強さ(0〜1)。0 と未設定は同じ(書かない)。ノイズ除去のあと・ノイズゲートの前に入力側でかける(`Dereverb.swift`)。
+    /// 保存は `extra["dereverb"]`(Clip を大きくすると Debug の描画テストがスタック溢れで落ちるため、専用のフィールドを持たない)。
+    public var dereverb: Double? {
+        get { if case .number(let v)? = extra["dereverb"] { return v }; return nil }
+        set { extra["dereverb"] = (newValue?.isFinite ?? false) ? .number(newValue!) : nil }
+    }
     /// 音程(半音、−24〜+24。小数部がセント。0.01 半音 = 1 セント刻み)。0 と未設定は同じ(書かない)。音の高さだけを変え、長さは変えない。
     public var pitch: Double?
     /// ノイズゲートのしきい値(dBFS、−80〜−20)。これより小さい音を閉じて消す。未設定 = ゲートなし。
@@ -28,13 +34,18 @@ public struct AudioFx: Codable, Equatable, Sendable {
     /// 音はプロバイダを渡した経路(再生・書き出し等)でのみ変わり、それ以外はバイパスが仕様。
     /// `isActive` / `hasChain` / `cacheToken` には含めない(ミキサーと再生鍵が別枠で扱う)。
     public var vst3: [VST3Slot]?
+    /// AU プラグインの指定(スロット配列)。未設定/空 = なし。定義と到達範囲は `AudioUnitHost.swift`。
+    /// 音はプロバイダを渡した経路(再生・書き出し等)でのみ変わり、それ以外はバイパスが仕様。
+    /// `isActive` / `hasChain` / `cacheToken` には含めない(ミキサーと再生鍵が別枠で扱う)。
+    public var au: [AUSlot]?
     public var extra: [String: JSONValue] = [:]
 
-    static let knownKeys: Set<String> = ["eq", "compressor", "reverb", "normalize", "denoise", "denoiseSpectral", "pitch", "gate", "limiter", "delay", "extended", "vst3"]
+    static let knownKeys: Set<String> = ["eq", "compressor", "reverb", "normalize", "denoise", "denoiseSpectral", "pitch", "gate", "limiter", "delay", "extended", "vst3", "au"]
 
-    public init(eq: EQ? = nil, compressor: Compressor? = nil, reverb: Reverb? = nil, normalize: Normalize? = nil, denoise: Double? = nil, pitch: Double? = nil, gate: Double? = nil, limiter: Double? = nil, delay: Delay? = nil, extended: Extended? = nil, vst3: [VST3Slot]? = nil) {
+    public init(eq: EQ? = nil, compressor: Compressor? = nil, reverb: Reverb? = nil, normalize: Normalize? = nil, denoise: Double? = nil, pitch: Double? = nil, gate: Double? = nil, limiter: Double? = nil, delay: Delay? = nil, extended: Extended? = nil, vst3: [VST3Slot]? = nil, au: [AUSlot]? = nil, dereverb: Double? = nil) {
+        self.dereverb = dereverb
         self.eq = eq; self.compressor = compressor; self.reverb = reverb; self.normalize = normalize; self.denoise = denoise; self.pitch = pitch
-        self.gate = gate; self.limiter = limiter; self.delay = delay; self.extended = extended; self.vst3 = vst3
+        self.gate = gate; self.limiter = limiter; self.delay = delay; self.extended = extended; self.vst3 = vst3; self.au = au
     }
 
     public static let gateRange: ClosedRange<Double> = -80 ... -20
@@ -52,7 +63,7 @@ public struct AudioFx: Codable, Equatable, Sendable {
     }
 
     /// 何も入っていない(ファイルに書かない)。
-    public var isEmpty: Bool { eq == nil && compressor == nil && reverb == nil && normalize == nil && denoiseStrength == 0 && pitchSemitones == 0 && gateDb == nil && limiterDb == nil && delay == nil && (extended?.isEmpty ?? true) && (vst3?.isEmpty ?? true) && extra.isEmpty }
+    public var isEmpty: Bool { eq == nil && compressor == nil && reverb == nil && normalize == nil && denoiseStrength == 0 && dereverbStrength == 0 && pitchSemitones == 0 && gateDb == nil && limiterDb == nil && delay == nil && (extended?.isEmpty ?? true) && (vst3?.isEmpty ?? true) && (au?.isEmpty ?? true) && extra.isEmpty }
 
     /// 音程の半音数(−24〜+24 に収めた値。有限でなければ 0)。0 でないときだけ音程を変える。
     public var pitchSemitones: Double { Self.clampPitch(pitch) }
@@ -82,12 +93,19 @@ public struct AudioFx: Codable, Equatable, Sendable {
         return min(max(v, 0), 1)
     }
 
+    /// 反響除去の強さ(0〜1に収めた値)。効くのは 0 より大きいとき。
+    public var dereverbStrength: Double { Self.clampDereverb(dereverb) }
+    public static func clampDereverb(_ v: Double?) -> Double {
+        guard let v, v.isFinite else { return 0 }
+        return min(max(v, 0), 1)
+    }
+
     /// スペクトルゲート(強)が効く(ノイズ除去が入っていて、強にしてある)。
     public var spectralDenoiseOn: Bool { denoiseSpectral == true && denoiseStrength > 0 }
 
     /// 実際に音を変えるものが 1 つでもある。
     public var isActive: Bool {
-        (eq?.isActive ?? false) || (compressor?.isActive ?? false) || (reverb?.isActive ?? false) || (normalize?.isActive ?? false) || denoiseStrength > 0 || pitchSemitones != 0 || gateDb != nil || limiterDb != nil || (delay?.isActive ?? false) || (extended?.isActive ?? false)
+        (eq?.isActive ?? false) || (compressor?.isActive ?? false) || (reverb?.isActive ?? false) || (normalize?.isActive ?? false) || denoiseStrength > 0 || dereverbStrength > 0 || pitchSemitones != 0 || gateDb != nil || limiterDb != nil || (delay?.isActive ?? false) || (extended?.isActive ?? false)
     }
 
     /// EQ・コンプレッサー・リバーブ・ノイズ除去・ゲート・リミッター・ディレイのどれかが効く(ノーマライズだけのときは false)。
@@ -96,11 +114,15 @@ public struct AudioFx: Codable, Equatable, Sendable {
     /// 音に効く項目だけから作る文字列(再生用ミックスの鍵に足す)。効かない項目や `enabled` が false のものは入れない。
     public var cacheToken: String {
         var parts: [String] = []
-        if let e = eq, e.isActive { parts.append("eq=\(e.lowDb),\(e.midDb),\(e.highDb)") }
+        if let e = eq, e.isActive {
+            parts.append("eq=\(e.lowDb),\(e.midDb),\(e.highDb)")
+            if e.hasCustomShape { parts.append("eqf=\(e.lowFreqHz),\(String(describing: e.lowQCustom)),\(e.midFreqHz),\(e.midQValue),\(e.highFreqHz),\(String(describing: e.highQCustom))") }
+        }
         if let c = compressor, c.isActive { parts.append("comp=\(c.thresholdDb),\(c.ratioValue),\(c.attackMs),\(c.releaseMs),\(String(describing: c.makeupDb))") }
-        if let r = reverb, r.isActive { parts.append("rev=\(r.mix),\(r.sizeOrDefault.rawValue)") }
+        if let r = reverb, r.isActive { parts.append("rev=\(r.mix),\(r.sizeOrDefault.rawValue)" + (r.hasCustomDetail ? ",\(String(describing: r.decayValue)),\(String(describing: r.dampValue)),\(r.preDelayMs)" : "")) }
         if let n = normalize, n.isActive { parts.append("norm=\(n.targetDb),\(n.modeOrDefault.rawValue)") }
         if denoiseStrength > 0 { parts.append("dn=\(denoiseStrength)" + (spectralDenoiseOn ? ",spectral" : "")) }
+        if dereverbStrength > 0 { parts.append("dereverb=\(dereverbStrength)") }
         if pitchSemitones != 0 { parts.append("pitch=\(pitchSemitones)") }
         if let g = gateDb { parts.append("gate=\(g)") }
         if let l = limiterDb { parts.append("lim=\(l)") }
@@ -111,37 +133,79 @@ public struct AudioFx: Codable, Equatable, Sendable {
 
     // MARK: 3 バンド EQ
 
-    /// 低域シェルフ(100 Hz)・中域ピーク(1 kHz、Q≈1)・高域シェルフ(8 kHz)。各 −12〜+12 dB。
+    /// 低域シェルフ(既定 100 Hz)・中域ピーク(既定 1 kHz、Q=1)・高域シェルフ(既定 8 kHz)。各 −12〜+12 dB。
+    /// 各バンドの中心(肩)周波数と Q は任意項目(`lowFreq` `lowQ` `midFreq` `midQ` `highFreq` `highQ`)。
+    /// 無ければ従来の固定値(シェルフの Q は無指定 = スロープ 1 の従来式)なので、既存プロジェクトの音は変わらない。
     public struct EQ: Codable, Equatable, Sendable {
         public static let range: ClosedRange<Double> = -12...12
+        /// 周波数・Q の範囲は拡張のフィルター(`AudioFx.Filter`)と同じ。
+        public static let freqRange: ClosedRange<Double> = Filter.freqRange
+        public static let qRange: ClosedRange<Double> = Filter.qRange
+        /// シェルフ(低域・高域)の Q の範囲。RBJ のシェルフは Q が 1/√2 を超えると肩の近くで山と谷ができ、
+        /// ゲインの範囲(±12 dB)を超えたり、下げたのに持ち上がったりするので、上限は 1/√2(表示 0.71)。
+        public static let shelfQRange: ClosedRange<Double> = 0.3...(1.0 / 2.0.squareRoot())
+        /// UI に出すシェルフ Q の上限(0.01 単位)。この値で確定したら従来式(nil)に戻す。
+        public static let shelfQDefaultDisplay = 0.71
+        public static let defaultLowFreq = 100.0, defaultMidFreq = 1000.0, defaultHighFreq = 8000.0, defaultMidQ = 1.0
         public var low: Double?
         public var mid: Double?
         public var high: Double?
+        public var lowFreq: Double?
+        public var lowQ: Double?
+        public var midFreq: Double?
+        public var midQ: Double?
+        public var highFreq: Double?
+        public var highQ: Double?
         public var extra: [String: JSONValue] = [:]
-        static let knownKeys: Set<String> = ["low", "mid", "high"]
+        static let knownKeys: Set<String> = ["low", "mid", "high", "lowFreq", "lowQ", "midFreq", "midQ", "highFreq", "highQ"]
 
         public init(low: Double? = nil, mid: Double? = nil, high: Double? = nil) { self.low = low; self.mid = mid; self.high = high }
 
         public static func clampDb(_ v: Double) -> Double { v.isFinite ? min(max(v, range.lowerBound), range.upperBound) : 0 }
+        private static func clampOr(_ v: Double?, _ r: ClosedRange<Double>, _ d: Double) -> Double {
+            guard let v, v.isFinite else { return d }
+            return min(max(v, r.lowerBound), r.upperBound)
+        }
+        private static func clampOpt(_ v: Double?, _ r: ClosedRange<Double>) -> Double? {
+            guard let v, v.isFinite else { return nil }
+            return min(max(v, r.lowerBound), r.upperBound)
+        }
         public var lowDb: Double { Self.clampDb(low ?? 0) }
         public var midDb: Double { Self.clampDb(mid ?? 0) }
         public var highDb: Double { Self.clampDb(high ?? 0) }
+        public var lowFreqHz: Double { Self.clampOr(lowFreq, Self.freqRange, Self.defaultLowFreq) }
+        public var midFreqHz: Double { Self.clampOr(midFreq, Self.freqRange, Self.defaultMidFreq) }
+        public var highFreqHz: Double { Self.clampOr(highFreq, Self.freqRange, Self.defaultHighFreq) }
+        public var midQValue: Double { Self.clampOr(midQ, Self.qRange, Self.defaultMidQ) }
+        /// シェルフの Q。nil は従来のスロープ形式(Q = 1/√2 相当)。
+        public var lowQCustom: Double? { Self.clampOpt(lowQ, Self.shelfQRange) }
+        public var highQCustom: Double? { Self.clampOpt(highQ, Self.shelfQRange) }
+        /// 周波数か Q を既定から動かしている(再生用ミックスの鍵に足す)。
+        public var hasCustomShape: Bool { lowFreq != nil || lowQ != nil || midFreq != nil || midQ != nil || highFreq != nil || highQ != nil }
         public var isFlat: Bool { lowDb == 0 && midDb == 0 && highDb == 0 }
         public var isActive: Bool { !isFlat }
 
         public init(from decoder: Decoder) throws {
             let l = Lenient(c: try decoder.container(keyedBy: AnyKey.self), known: Self.knownKeys)
             low = l.double("low"); mid = l.double("mid"); high = l.double("high")
+            lowFreq = l.double("lowFreq"); lowQ = l.double("lowQ"); midFreq = l.double("midFreq")
+            midQ = l.double("midQ"); highFreq = l.double("highFreq"); highQ = l.double("highQ")
             extra = l.extra()
         }
 
-        /// 0 でない帯域だけ書く。
+        /// 0 でない帯域と、動かした周波数・Q だけ書く。
         public func encode(to encoder: Encoder) throws {
             var c = encoder.container(keyedBy: AnyKey.self)
             for (k, v) in extra { try c.encode(v, forKey: AnyKey(k)) }
             if let v = low, v != 0 { try c.encode(v, forKey: AnyKey("low")) }
             if let v = mid, v != 0 { try c.encode(v, forKey: AnyKey("mid")) }
             if let v = high, v != 0 { try c.encode(v, forKey: AnyKey("high")) }
+            try c.encodeIfPresent(lowFreq, forKey: AnyKey("lowFreq"))
+            try c.encodeIfPresent(lowQ, forKey: AnyKey("lowQ"))
+            try c.encodeIfPresent(midFreq, forKey: AnyKey("midFreq"))
+            try c.encodeIfPresent(midQ, forKey: AnyKey("midQ"))
+            try c.encodeIfPresent(highFreq, forKey: AnyKey("highFreq"))
+            try c.encodeIfPresent(highQ, forKey: AnyKey("highQ"))
         }
     }
 
@@ -216,8 +280,16 @@ public struct AudioFx: Codable, Equatable, Sendable {
         public var mixValue: Double?
         /// "small" / "medium" / "large" / "hall"。知らない文字列は medium として鳴らし、そのまま書き戻す。
         public var size: String?
+        /// 個別パラメータ(任意。無ければ size のプリセット由来の値 = 従来と同じ音)。
+        /// `decay` は残響の長さ(コムのフィードバック。大きいほど長い)、`damp` は高域の減衰、`preDelay` は残響が始まるまでの時間(ms)。
+        public var decay: Double?
+        public var damp: Double?
+        public var preDelay: Double?
+        public static let decayRange: ClosedRange<Double> = 0.5...0.97
+        public static let dampRange: ClosedRange<Double> = 0...0.9
+        public static let preDelayRange: ClosedRange<Double> = 0...200
         public var extra: [String: JSONValue] = [:]
-        static let knownKeys: Set<String> = ["enabled", "mix", "size"]
+        static let knownKeys: Set<String> = ["enabled", "mix", "size", "decay", "damp", "preDelay"]
 
         public init(mix: Double? = nil, size: ReverbSize? = nil, enabled: Bool = true) {
             self.mixValue = mix; self.size = size?.rawValue; self.enabled = enabled
@@ -228,6 +300,17 @@ public struct AudioFx: Codable, Equatable, Sendable {
             return min(max(v, 0), 1)
         }
         public var sizeOrDefault: ReverbSize { size.flatMap(ReverbSize.init(rawValue:)) ?? .medium }
+        private static func clampOpt(_ v: Double?, _ r: ClosedRange<Double>) -> Double? {
+            guard let v, v.isFinite else { return nil }
+            return min(max(v, r.lowerBound), r.upperBound)
+        }
+        /// 個別指定の残響の長さ(範囲に収めた値)。nil = プリセットのまま。
+        public var decayValue: Double? { Self.clampOpt(decay, Self.decayRange) }
+        public var dampValue: Double? { Self.clampOpt(damp, Self.dampRange) }
+        /// プリディレイ(ms、範囲に収めた値。未設定 = 0)。
+        public var preDelayMs: Double { Self.clampOpt(preDelay, Self.preDelayRange) ?? 0 }
+        /// 個別パラメータのどれかを使っている。
+        public var hasCustomDetail: Bool { decay != nil || damp != nil || preDelay != nil }
         /// ドライだけ(mix = 0)のときは効かない。
         public var isActive: Bool { enabled && mix > 0 }
 
@@ -235,6 +318,7 @@ public struct AudioFx: Codable, Equatable, Sendable {
             let l = Lenient(c: try decoder.container(keyedBy: AnyKey.self), known: Self.knownKeys)
             enabled = l.bool("enabled") ?? true
             mixValue = l.double("mix"); size = l.string("size")
+            decay = l.double("decay"); damp = l.double("damp"); preDelay = l.double("preDelay")
             extra = l.extra()
         }
 
@@ -244,6 +328,9 @@ public struct AudioFx: Codable, Equatable, Sendable {
             if !enabled { try c.encode(false, forKey: AnyKey("enabled")) }
             try c.encodeIfPresent(mixValue, forKey: AnyKey("mix"))
             try c.encodeIfPresent(size, forKey: AnyKey("size"))
+            try c.encodeIfPresent(decay, forKey: AnyKey("decay"))
+            try c.encodeIfPresent(damp, forKey: AnyKey("damp"))
+            try c.encodeIfPresent(preDelay, forKey: AnyKey("preDelay"))
         }
     }
 
@@ -356,7 +443,7 @@ public struct AudioFx: Codable, Equatable, Sendable {
         denoiseSpectral = l.bool("denoiseSpectral")
         pitch = l.double("pitch")
         gate = l.double("gate"); limiter = l.double("limiter")
-        delay = l.value("delay"); extended = l.value("extended"); vst3 = l.value("vst3")
+        delay = l.value("delay"); extended = l.value("extended"); vst3 = l.value("vst3"); au = l.value("au")
         extra = l.extra()
         // 読めなかった項目は捨てずに、そのまま書き戻す
         for key in Self.knownKeys {
@@ -374,6 +461,7 @@ public struct AudioFx: Codable, Equatable, Sendable {
             case "delay": ok = delay != nil
             case "extended": ok = extended != nil
             case "vst3": ok = vst3 != nil
+            case "au": ok = au != nil
             default: ok = normalize != nil
             }
             if !ok { extra[key] = raw }
@@ -395,6 +483,7 @@ public struct AudioFx: Codable, Equatable, Sendable {
         try c.encodeIfPresent(delay, forKey: AnyKey("delay"))
         if let x = extended, !x.isEmpty { try c.encode(x, forKey: AnyKey("extended")) }
         if let v = vst3, !v.isEmpty { try c.encode(v, forKey: AnyKey("vst3")) }
+        if let v = au, !v.isEmpty { try c.encode(v, forKey: AnyKey("au")) }
     }
 }
 
@@ -411,6 +500,8 @@ public extension Clip {
     var hasPan: Bool { panOrDefault != 0 }
     /// 音量にキーがある。
     var hasVolumeKeys: Bool { !(keyframes["volume"]?.isEmpty ?? true) }
+    /// パンにキーがある(あれば静的な `pan` は使わず、キーの補間がパンになる)。
+    var hasPanKeys: Bool { !(keyframes[Animation.panKey]?.isEmpty ?? true) }
 
     /// 音声の処理を受けられるクリップ(音声・ボイス・動画。フリーズフレームは無音)。
     static func supportsAudioFx(_ c: Clip) -> Bool {

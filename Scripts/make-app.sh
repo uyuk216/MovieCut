@@ -8,6 +8,7 @@
 #                     未設定ならプレースホルダが入り、アプリはアップデートの確認を始めない(秘密鍵はこのスクリプトでは扱わない)。
 #   --dry-run: 何もビルドせず、やることを表示し、仮のバンドルで個人情報の検査だけ試す(build/ には触らない)。
 set -euo pipefail
+source "$(dirname "$0")/feed-url.sh"
 cd "$(dirname "$0")/.."
 VERSION=0.2.2
 APP_NAME="Movie Cut"
@@ -90,7 +91,8 @@ if [ "$EDITION" = public ]; then
   mkdir -p "$APP/Contents/Frameworks"
   ditto "$BIN/Sparkle.framework" "$APP/Contents/Frameworks/Sparkle.framework"
   install_name_tool -add_rpath "@executable_path/../Frameworks" "$APP/Contents/MacOS/MovieCut"
-  SPARKLE_PLIST="  <key>SUFeedURL</key><string>https://github.com/uyuk216/MovieCut/releases/latest/download/appcast.xml</string>
+  FEED_URL="$(resolve_feed_url)" || exit 1
+  SPARKLE_PLIST="  <key>SUFeedURL</key><string>${FEED_URL}</string>
   <key>SUEnableAutomaticChecks</key><true/>
   <key>SUScheduledCheckInterval</key><integer>86400</integer>
   <key>SUPublicEDKey</key><string>${SPARKLE_KEY}</string>"
@@ -127,6 +129,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>LSApplicationCategoryType</key><string>public.app-category.video</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSSpeechRecognitionUsageDescription</key><string>動画や音声の話し声を、このMacの中で文字にして字幕を作るために使います。音声は外部に送りません。</string>
+  <key>NSMicrophoneUsageDescription</key><string>ボイスオーバーの録音と、カメラ収録の音声に使います。録音はこのMacの中だけで行い、外部に送りません。</string>
+  <key>NSCameraUsageDescription</key><string>Webカメラでの収録に使います。映像はこのMacの中だけで記録し、外部に送りません。</string>
   <key>NSPrincipalClass</key><string>NSApplication</string>
   <key>NSAppleScriptEnabled</key><true/>
   <key>OSAScriptingDefinition</key><string>MovieCut.sdef</string>

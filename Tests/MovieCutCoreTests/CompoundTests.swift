@@ -318,3 +318,93 @@ final class CompoundTests: XCTestCase {
         print("[CompoundTests] 1920x1080 1コマ: まとめる前 \(String(format: "%.2f", before)) ms, まとめた後 \(String(format: "%.2f", after)) ms")
     }
 }
+
+
+// MARK: - バグ確認 第2部 C12: 解除の窓と、複合化のミックス二重適用
+
+final class CompoundUngroupWindowAndMixTests: XCTestCase {
+    private func clip(_ id: String, type: ClipType, start: Double, dur: Double) -> Clip {
+        var c = Clip(); c.id = id; c.type = type; c.start = start; c.duration = dur; return c
+    }
+
+    func testUngroupAppliesTheCompoundWindow() throws {
+        // 中身 0〜10 秒のうち、複合は offset 3 から 4 秒だけを見せている。解除で除外分が復活しないこと
+        let child = clip("k1", type: .video, start: 0, dur: 10)
+        var inner = Track(name: "L1"); inner.id = "t1"; inner.clips = [child]
+        var comp = clip("comp", type: .compound, start: 20, dur: 4)
+        comp.offset = 3; comp.tracks = [inner]
+        var outer = Track(name: "L1"); outer.id = "t1"; outer.clips = [comp]
+        var p = Project(); p.tracks = [outer]
+        let r = try XCTUnwrap(CompoundEditing.ungroup(p, clipId: "comp"))
+        let kids = r.project.tracks[0].clips
+        XCTAssertEqual(kids.count, 1)
+        XCTAssertEqual(kids[0].start, 20, accuracy: 1e-9)
+        XCTAssertEqual(kids[0].duration, 4, accuracy: 1e-9)
+        XCTAssertEqual(kids[0].offset, 3, accuracy: 1e-9)
+    }
+
+    func testGroupingDoesNotDoubleApplyTheHomeTrackMix() throws {
+        // 音量 0.5 のレイヤー内でまとめるだけでは、実効音量は 0.5 のまま(0.25 にならない)
+        var tr = Track(name: "A"); tr.volume = 0.5
+        tr.clips = [clip("a1", type: .audio, start: 0, dur: 2), clip("a2", type: .audio, start: 2, dur: 2)]
+        var p = Project(); p.tracks = [tr]
+        let g = try XCTUnwrap(CompoundEditing.group(p, clipIds: ["a1", "a2"]))
+        let flat = CompoundEditing.audibleClipsWithTrackMix(in: g.project)
+        XCTAssertEqual(flat.count, 2)
+        for e in flat {
+            XCTAssertEqual(e.mix.l, 0.5, accuracy: 1e-6)
+            XCTAssertEqual(e.mix.r, 0.5, accuracy: 1e-6)
+        }
+    }
+}
+
+
+// MARK: - バグ確認 第2部 C13: 複合クリップの反転が高速経路でも効く
+
+final class CompoundFlipFastPathTests: XCTestCase {
+    let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("compound-flip-\(UUID().uuidString)")
+    override func setUpWithError() throws { try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true) }
+    override func tearDownWithError() throws { try? FileManager.default.removeItem(at: tmp) }
+
+    /// 左半分が赤・右半分が青の 80×80 PNG
+    func halfPNG() throws -> String {
+        let c = CGContext(data: nil, width: 80, height: 80, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        c.setFillColor(CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 1)); c.fill(CGRect(x: 0, y: 0, width: 40, height: 80))
+        c.setFillColor(CGColor(srgbRed: 0, green: 0, blue: 1, alpha: 1)); c.fill(CGRect(x: 40, y: 0, width: 40, height: 80))
+        let url = tmp.appendingPathComponent("half.png")
+        let dest = try XCTUnwrap(CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil))
+        CGImageDestinationAddImage(dest, try XCTUnwrap(c.makeImage()), nil)
+        XCTAssertTrue(CGImageDestinationFinalize(dest))
+        return url.path
+    }
+
+    func project(_ path: String, flip: Bool) -> Project {
+        var img = Clip(); img.id = "i"; img.type = .image; img.src = path; img.start = 0; img.duration = 4
+        img.x = 0.5; img.y = 0.5; img.scale = 1
+        var inner = Track(name: "in"); inner.clips = [img]
+        var comp = Clip(); comp.id = "comp"; comp.type = .compound; comp.start = 0; comp.duration = 4; comp.tracks = [inner]
+        if flip { comp.flipH = true }
+        var p = Project(); p.width = 80; p.height = 80; p.characters = []
+        var tr = Track(name: "L"); tr.clips = [comp]
+        p.tracks = [tr]
+        return p
+    }
+
+    func leftPixel(_ p: Project) throws -> [Int] {
+        let img = try XCTUnwrap(Renderer(project: p, assets: RenderAssets()).renderImage(t: 1))
+        var d = [UInt8](repeating: 0, count: img.width * img.height * 4)
+        let c = CGContext(data: &d, width: img.width, height: img.height, bitsPerComponent: 8, bytesPerRow: img.width * 4,
+                          space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        c.draw(img, in: CGRect(x: 0, y: 0, width: img.width, height: img.height))
+        let i = (40 * img.width + 10) * 4
+        return [Int(d[i]), Int(d[i + 1]), Int(d[i + 2])]
+    }
+
+    func testCompoundFlipHApplies() throws {
+        let path = try halfPNG()
+        let plain = try leftPixel(project(path, flip: false))
+        XCTAssertGreaterThan(plain[0], 150); XCTAssertLessThan(plain[2], 100)   // 左は赤
+        let flipped = try leftPixel(project(path, flip: true))
+        XCTAssertGreaterThan(flipped[2], 150); XCTAssertLessThan(flipped[0], 100)   // 反転で左は青
+    }
+}

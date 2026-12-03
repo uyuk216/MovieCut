@@ -46,16 +46,17 @@ extension ProjectModel {
     @discardableResult
     func applyDiarizationLabelsToExistingSubtitles(_ diarized: [DiarizedSegment]) -> Int {
         guard !isLocked, let id = diarizationClipId, let c = clip(id) else { return 0 }
-        var count = 0
-        let ok = edit(Self.diarizationLabelUndoName) { p in
-            count = DiarizationApply.applyToTextClips(diarized, clipStart: c.start, to: &p)
-        }
-        if ok && count > 0 {
-            statusText = "字幕 \(count) 件に話者ラベルを付けました(1 回で元に戻せます)"
-        } else if ok {
+        // 先に写しへ適用して件数を数える。edit は無変更だと false を返すため、
+        // 0 件のときは案内文の分岐に届かなかった(全体精査 領域8 B1)。
+        var changed = project
+        let count = DiarizationApply.applyToTextClips(diarized, clipStart: c.start, to: &changed)
+        guard count > 0 else {
             statusText = "ラベルを付けられる字幕がありませんでした(時刻と文が合う文字クリップが対象です)"
+            return 0
         }
-        return ok ? count : 0
+        guard edit(Self.diarizationLabelUndoName, { $0 = changed }) else { return 0 }
+        statusText = "字幕 \(count) 件に話者ラベルを付けました(1 回で元に戻せます)"
+        return count
     }
 
     /// 話者ラベルつきの行を台本欄へ送る(Undo 1 回)。送った行数を返す。

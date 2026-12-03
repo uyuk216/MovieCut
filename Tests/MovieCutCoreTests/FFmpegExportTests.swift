@@ -172,4 +172,65 @@ final class FFmpegExportTests: XCTestCase {
         XCTAssertGreaterThan(data.count, 21)
         XCTAssertTrue(data[20] & 0x02 != 0, "アニメーション WebP として成立している")
     }
+
+    /// AV1 の予備エンコーダ libaom-av1 には -preset が無い(起動エラーになる)ので、専用の引数になること。
+    func testAV1ArgumentsForLibaom() {
+        for format in [WebVideoFormat.webmAV1, WebVideoFormat.mp4AV1] {
+            let args = format.ffmpegArguments(videoEncoder: "libaom-av1", crf: 30)
+            XCTAssertFalse(args.contains("-preset"), "\(format): \(args)")
+            XCTAssertTrue(args.contains("-cpu-used"), "\(format): \(args)")
+            // CRF を効かせるには -b:v 0 が要る(VP9 と同じ)
+            if let i = args.firstIndex(of: "-b:v") { XCTAssertEqual(args[i + 1], "0") } else { XCTFail("\(format): -b:v が無い") }
+            let svt = format.ffmpegArguments(videoEncoder: "libsvtav1", crf: 30)
+            XCTAssertTrue(svt.contains("-preset"), "\(format): SVT 側は従来どおり")
+        }
+    }
+}
+
+// MARK: - ffmpeg 実行まわり(標準エラー末尾の取りこぼし・起動前キャンセル)
+
+final class FFmpegRunnerTests: XCTestCase {
+    /// 終了直前に出た標準エラーも、失敗メッセージの末尾に残る(終了通知で読み取りを止める前に読み切る)。
+    func testFailureKeepsFinalStderrChunk() async throws {
+        for i in 0..<60 {
+            do {
+                try await FFmpegVideoExporter.runFFmpeg(URL(fileURLWithPath: "/bin/sh"),
+                                                        arguments: ["-c", "echo FINAL-ERROR-\(i) >&2; exit 1"], duration: 1) { _ in }
+                XCTFail("失敗するはず")
+            } catch FFmpegExportError.ffmpegFailed(let msg) {
+                XCTAssertTrue(msg.contains("FINAL-ERROR-\(i)"), "回 \(i): 末尾の標準エラーが欠けた: \(msg)")
+            }
+        }
+    }
+
+    /// 開始前にキャンセル済みなら、プロセスを起動せずすぐ CancellationError で戻る。
+    func testAlreadyCancelledTaskDoesNotLaunchProcess() async {
+        let marker = FileManager.default.temporaryDirectory.appendingPathComponent("moviecut-cancel-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: marker) }
+        let task = Task { () -> Bool in
+            // キャンセルされるまで待ってから実行する
+            while !Task.isCancelled { try? await Task.sleep(nanoseconds: 1_000_000) }
+            do {
+                try await FFmpegVideoExporter.runFFmpeg(URL(fileURLWithPath: "/bin/sh"),
+                                                        arguments: ["-c", "touch '\(marker.path)'; sleep 3"], duration: 1) { _ in }
+            } catch is CancellationError { return true } catch { return false }
+            return false
+        }
+        task.cancel()
+        let t0 = Date()
+        let cancelled = await task.value
+        XCTAssertTrue(cancelled)
+        XCTAssertLessThan(Date().timeIntervalSince(t0), 2, "起動前キャンセルなのに実行し続けた")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: marker.path), "起動前キャンセルなのにプロセスが起動した")
+    }
+}
+
+final class Img2WebPArgumentLengthTests: XCTestCase {
+    /// 相対名なら 1 コマあたり十数バイトで、約 7,000 コマ超でも引数の合計が ARG_MAX(約 1 MB)に収まる。
+    func testRelativeNamesKeepArgumentsShort() {
+        let names = (1...20_000).map { String(format: "frame%06d.png", $0) }
+        let args = Img2WebPComposer.arguments(frameFiles: names, durationsMs: Array(repeating: 33, count: names.count))
+        XCTAssertEqual(args.last, "frame020000.png")
+        XCTAssertLessThan(args.reduce(0) { $0 + $1.utf8.count + 1 }, 400_000)
+    }
 }

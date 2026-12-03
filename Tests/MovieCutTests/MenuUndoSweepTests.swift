@@ -74,10 +74,10 @@ final class MenuUndoSweepTests: XCTestCase {
         case .about, .checkForUpdates, .settings, .videoSettings, .addMedia, .importPSD, .importSVG, .importMIDI, .importImageSequence, .importRigFolder, .importRigPSD, .export, .exportPreset, .exportCustomPreset, .saveCustomPreset,
              .importSubtitles, .exportSubtitles, .translateSubtitles,
              .transcribeSubtitles, .transcribeWhisper, .relinkMedia, .packageSave, .addFont, .addSubtitle, .addTachie, .rollEdit, .slipEdit, .multicamCreate, .multicamSwitch, .removeBackground, .toggleRangeLoop, .toggleTrimLoop, .toggleClipLoop, .toggleAudition, .cycleAudition, .toggleVoiceRipple, .transferClips, .subclipBatch, .trimLoopWidth(0.5), .trimLoopWidth(1), .trimLoopWidth(2), .aiScript, .aiChapters, .aiTitles, .aiRewrite, .aiSettings, .textGenerationSettings, .imageGenerationSettings, .generateImageAPI, .generateVideoAPI, .generateAudioAPI, .generateMusicAPI, .generateSoundscapeAPI, .generativeExtend,
-             .restoreVersion, .exportStill, .exportSequence, .exportThumbnail, .exportThumbnailCandidates, .exportGIF, .exportAPNG, .queueExport, .showExportQueue, .audioLibrary,
-             .measureLoudness, .trackMixer, .showScopes, .saveTemplate, .newFromTemplate, .saveItemTemplate, .makeProxies, .lutLoad, .colorTransferLoad, .autoWhiteBalance, .regenerateVoice,
+             .restoreVersion, .exportStill, .exportSequence, .exportThumbnail, .exportThumbnailCandidates, .makeThumbnail, .exportGIF, .exportAPNG, .queueExport, .showExportQueue, .audioLibrary,
+             .measureLoudness, .trackMixer, .showScopes, .toggleScopePanel, .saveTemplate, .newFromTemplate, .saveItemTemplate, .makeProxies, .lutLoad, .colorTransferLoad, .autoWhiteBalance, .regenerateVoice,
              .makeVoices, .layerDelete, .copyChapters, .copyChaptersColor(.red), .jumpToTime, .renameMarker, .fpsCustom, .addQRCode, .aiImage, .generateSubtitles,
-             .helpShortcuts, .helpVoicevox, .helpAquestalk, .helpLicense, .helpThirdParty, .previewBackground, .previewTier, .guide, .previewSnapToggle,
+             .helpShortcuts, .helpVoicevox, .helpAquestalk, .helpLicense, .helpThirdParty, .previewBackground, .previewTier, .guide, .previewSnapToggle, .previewGuidesVisibilityToggle,
              .dockPanel, .dockLayout, .previewProxyToggle, .proxyAutoCreateToggle, .fullScreen, .exportScript, .exportStoryboard,
              .compoundEnter, .compoundExit, .importScriptCSV, .exportScriptCSV:   // 中に入る・出るは画面の切り替え(書類は変わらない・取り消しにも載らない。専用の試験は CompoundScopeAppTests)
             return true

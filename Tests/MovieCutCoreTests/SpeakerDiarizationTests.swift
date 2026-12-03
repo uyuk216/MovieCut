@@ -18,6 +18,34 @@ final class SpeakerDiarizationTests: XCTestCase {
 
     // MARK: 特徴の抽出
 
+    /// 回帰: 同じ声を 48kHz と 16kHz で入れても、ゼロ交差率(48kHz 基準の尺度)がほぼ同じになる。
+    /// 以前は「1 サンプルあたり」だったため、間引き後(16kHz)は約 3 倍になり距離が伸びていた。
+    func testZeroCrossingRateIsSampleRateIndependent() {
+        func voice(_ rate: Double) -> [Float] {
+            let n = Int(rate * 1.0)
+            return (0..<n).map { i in
+                let t = Double(i) / rate
+                let v = sin(2 * Double.pi * 150 * t) + 0.5 * sin(2 * Double.pi * 450 * t + 0.3) + 0.25 * sin(2 * Double.pi * 900 * t + 1.1)
+                return Float(v) * 0.3
+            }
+        }
+        let hi = AcousticFeatureExtractor.features(samples: voice(48000), sampleRate: 48000, start: 0, end: 1)
+        let lo = AcousticFeatureExtractor.features(samples: voice(16000), sampleRate: 16000, start: 0, end: 1)
+        XCTAssertGreaterThan(hi.zeroCrossingRate, 0)
+        // 絶対値: 150Hz の正弦は毎秒 300 回交差 → 48kHz 基準の 1 サンプルあたり 300/48000(旧 48kHz 測定と同じ尺度)。
+        for rate in [48000.0, 44100, 32000, 16000, 8000] {
+            let n = Int(rate)
+            let sine = (0..<n).map { Float(sin(2 * Double.pi * 150 * Double($0) / rate)) * 0.3 }
+            let z = AcousticFeatureExtractor.features(samples: sine, sampleRate: rate, start: 0, end: 1).zeroCrossingRate
+            XCTAssertEqual(z, 300.0 / 48000.0, accuracy: 0.0005, "rate=\(rate)")
+        }
+        XCTAssertEqual(hi.zeroCrossingRate, lo.zeroCrossingRate, accuracy: hi.zeroCrossingRate * 0.05)
+        XCTAssertEqual(hi.meanF0, lo.meanF0, accuracy: 10)
+        XCTAssertEqual(hi.spectralCentroid, lo.spectralCentroid, accuracy: hi.spectralCentroid * 0.1)
+        XCTAssertLessThan(AcousticClusterDiarizer.distance(hi, lo), 0.15)
+    }
+
+
     func testExtractorFindsPitchOfSines() {
         let low = AcousticFeatureExtractor.features(samples: sine(freq: 120, seconds: 0.5), sampleRate: sampleRate, start: 0, end: 0.5)
         XCTAssertEqual(low.meanF0, 120, accuracy: 15)
@@ -27,6 +55,14 @@ final class SpeakerDiarizationTests: XCTestCase {
     }
 
     func testExtractorSilenceAndRanges() {
+        // 非有限・巨大な区間でも整数変換で落ちない(認識結果の時刻がそのまま入る経路がある)
+        let infEnd = AcousticFeatureExtractor.features(samples: sine(freq: 120, seconds: 0.5), sampleRate: sampleRate, start: 0, end: .infinity)
+        XCTAssertEqual(infEnd.rms, 0, "非有限の区間は無音の特徴として扱う")
+        let hugeEnd = AcousticFeatureExtractor.features(samples: sine(freq: 120, seconds: 0.5), sampleRate: sampleRate, start: 0, end: 1e30)
+        XCTAssertGreaterThan(hugeEnd.rms, 0, "巨大な終端はバッファの末尾に丸めて測る")
+        let nanStart = AcousticFeatureExtractor.features(samples: sine(freq: 120, seconds: 0.5), sampleRate: sampleRate, start: .nan, end: 0.5)
+        XCTAssertEqual(nanStart.rms, 0)
+
         let silent = AcousticFeatureExtractor.features(samples: [Float](repeating: 0, count: 8000), sampleRate: sampleRate, start: 0, end: 0.5)
         XCTAssertEqual(silent.meanF0, 0)
         XCTAssertEqual(silent.rms, 0)
@@ -144,6 +180,100 @@ final class SpeakerDiarizationTests: XCTestCase {
         let feats = segments.map { AcousticFeatureExtractor.features(samples: samples, sampleRate: sampleRate, start: $0.start, end: $0.end) }
         let out = AcousticClusterDiarizer().diarize(segments: segments, features: feats, options: DiarizationOptions())
         XCTAssertEqual(out.map(\.speaker), [0, 1, 0])
+    }
+
+    // MARK: 回帰(Opus 指摘修正)
+
+    private func seg(_ t: String, _ a: Double, _ b: Double) -> TranscriptSegment { TranscriptSegment(text: t, start: a, end: b) }
+
+    /// 指摘2: 先頭の短い区間(咳)が話者1の重心にならず、話者も増えない。
+    func testLeadingShortBlipDoesNotBecomeSpeaker() {
+        let cough = AcousticFeatures(meanF0: 300, f0Spread: 40, rms: 0.3, spectralCentroid: 2500, zeroCrossingRate: 0.2, duration: 0.1)
+        let segments = [seg("ごほ", 0, 0.1), seg("文1", 0.2, 1.2), seg("文2", 1.3, 2.3)]
+        let feats = [cough, features(120, centroid: 800), features(122, centroid: 810)]
+        let out = AcousticClusterDiarizer().diarize(segments: segments, features: feats, options: DiarizationOptions())
+        XCTAssertEqual(out.map(\.speaker), [0, 0, 0])
+        XCTAssertEqual(SpeakerLabels.speakerCount(out), 1)
+    }
+
+    /// 無音だけ・先頭が無音の入力でも壊れない。
+    func testSilentOnlyAndLeadingSilenceInputs() {
+        let silent = AcousticFeatures(meanF0: 0, f0Spread: 0, rms: 0.001, spectralCentroid: 0, zeroCrossingRate: 0.01, duration: 1)
+        let segs = [seg("a", 0, 1), seg("b", 1, 2)]
+        let allSilent = AcousticClusterDiarizer().diarize(segments: segs, features: [silent, silent], options: DiarizationOptions())
+        XCTAssertEqual(allSilent.map(\.speaker), [0, 0])
+        let lead = AcousticClusterDiarizer().diarize(segments: segs + [seg("c", 2, 3)],
+                                                     features: [silent, features(120, centroid: 800), features(240, centroid: 1500)],
+                                                     options: DiarizationOptions())
+        XCTAssertEqual(lead.map(\.speaker), [0, 0, 1])
+    }
+
+    /// 指摘3: 再割り当てで付け替わった後も、無音区間は直前の頼れる区間の最終ラベルに従う。
+    func testUnreliableSegmentsFollowFinalLabelOfPreviousReliable() {
+        let silent = AcousticFeatures(meanF0: 0, f0Spread: 0, rms: 0.001, spectralCentroid: 0, zeroCrossingRate: 0.01, duration: 1)
+        let segs = (0..<5).map { seg("s\($0)", Double($0), Double($0) + 1) }
+        let feats = [features(120, centroid: 800), silent, features(240, centroid: 1500), silent, features(242, centroid: 1510)]
+        let out = AcousticClusterDiarizer().diarize(segments: segs, features: feats, options: DiarizationOptions())
+        XCTAssertEqual(out.map(\.speaker), [0, 0, 1, 1, 1])
+    }
+
+    /// 指摘4: 改行・端の空白を含む文、わずかに負の開始時刻でもラベルが付く。
+    func testApplyToTextClipsMatchesCleanedBodyAndNegativeStart() {
+        var p = Project.new()
+        var t1 = Clip(); t1.type = .text; t1.text = "一行目\n二行目"; t1.start = 5; t1.duration = 1
+        var t2 = Clip(); t2.type = .text; t2.text = "先頭"; t2.start = 5; t2.duration = 1
+        p.tracks[0].clips = [t1]
+        let d = [DiarizedSegment(segment: seg("  一行目 \n\n 二行目  ", 0, 1), speaker: 1)]
+        XCTAssertEqual(DiarizationApply.applyToTextClips(d, clipStart: 5, to: &p), 1)
+        XCTAssertEqual(p.tracks[0].clips[0].text, "話者2：一行目\n二行目")
+        p.tracks[0].clips = [t2]
+        let neg = [DiarizedSegment(segment: seg("先頭", -0.2, 1), speaker: 0)]
+        XCTAssertEqual(DiarizationApply.applyToTextClips(neg, clipStart: 5, to: &p, tolerance: 0.06), 1)
+        XCTAssertEqual(p.tracks[0].clips[0].text, "話者1：先頭")
+    }
+
+    /// 指摘1: 5 分相当(48kHz)の合成音声でも現実的な時間で終わる。
+    func testLongAudioExtractionFinishesInRealisticTime() {
+        let sr = 48000.0
+        let seconds = 300
+        let samples: [Float] = (0..<Int(sr) * seconds).map { Float(sin(2 * Double.pi * 150 * Double($0) / sr)) * 0.4 }
+        let start = Date()
+        var count = 0
+        for i in 0..<(seconds / 5) {
+            let f = AcousticFeatureExtractor.features(samples: samples, sampleRate: sr, start: Double(i * 5), end: Double(i * 5 + 5))
+            if f.isVoiced { count += 1 }
+        }
+        let elapsed = Date().timeIntervalSince(start)
+        XCTAssertEqual(count, seconds / 5)
+        XCTAssertLessThan(elapsed, 15, "5 分の音声の特徴抽出が長すぎる(\(elapsed) 秒)")
+    }
+
+    /// 指摘1: 48kHz は間引いて測る(上限 16kHz)。結果は 16kHz で直接測ったときとほぼ同じ。キャンセルで止まる。
+    func testExtractionDecimatesAndCancels() {
+        XCTAssertLessThanOrEqual(AcousticFeatureExtractor.analysisSampleRate, 16000)
+        XCTAssertEqual(AcousticFeatureExtractor.decimationFactor(sampleRate: 48000), 3)
+        XCTAssertEqual(AcousticFeatureExtractor.decimationFactor(sampleRate: 16000), 1)
+        let sr = 48000.0
+        let hi: [Float] = (0..<Int(sr) * 2).map { Float(sin(2 * Double.pi * 150 * Double($0) / sr)) * 0.4 }
+        let f = AcousticFeatureExtractor.features(samples: hi, sampleRate: sr, start: 0, end: 2)
+        XCTAssertEqual(f.meanF0, 150, accuracy: 6)
+        let cancelled = AcousticFeatureExtractor.features(samples: hi, sampleRate: sr, start: 0, end: 2, isCancelled: { true })
+        XCTAssertEqual(cancelled.meanF0, 0, "キャンセルされたら 1 フレームも測らず止まる")
+    }
+
+    /// 指摘1: パイプライン全体をキャンセルすると CancellationError で止まり、一時ファイルが残らない。
+    func testPipelineCancelStops() async throws {
+        let fixture = try XCTUnwrap(Bundle.module.url(forResource: "aq_reimu", withExtension: "wav", subdirectory: "Fixtures")
+                                    ?? Bundle.module.url(forResource: "aq_reimu", withExtension: "wav"))
+        var clip = Clip()
+        clip.type = .audio; clip.src = fixture.path; clip.start = 0; clip.duration = 1.5
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("diar-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let task = Task { try await DiarizationPipeline.run(clip: clip, transcriber: StubTranscriber([seg("a", 0, 1)]), tempDirectory: dir) }
+        task.cancel()
+        do { _ = try await task.value; XCTFail("キャンセルで止まるはず") } catch is CancellationError {}
+        XCTAssertEqual((try? FileManager.default.contentsOfDirectory(atPath: dir.path))?.count, 0)
     }
 
     // MARK: ラベルの手動修正

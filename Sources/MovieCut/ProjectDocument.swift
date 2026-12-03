@@ -46,7 +46,10 @@ final class ProjectDocument: ReferenceFileDocument {
     func snapshot(contentType: UTType) throws -> Data {
         // 主スレッド以外から呼ばれる(保存中は主スレッドが待っている)ので、写しから作る。
         // 素材のフィンガープリントもここで最新にする(キャッシュで変わったものだけハッシュし直す)
-        try ProjectModel.encodeForSave(model.mirror.get(), folder: model.mirror.projectFolder, cache: model.fingerprintCache)
+        let data = try ProjectModel.encodeForSave(model.mirror.get(), folder: model.mirror.projectFolder, cache: model.fingerprintCache)
+        // 読み込みで拒否される大きさは書かない(保存しても開けないファイルを作らない)。超えたら保存を止めてエラーを出す
+        try InputLimits.checkProjectSizeForSave(data)
+        return data
     }
 
     func fileWrapper(snapshot: Data, configuration: WriteConfiguration) throws -> FileWrapper {
@@ -64,6 +67,7 @@ final class ProjectDocument: ReferenceFileDocument {
         // あわせて、保存した中身を世代バックアップへ残す(保存先が決まっているときだけ。別のキューで書き、保存を待たせない)
         DispatchQueue.main.async { [model] in
             MainActor.assumeIsolated {
+                model.confirmSavedToDisk(snapshot: snapshot)
                 RecentProjectsController.shared.record(url: model.fileURL)
                 ProjectVersionRecorder.record(data: snapshot, projectURL: model.fileURL)
             }

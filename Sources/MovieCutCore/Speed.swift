@@ -12,6 +12,8 @@ public extension Clip {
     var speedOrDefault: Double { ClipTiming.clampSpeed(speed ?? 1) }
     var reverseOrDefault: Bool { reverse ?? false }
     var keepPitchOrDefault: Bool { keepPitch ?? true }
+    /// ランプで音程を保つか(ランプ専用トグル。未設定 = 保たない)。
+    var rampKeepPitchOrDefault: Bool { rampKeepPitch ?? false }
     /// 速度ランプの点(整えた後。ランプが無い・対応しない種類・フリーズは nil)。
     var rampPoints: [SpeedKey]? {
         guard Clip.supportsSpeed(type), !isFreeze, let r = speedRamp else { return nil }
@@ -28,6 +30,18 @@ public extension Clip {
     var hasTimeRemap: Bool { effectiveSpeed != 1 || effectiveReverse || isFreeze || rampPoints != nil }
     /// 音声の処理(伸び縮み・逆順・速度ランプ)が必要か。フリーズは無音なので含めない。
     var hasAudioRemap: Bool { !isFreeze && (effectiveSpeed != 1 || effectiveReverse || rampPoints != nil) }
+    /// ボイスクリップの「ミックス時の伸縮」速度。`type == .voice` で `speed` が保存されているときだけ、範囲(0.25〜4)に整えた値。
+    /// 整えた値が 1 のとき(未設定・1・不正値)は nil。
+    /// 合成時の速さ(`Character.speed`、%)とは別物。生成済みの wav は通常、合成時に伸縮済みで、クリップの `speed` は未設定。
+    /// `speed` が保存されたボイスクリップ(既存 wav を参照するもの)だけが、ミックス時に伸縮の対象になる。
+    /// `supportsSpeed`/`effectiveSpeed`/`hasAudioRemap` はボイスでは変わらない(タイミングモデルには影響しない)。
+    var voiceStretchSpeed: Double? {
+        guard type == .voice, let s = speed else { return nil }
+        let v = ClipTiming.clampSpeed(s)
+        return v == 1 ? nil : v
+    }
+    /// ミックス時にボイスの伸縮が必要か。
+    var hasVoiceStretch: Bool { voiceStretchSpeed != nil }
     /// コマの補間(フレームブレンドかオプティカルフロー)が設定されているか(動画・順再生・フリーズでない)。実際に効くのは速度が 1 未満のときだけ(`ClipTiming.blendsFrames`)。
     var frameBlendOn: Bool { (frameBlend == true || frameFlow == true) && type == .video && !isFreeze && !effectiveReverse }
     /// 補間にオプティカルフローを使うか(`frameBlendOn` のうち、`frameFlow` が true のもの)。
@@ -203,6 +217,15 @@ public enum SpeedEditing {
         return true
     }
 
+    /// 速度ランプでも音程を保つ(ランプ専用。既定 = 保たない)。ランプが無いクリップでも値は持てる(ランプを付けたときに効く)。
+    @discardableResult
+    public static func setRampKeepPitch(_ c: inout Clip, _ on: Bool) -> Bool {
+        guard supports(c), c.rampKeepPitchOrDefault != on || c.extra["rampKeepPitch"] != nil else { return false }
+        c.extra["rampKeepPitch"] = nil
+        c.rampKeepPitch = on ? true : nil
+        return true
+    }
+
     // MARK: フリーズフレーム
 
     /// 再生位置 `t` でフリーズフレームにできるか(動画で、フリーズ以外。頭を含み、終わりは含まない)。
@@ -277,8 +300,22 @@ extension SpeedEditing {
         let new: [SpeedKey]? = pts.flatMap { SpeedRamp.sanitized($0, duration: c.duration) }
         if pts != nil && new == nil { return false }
         if new == current { return false }
+        c.extra["speed"] = nil   // 型違いで退避された古い speed を残さない(setSpeed と同じ)
         if let n = new {
-            c.speedRamp = n
+            var pts = n
+            // 素材の範囲を守る: ランプの積分(使う素材の長さ)が srcDuration - offset を越えるときは、
+            // トリム右端と同じ規則で長さを止める(ランプの点・イージングの編集だけが範囲を越えていた)
+            if let src = c.srcDuration {
+                let avail = src - c.offset
+                if SpeedRamp.integral(pts, upTo: c.duration) > avail {
+                    // 丸めは切り捨て(四捨五入だと 1µs 未満ぶん素材の終わりを越えることがある)
+                    let clamped = (SpeedRamp.time(pts, forIntegral: max(0, avail)) * 1_000_000).rounded(.down) / 1_000_000
+                    if clamped < ClipEditing.minDuration { return false }
+                    c.duration = clamped
+                    pts = SpeedRamp.fit(pts, to: clamped)
+                }
+            }
+            c.speedRamp = pts
             c.speed = nil
             c.reverse = nil
         } else {

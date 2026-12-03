@@ -32,6 +32,8 @@ struct ClipPose {
     var pixelate = 0.0
     /// トランジションの境界ぼかしの帯(0〜0.5)。
     var feather = 0.0
+    /// トランジションの「色へ抜ける」量(クリップ自身の画素を白/黒へ寄せる)。
+    var dip: TransitionDip?
 
     init(_ c: Clip, at t: Double) {
         if c.keyframes.isEmpty {
@@ -57,6 +59,7 @@ struct ClipPose {
         pixelate = max(pixelate, s.pixelateAdd)
         feather = max(feather, s.feather)
         transitionMoves = s.movesGeometry
+        dip = s.dip
     }
 
     /// 回転・反転が無い(切り抜きは絵そのものを切るので関係ない)。文字は拡大・切り抜きも「無し」のとき。
@@ -104,6 +107,9 @@ public struct Renderer {
     /// プレビュー用。素材が見つからない画像・動画を、黙って飛ばさず「メディアが見つかりません」の札で描く。
     /// 既定 false(書き出しは従来どおり。書き出し前の確認で止める)。
     public var missingMediaPlaceholder = false
+    /// 除去モードのマスク(インペインティング)の作業解像度の上限(長辺)。プレビューも書き出し(動画・静止画・連番・PNG+WAV)も
+    /// 同じ上限で埋める(4K でも計算量が上限で抑えられ、仕上がりの方針が揃う)。合成は元の解像度で行う。
+    public static let inpaintMaxSide = Inpainting.workingMaxSide
     var compoundStack: [String] = []
     var drawsBackground = true
     var drawsPortraits = true
@@ -124,9 +130,29 @@ public struct Renderer {
 
     /// クリップのエフェクトを解決する。プロバイダが空なら従来の resolve を builtin で包んだものと完全一致する。
     func resolvedEffects(_ c: Clip, atClipTime r: Double) -> [ResolvedClipEffect] {
-        guard c.hasActiveEffects || c.hasActivePluginEffect(effectIDs: pluginEffectIDs) else { return [] }
-        if pluginEffectProviders.isEmpty { return EffectPipeline.resolve(c, atClipTime: r).map { .builtin($0) } }
-        return EffectPipeline.resolveAll(c, atClipTime: r, pluginProviders: pluginEffectProviders)
+        // 入力色空間が Rec.709 以外なら、他のエフェクトより先に作業空間(Rec.709)へ変換する。Rec.709(nil)は従来と完全に同じ道
+        // 実効の入力色空間: クリップ指定 → プロジェクト既定 → Rec.709(第7波 配線。作業空間は Rec.709 固定)
+        let cs = ProjectColorSettings.effectiveInputColorSpace(for: c, settings: project.colorSettings)
+        var head: [ResolvedClipEffect] = cs == .rec709 ? [] : [.colorSpace(cs)]
+        // グレーディングノード: 入力色空間の変換の後、カード式エフェクトの前に順番に評価する。ノードが無ければ空で、従来と完全に同じ
+        head += c.resolvedGradeNodes()
+        // ショットマッチ: 隣のショットの統計(キャッシュ)へ寄せる。設定が無い・参照先が無い・測れないときは何もしない
+        if let sm = c.shotMatch, sm.strengthOrDefault > 0, let ref = shotMatchStats(for: c, settings: sm) {
+            head.append(.shotMatch(ref, sm.strengthOrDefault))
+        }
+        guard c.hasActiveEffects || c.hasActivePluginEffect(effectIDs: pluginEffectIDs) else { return head }
+        if pluginEffectProviders.isEmpty { return head + EffectPipeline.resolve(c, atClipTime: r).map { .builtin($0) } }
+        return head + EffectPipeline.resolveAll(c, atClipTime: r, pluginProviders: pluginEffectProviders)
+    }
+
+    /// ショットマッチの参照の統計: 隣のクリップ(前なら末尾のコマ、次なら先頭のコマ)を測る。映像・画像以外の隣は参照にしない。
+    func shotMatchStats(for c: Clip, settings: ShotMatchSettings) -> ColorTransfer.Stats? {
+        guard let ref = ShotMatch.referenceClip(for: c, in: project), ref.type == .video || ref.type == .image else { return nil }
+        let key = "sm|\(ref.id)|\(ref.src ?? "")|\(ref.start)|\(ref.duration)|\(ref.offset)|\(String(describing: ref.speed))|\(settings.resolvedSource.rawValue)"
+        return ShotMatchStatsCache.shared.stats(key: key) {
+            guard let frame = self.morphNeighborFrame(ref, edge: settings.resolvedSource == .previous ? .in : .out) else { return nil }
+            return ColorTransfer.stats(of: frame)
+        }
     }
 
     public func renderImage(t: Double) -> CGImage? {
@@ -204,8 +230,11 @@ public struct Renderer {
                         }
                     }
                     // 減算だけは CGContext にモードが無いので、台紙を分けて画素合成する(他のモード・未設定は従来どおり)
+                    // 色へ抜ける(dip)は減算でも効かせる(減算側は台紙へ色を塗ってから合成する)
                     if c.blendMode == .subtract {
                         drawSubtractClip(c, pose: pose, mask: mask, t: t, ctx: ctx, W: W, H: H)
+                    } else if let dip = pose.dip, dip.amount > 0 {
+                        drawDippedClip(c, pose: pose, mask: mask, dip: dip, t: t, ctx: ctx, W: W, H: H)
                     } else {
                         if let m = mask {
                             ctx.saveGState()
@@ -296,7 +325,7 @@ public struct Renderer {
     func drawClipStack(_ c: Clip, pose: ClipPose, mask: TransitionMask?, t: Double, ctx: CGContext, W: Double, H: Double, layerSourceOver: Bool) {
         // 複合クリップで、キャンバスいっぱいに・効果なし・不透明度 100% なら、中身を親の画面に直接描く(中間の画像を作らない)。
         // 直接描くので、まとめる前のクリップを描いたときと画素が完全に一致する
-        if (c.type == .compound || c.type == .scene), mask == nil, c.mask == nil, c.objectMask == nil, c.hslMask == nil, c.blendMode == nil, pose.isFullCanvasCompound, !c.hasActiveEffects, !c.hasActiveWarp(at: t - c.start), !c.hasActivePluginEffect(effectIDs: pluginEffectIDs), pose.pixelate < 2, pose.feather <= 0.01, let child = nestedRenderer(c) {
+        if (c.type == .compound || c.type == .scene), mask == nil, c.mask == nil, c.objectMask == nil, c.hslMask == nil, c.blendMode == nil, pose.isFullCanvasCompound, (c.crop?.isEmpty ?? true), !c.flipHOrDefault, !c.flipVOrDefault, pose.skew == 0, !c.hasActiveEffects, !c.hasActiveGradeNodes, ProjectColorSettings.effectiveInputColorSpace(for: c, settings: project.colorSettings) == .rec709, c.shotMatch == nil, !c.hasActiveWarp(at: t - c.start), !c.hasActivePluginEffect(effectIDs: pluginEffectIDs), pose.pixelate < 2, pose.feather <= 0.01, let child = nestedRenderer(c) {
             ctx.saveGState()
             child.drawFrame(t: t - c.start + c.offset, into: ctx)
             ctx.restoreGState()
@@ -336,6 +365,45 @@ public struct Renderer {
         if featherActive { ctx.restoreGState() }
     }
 
+    /// 色へ抜けるトランジション: クリップだけを透明な台紙へ描き、自身の不透明な部分を白/黒へ寄せてから本物の ctx へ重ねる。
+    /// 透明な部分は透明のまま(sourceAtop)。マスクとブレンドモードは台紙を重ねる側へ付ける。
+    func drawDippedClip(_ c: Clip, pose: ClipPose, mask: TransitionMask?, dip: TransitionDip, t: Double, ctx: CGContext, W: Double, H: Double) {
+        let cw = ctx.width, ch = ctx.height
+        guard cw > 0, ch > 0, let layer = Renderer.makeContext(width: cw, height: ch) else { return }
+        layer.concatenate(ctx.ctm)
+        layer.interpolationQuality = .high
+        drawClipStack(c, pose: pose, mask: nil, t: t, ctx: layer, W: W, H: H, layerSourceOver: true)
+        applyDip(layer, dip)
+        guard let image = layer.makeImage() else { return }
+        ctx.saveGState()
+        if let m = mask { clip(ctx, mask: m, W: W, H: H) }
+        if let blendMode = c.blendMode { ctx.setBlendMode(blendMode.cgBlendMode) }
+        drawDeviceImage(ctx, image)
+        ctx.restoreGState()
+    }
+
+    /// 台紙の不透明な部分を dip の色へ寄せる(透明な部分はそのまま)。
+    /// 台紙はデバイス座標で全面を塗る: カメラで縮小してもキャンバスの外へはみ出した部分まで色が乗る。
+    func applyDip(_ layer: CGContext, _ dip: TransitionDip) {
+        let a = CGFloat(min(max(dip.amount, 0), 1)), v: CGFloat = dip.white ? 1 : 0
+        layer.saveGState()
+        layer.concatenate(layer.ctm.inverted())
+        layer.setBlendMode(.sourceAtop)
+        layer.setFillColor(CGColor(srgbRed: v, green: v, blue: v, alpha: a))
+        layer.fill(CGRect(x: 0, y: 0, width: layer.width, height: layer.height))
+        layer.restoreGState()
+    }
+
+    /// デバイス座標(ctx と同じ画素サイズ)の台紙を、変換なしでそのまま重ねる。
+    /// 台紙は ctx の CTM(上下反転・カメラ変換)を引き継いで描いてあるので、
+    /// CTM のまま描き戻すと変換が二重にかかる。クリップ(切り抜き)はユーザー空間のままかけてあるので保たれる。
+    func drawDeviceImage(_ ctx: CGContext, _ image: CGImage) {
+        ctx.saveGState()
+        ctx.concatenate(ctx.ctm.inverted())
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: ctx.width, height: ctx.height))
+        ctx.restoreGState()
+    }
+
     /// 減算ブレンド: CGContext に減算が無いため、(1) このクリップだけを透明な台紙へ通常合成で描き、
     /// (2) いまキャンバスにある絵を下地として `SubtractBlend` で画素合成して書き戻す。
     /// プレビュー(renderImage)も書き出し(ピクセルバッファへの render)も BGRA 事前乗算の
@@ -354,6 +422,8 @@ public struct Renderer {
         }
         drawClipStack(c, pose: pose, mask: mask, t: t, ctx: layer, W: W, H: H, layerSourceOver: true)
         if mask != nil { layer.restoreGState() }
+        // 色へ抜ける: 台紙の不透明な部分を白/黒へ寄せてから下地と合成する(通常ブレンドの dip と同じ見た目の順序)
+        if let dip = pose.dip, dip.amount > 0 { applyDip(layer, dip) }
 
         // 合成してよい範囲: 呼び出し側にキャンバスより小さい切り抜き(複合の直接描画で親の
         // トランジションマスクが付いている場合など)があれば、その範囲を CTM で写した画素範囲だけに絞る。
@@ -397,7 +467,7 @@ public struct Renderer {
               let resultImage = resultCtx.makeImage() else { return }
         ctx.saveGState()
         ctx.setBlendMode(.copy)
-        drawCG(ctx, resultImage, CGRect(x: 0, y: 0, width: W, height: H))
+        drawDeviceImage(ctx, resultImage)
         ctx.restoreGState()
     }
 
@@ -569,7 +639,8 @@ public struct Renderer {
         guard let nFrame = morphNeighborFrame(n, edge: st.isIn ? .in : .out) else { return raw }
         let (a, b) = st.isIn ? (nFrame, raw) : (raw, nFrame)
         // フロー(境界ペアでキャッシュ。相手→自分の向きで A→B)
-        let key = "morph|\(st.isIn ? n.id : c.id)|\(st.isIn ? c.id : n.id)"
+        // 相手のコマは境界で固定だが、自分のコマ(raw)は時刻で変わる。時刻と素材位置を鍵に含めないと、最初のフローを別のコマ対に使い回す
+        let key = "morph|\(st.isIn ? n.id : c.id)|\(st.isIn ? c.id : n.id)|\(Int((t * 1000).rounded()))|\(c.offset)|\(n.offset)"
         let flow = assets.flowCache.flow(forKey: key) { OpticalFlowInterpolator.flow(from: a, to: b) }
         // 顔(位置合わせ優先のときだけ検出。キャッシュ経由)
         let tr = st.isIn ? c.transitionIn : c.transitionOut
@@ -619,6 +690,10 @@ public struct Renderer {
             if c.type == .video, c.stabilizeStrength > 0, let src = c.src, let raw = img {
                 img = stabilized(c, src: src, frame: raw, t: t)
             }
+            // ローリングシャッター・レンズ歪みの補正(映像・画像のみ。設定が無いクリップは何もしない = 従来と同じ)
+            if c.type == .video || c.type == .image, c.rollingShutter != nil || c.lensCorrection != nil, let raw = img {
+                img = geometryCorrected(c, raw: raw, at: t)
+            }
             // モーフカット(映像・画像のみ): 境界の相手のコマと変形してつなぐ。モーフでなければ従来のまま
             if c.type == .video || c.type == .image, let raw = img { img = morphAdjustedFrame(c, raw: raw, at: t) }
             guard var im = img, im.width > 0, im.height > 0 else {
@@ -631,7 +706,27 @@ public struct Renderer {
             let w0 = Double(im.width), h0 = Double(im.height)
             let fit = min(W / w0, H / h0) * pose.scale
             if let crop = c.crop, !crop.isEmpty, let cut = Renderer.cropped(im, crop) { im = cut }
-            let w = Double(im.width) * fit, h = Double(im.height) * fit
+            // 擬似カメラロール（仕様 07。映像のみ）: クロップ後の絵へ仮想カメラの窓を適用する。
+            // 描画サイズはカメラ適用前の寸法 × fit（窓の中身が元の絵の枠いっぱいに表示される）。
+            var camBase: (w: Double, h: Double)? = nil
+            if c.type == .video, let pc = c.pseudoCamera, pc.enabled {
+                let st = pc.state(at: t - c.start)
+                if !st.isIdentity, let cam = PseudoCameraRenderer.frame(im, state: st) {
+                    camBase = (Double(im.width), Double(im.height))
+                    im = cam
+                }
+            }
+            // 平面トラッキング(第7波): 追跡した四角形へコーナーピンで貼る(位置・拡大・回転は四角形が決める)。
+            // 時刻が追跡の範囲外・見失い以降・四角形が使えないときは、通常の描き方のまま
+            if c.type == .image || c.type == .video, let pt = c.planarTrack, let quad = pt.quad(at: t - c.start),
+               let pinned = FrameGeometry.cornerPin(im, quad: quad, canvasWidth: Int(W.rounded()), canvasHeight: Int(H.rounded())) {
+                ctx.saveGState()
+                ctx.setAlpha(CGFloat(pose.opacity))
+                drawCG(ctx, pinned, CGRect(x: 0, y: 0, width: W, height: H))
+                ctx.restoreGState()
+                return
+            }
+            let w = (camBase?.w ?? Double(im.width)) * fit, h = (camBase?.h ?? Double(im.height)) * fit
             if pose.isPlain(c) {
                 let r = CGRect(x: pose.x * W - w / 2, y: pose.y * H - h / 2, width: w, height: h)
                 if fadeAlpha > 0, fadeAlpha < 1, fastFade {
@@ -692,10 +787,10 @@ public struct Renderer {
             if pose.isPlain(c) {
                 let plainCacheable = !geometryAnimated && !pose.transitionMoves && !animating && (pose.opacity >= 1 || blurred)
                 drawText(shown, x: pose.x * W, y: pose.y * H, size: size, color: c.colorOrDefault, font: c.fontOrDefault, outline: c.outlineOrDefault, ctx: ctx,
-                         cacheable: plainCacheable, style: style, visible: visible, charAnim: charAnim, ruby: c.ruby)
+                         cacheable: plainCacheable, style: style, visible: visible, charAnim: charAnim, ruby: c.ruby, charDecor: c.charDecor, decorBody: c.text ?? "")
                 if let n = hlVisible, n > 0, let hl = style?.highlight {
                     drawText(shown, x: pose.x * W, y: pose.y * H, size: size, color: hl.colorOrDefault, font: c.fontOrDefault, outline: c.outlineOrDefault, ctx: ctx,
-                             cacheable: plainCacheable, style: hlStyle, visible: n)
+                             cacheable: plainCacheable, style: hlStyle, visible: n, ruby: c.ruby, charDecor: c.charDecor, decorBody: c.text ?? "", decorColors: false)
                 }
             } else {
                 ctx.saveGState()
@@ -709,9 +804,9 @@ public struct Renderer {
                     ox = -(crop.l - crop.r) / 2 * box.width
                     oy = -(crop.t - crop.b) / 2 * box.height
                 }
-                drawText(shown, x: ox, y: oy, size: size, color: c.colorOrDefault, font: c.fontOrDefault, outline: c.outlineOrDefault, ctx: ctx, cacheable: false, style: style, visible: visible, charAnim: charAnim, ruby: c.ruby)
+                drawText(shown, x: ox, y: oy, size: size, color: c.colorOrDefault, font: c.fontOrDefault, outline: c.outlineOrDefault, ctx: ctx, cacheable: false, style: style, visible: visible, charAnim: charAnim, ruby: c.ruby, charDecor: c.charDecor, decorBody: c.text ?? "")
                 if let n = hlVisible, n > 0, let hl = style?.highlight {
-                    drawText(shown, x: ox, y: oy, size: size, color: hl.colorOrDefault, font: c.fontOrDefault, outline: c.outlineOrDefault, ctx: ctx, cacheable: false, style: hlStyle, visible: n)
+                    drawText(shown, x: ox, y: oy, size: size, color: hl.colorOrDefault, font: c.fontOrDefault, outline: c.outlineOrDefault, ctx: ctx, cacheable: false, style: hlStyle, visible: n, ruby: c.ruby, charDecor: c.charDecor, decorBody: c.text ?? "", decorColors: false)
                 }
                 ctx.restoreGState()
             }
@@ -735,7 +830,7 @@ public struct Renderer {
     /// カラオケの色つけの重ね描き用の装飾。字形と字間に関わる項目だけ残し、影・箱・グラデーション・外縁は最初の描きに任せる(二重に濃くしない)。
     static func highlightPassStyle(_ s: TextStyle?) -> TextStyle? {
         guard var st = s else { return nil }
-        st.shadow = nil; st.box = nil; st.gradient = nil; st.outer = nil; st.highlight = nil
+        st.shadow = nil; st.box = nil; st.gradient = nil; st.outer = nil; st.outers = nil; st.extrude = nil; st.highlight = nil
         return st
     }
 
@@ -824,8 +919,19 @@ public struct Renderer {
         let w = size.width * k, h = size.height * k
         let a = pose.rotation * .pi / 180
         let bw = abs(w * cos(a)) + abs(h * sin(a)), bh = abs(w * sin(a)) + abs(h * cos(a))
+        // 中点ストレッチで外へ伸びる分: 基準点から遠い点ほど、強さ × 距離だけ動く(縮む向きは枠の内側)。
+        // 順序は「span の変形 → ストレッチ」なので、span の変形ではみ出した点(枠から O だけ外)は基準点から最大 対角 + O の距離にあり、
+        // 動く量は 強さ × (対角 + O)。余白は O + 強さ × (対角 + O) 必要なので、O は下の CharDecor.overflow で足し、ここで 強さ × (対角 + O) を足す。
+        let textSize = c.fontSize ?? 80
+        let spanOverflow = c.type == .text ? CharDecor.overflow(c.charDecor, size: textSize, italic: c.textStyle?.italicOrDefault ?? false) : 0
+        var stretchOverflow = 0.0
+        if c.type == .text, let st = c.textStyle?.stretch, st.strengthOrDefault > 0 {
+            // 描くのはカウンター・値表示の文字を含む表示文なので、それで枠を測る
+            let b0 = textBlockSize(c.displayText(at: t, in: project), size: textSize, font: c.fontOrDefault, style: c.textStyle, ruby: c.ruby)
+            stretchOverflow = st.strengthOrDefault * (Double(hypot(b0.width, b0.height)) + spanOverflow)
+        }
         // 文字は縁が枠の外へ出る
-        let pad = c.type == .text ? (c.fontSize ?? 80) * 0.2 + (c.textStyle?.overflow ?? 0) + (c.textAnim == nil ? 0 : (c.fontSize ?? 80) * 0.15) : 0
+        let pad = c.type == .text ? textSize * 0.2 + (c.textStyle?.overflow ?? 0) + ((c.textStyle?.lineOverflow(size: textSize) ?? 0) + spanOverflow + stretchOverflow) * max(1, pose.scale) + (c.textAnim == nil ? 0 : textSize * 0.15) : 0
         return CGRect(x: pose.x * Double(project.width) - bw / 2 - pad, y: pose.y * Double(project.height) - bh / 2 - pad, width: bw + 2 * pad, height: bh + 2 * pad)
     }
 
@@ -893,7 +999,7 @@ public struct Renderer {
         var ci = EffectPipeline.apply(CIImage(cgImage: snapImg), effects: fx, bounds: localBounds, scale: resScale, faces: faces, pluginProviders: pluginEffectProviders)
         if blurSigma > 0 { ci = ci.applyingGaussianBlur(sigma: blurSigma) }
         if let m = c.mask { ci = ShapeMask.apply(ci, mask: m, canvasWidth: W, canvasHeight: H, originX: work.minX, originY: work.minY) }
-        if let om = c.objectMask { ci = ObjectMaskRenderer.apply(ci, objectMask: om, at: t - c.start, canvasWidth: W, canvasHeight: H, originX: work.minX, originY: work.minY) }
+        if let om = c.objectMask { ci = ObjectMaskRenderer.apply(ci, objectMask: om, at: t - c.start, canvasWidth: W, canvasHeight: H, originX: work.minX, originY: work.minY, inpaintMaxSide: Renderer.inpaintMaxSide) }
         // HSL マスク: 形・オブジェクトに続けてかける(全部あれば全部かかる)。重みはエフェクト前の画素(`snapImg`)の色から作る。
         // プレビュー表示のときは切り抜かず、選択範囲の確認表示に差し替える。
         if let hm = c.hslMask {
@@ -970,6 +1076,27 @@ public struct Renderer {
         return child
     }
 
+    /// ローリングシャッター補正(映像のみ。前のコマからの動きを Vision で測る)→ レンズ歪み補正の順にかける。
+    /// どちらも効かない設定・測れない動き(最初のコマなど)は元のコマのまま。
+    func geometryCorrected(_ c: Clip, raw: CGImage, at t: Double) -> CGImage {
+        var im = raw
+        if c.type == .video, let rs = c.rollingShutter, rs.isActive, let src = c.src {
+            let dt = 1 / max(project.fps, 1)
+            let rel = t - c.start
+            if rel - dt >= 0 {
+                let key = "rs|\(c.id)|\(src)|\(Int((t * project.fps).rounded()))|\(c.offset)|\(String(describing: c.speed))|\(c.effectiveReverse)|\(raw.width)x\(raw.height)"
+                let motion = FrameMotionCache.shared.motion(key: key) {
+                    guard let prev = videoFrame(c, src: src, at: t - dt),
+                          let d = VisionMotionEstimator().displacement(from: prev, to: raw) else { return nil }
+                    return (Double(d.dx), Double(d.dy))
+                }
+                if let m = motion, let out = FrameGeometry.correctRollingShutter(im, correction: rs, motion: m) { im = out }
+            }
+        }
+        if let lens = c.lensCorrection, lens.isActive, let out = FrameGeometry.correctLens(im, lens: lens) { im = out }
+        return im
+    }
+
     /// 手ぶれ補正: 解析結果(キャッシュ)の時刻の補正量で、コマを動かして拡大する。解析できなければ元のコマ。
     /// 解析は素材の全体を一度に読む(初回だけ時間がかかる。以後はキャッシュ)。
     func stabilized(_ c: Clip, src: String, frame: CGImage, t: Double) -> CGImage {
@@ -990,9 +1117,19 @@ public struct Renderer {
         return Stabilizer.warp(frame, dx: k.dx, dy: k.dy, zoom: s.zoom, angle: k.angle, scale: k.scale) ?? frame
     }
 
+    /// 素材ファイルの版(差し替えの検出用)。読めなければ空文字。
+    private func sourceStamp(_ path: String?) -> String {
+        guard let path, let a = try? FileManager.default.attributesOfItem(atPath: path),
+              let m = a[.modificationDate] as? Date else { return "" }
+        let size = (a[.size] as? NSNumber)?.int64Value ?? -1
+        return "\(Int(m.timeIntervalSince1970 * 1000)):\(size)"
+    }
+
     /// 顔の検出枠(0〜1・左上原点)。鍵は クリップ・時刻(ms)・配置・素材・画像の大きさ。配置や素材が変われば別の鍵になる。
     func faceRects(for c: Clip, t: Double, pose: ClipPose, image: CGImage) -> [CGRect] {
-        let key = "\(c.id)|\(c.src ?? "")|\(Int((t * 1000).rounded()))|\(pose)|\(image.width)x\(image.height)"
+        // offset・速度・逆再生・反転・切り抜きが変わると、同じ時刻でも映るコマが変わる。鍵に含めないと古い検出枠が残る
+        // クリップの開始位置・速度ランプ・フリーズ・フレームブレンド・手ぶれ補正・fps・素材の版も同じ理由で含める(全体精査 領域10 B3)
+        let key = "\(c.id)|\(c.src ?? "")|\(Int((t * 1000).rounded()))|\(pose)|\(image.width)x\(image.height)|\(c.offset)|\(String(describing: c.speed))|\(c.effectiveReverse)|\(c.flipHOrDefault)|\(c.flipVOrDefault)|\(String(describing: c.crop))|\(c.start)|\(String(describing: c.rampPoints))|\(String(describing: c.freeze))|\(c.frameBlendOn)|\(c.stabilizeStrength)|\(project.fps)|\(sourceStamp(c.src))"
         return FaceDetectionCache.shared.rects(key: key, image: image)
     }
 
@@ -1003,7 +1140,7 @@ public struct Renderer {
         let dets: [(time: Double, faces: [CGRect])] = FaceTrack.sampleTimes(duration: c.duration).map { s in
             let at = c.start + s
             let pose = ClipPose(c, at: at)
-            let key = "track|\(c.id)|\(c.src ?? "")|\(Int((s * 1000).rounded()))|\(pose)|\(Int(W))x\(Int(H))"
+            let key = "track|\(c.id)|\(c.src ?? "")|\(Int((s * 1000).rounded()))|\(pose)|\(Int(W))x\(Int(H))|\(c.offset)|\(String(describing: c.speed))|\(c.effectiveReverse)|\(c.flipHOrDefault)|\(c.flipVOrDefault)|\(String(describing: c.crop))|\(String(describing: c.rampPoints))|\(String(describing: c.freeze))|\(c.frameBlendOn)|\(c.stabilizeStrength)|\(project.fps)|\(sourceStamp(c.src))"
             let normalized = FaceDetectionCache.shared.rects(key: key) { () -> CGImage? in
                 guard let ctx = Renderer.makeContext(width: Int(W), height: Int(H)) else { return nil }
                 ctx.translateBy(x: 0, y: CGFloat(H))
@@ -1030,6 +1167,10 @@ public struct Renderer {
         let ci = EffectPipeline.apply(CIImage(cgImage: snap), effects: fx, bounds: canvas, scale: resScale, pluginProviders: pluginEffectProviders)
         guard let out = EffectPipeline.makeImage(ci, from: canvas, context: ciCtx) else { return }
         ctx.saveGState()
+        // スナップショットは画面の画素そのもの。カメラ変換が掛かったまま描き戻すと、変換が二重に掛かるので逆変換で打ち消す
+        if let cam = project.camera, !cam.state(at: t).isIdentity {
+            ctx.concatenate(CameraMath.transform(state: cam.state(at: t), width: W, height: H).inverted())
+        }
         ctx.setAlpha(CGFloat(opacity))
         drawCG(ctx, out, canvas)
         ctx.restoreGState()
@@ -1123,8 +1264,39 @@ public struct Renderer {
         ctx.restoreGState()
     }
 
+    /// ルビ(読み)を親文字の上へ重ねる。通常の行描画と、文字装飾の経路で共用。読みの位置は行の配置(変形前)に従う。
+    func drawRubyOverlay(_ resolvedRuby: [RubyText.Resolved], lines: [String], visible: Int?, x: Double, y: Double, pitch: Double, f: TextFont,
+                         full: [(path: CGPath, width: Double)], blockW: Double, align: TextStyle.Align, font: String, size: Double,
+                         fill: CGColor, outline: CGColor, ctx: CGContext, cacheable: Bool, style: TextStyle?) {
+        guard !resolvedRuby.isEmpty else { return }
+        var rem = visible
+        var lineStart = 0
+        for (i, ln) in lines.enumerated() {
+            let n = ln.count
+            var shownCount = n
+            if let r = rem { shownCount = min(n, r); rem = max(0, r - n) }
+            let segs = resolvedRuby.filter { $0.start >= lineStart && $0.end <= lineStart + n && $0.start - lineStart < shownCount }
+                .map { (start: $0.start - lineStart, end: $0.end - lineStart, reading: $0.reading) }
+            if !segs.isEmpty {
+                let yy = y + (Double(i) - Double(lines.count - 1) / 2) * pitch
+                let baseline = yy + (f.ascent - f.descent) / 2
+                let ox: Double
+                switch align {
+                case .center: ox = x - full[i].width / 2
+                case .left: ox = x - blockW / 2
+                case .right: ox = x + blockW / 2 - full[i].width
+                }
+                drawRubyReadings(segs, line: ln, fontName: font, size: size, lineLeftX: ox, baseline: baseline,
+                                 fill: fill, outline: outline, ctx: ctx, cacheable: cacheable, style: style)
+            }
+            lineStart += n + 1
+        }
+    }
+
     func drawText(_ text: String, x: Double, y: Double, size: Double, color: String, font: String, outline: String, ctx: CGContext, cacheable: Bool = true,
-                  style: TextStyle? = nil, visible: Int? = nil, charAnim: CharAnimSpec? = nil, ruby: [RubySpan] = []) {
+                  style: TextStyle? = nil, visible: Int? = nil, charAnim: CharAnimSpec? = nil, ruby: [RubySpan] = [], charDecor: [CharStyleSpan] = [], decorBody: String? = nil, decorColors: Bool = true) {
+        // `decorBody`: span の位置決めに使う本文(カウンター・値表示の文字を含まない `c.text`)。nil なら `text` 全体。
+        // `decorColors` が false(カラオケの重ね描き)のときの `ruby` は、装飾経路の行間(ルビぶん)を本流と合わせるためだけに使う(読みは描かない)。
         guard size > 0 else { return }
         // 文字制御タグ(装飾タグ)があるときだけ、タグ用の経路で描く。タグが無い文は従来どおり。
         if TextMarkup.mightContainTags(text) {
@@ -1144,6 +1316,19 @@ public struct Renderer {
             drawTextChars(text, x: x, y: y, size: size, color: color, font: font, outline: outline, ctx: ctx, cacheable: cacheable, style: style, visible: visible, charAnim: charAnim)
             return
         }
+        // 文字ごとの装飾スパン(色・回転・拡大・傾け)が付いているときは、文字ごとに描く別の道(第2弾)。
+        // タグ付き・縦書き・文字アニメのときは上ですでに振り分け済みで、ここには来ない。
+        // `decorColors` が false のときは色を外す(カラオケの重ね描きを、回転した文字と同じ位置へ、カラオケの色で描く)。
+        if !charDecor.isEmpty {
+            var resolved = CharDecor.resolve(charDecor, in: decorBody ?? text)
+            if !decorColors { resolved = CharDecor.withoutColors(resolved) }
+            if !resolved.isEmpty {
+                drawTextDecor(text, x: x, y: y, size: size, color: color, font: font, outline: outline, ctx: ctx, cacheable: cacheable,
+                              style: style, visible: visible, resolved: resolved, ruby: ruby, drawRuby: decorColors)
+                return
+            }
+        }
+        let ruby = decorColors ? ruby : [] // 重ね描きの通常経路は、従来どおりルビを渡さない
         let lines = text.components(separatedBy: "\n")
         let fillC = parseHexColor(color) ?? parseHexColor("#ffffff")!
         let outC = parseHexColor(outline) ?? parseHexColor("#000000")!
@@ -1155,7 +1340,22 @@ public struct Renderer {
         let full = lines.map { TextCache.layout(f, font: font, line: $0, spacing: spacing, italic: italic) }
         let blockW = full.map(\.width).max() ?? 0
         let align = style?.alignOrDefault ?? .center
-        Renderer.drawTextBox(style?.box, x: x, y: y, blockW: blockW, blockH: Double(lines.count) * pitch, ctx: ctx)
+        Renderer.drawTextBackground(style, x: x, y: y, widths: full.map(\.width), blockW: blockW, pitch: pitch, align: align, ctx: ctx)
+        // ストレッチの基準は見えている文字数に関わらず、全文のブロック全体の枠で決める(文字送りで動かない)
+        var stretchFrame: (anchor: CGPoint, radius: Double)?
+        if let st = style?.stretch, st.strengthOrDefault != 0 {
+            stretchFrame = TextDeform.blockStretchFrame(lines: lines.indices.map { i in
+                let base = y + (Double(i) - Double(lines.count - 1) / 2) * pitch + (f.ascent - f.descent) / 2
+                let w = full[i].width
+                let lx: Double
+                switch align {
+                case .center: lx = x - w / 2
+                case .left: lx = x - blockW / 2
+                case .right: lx = x + blockW / 2 - w
+                }
+                return (full[i].path, lx, base)
+            }, anchorX: st.anchorX, anchorY: st.anchorY)
+        }
         let lineStyled = style?.affectsLine ?? false
         var remaining = visible
         for (i, ln) in lines.enumerated() {
@@ -1174,24 +1374,52 @@ public struct Renderer {
             case .left: ox = x - blockW / 2
             case .right: ox = x + blockW / 2 - full[i].width
             }
+            // 中点ストレッチ(第2弾): 行の輪郭そのものを変形する。基準点・距離はブロック全体の枠から決める(`stretchFrame`)。幅(配置)は変えない。
+            let lineD: (path: CGPath, width: Double)
+            let stretchKey: String
+            if let st = style?.stretch, st.strengthOrDefault != 0, !line.path.isEmpty, let fr = stretchFrame {
+                let la = TextDeform.localAnchor(fr.anchor, ox: ox, baseline: baseline)
+                lineD = (TextDeform.stretch(line.path, anchor: la, strength: st.strengthOrDefault, radius: fr.radius), line.width)
+                stretchKey = "|S\(la.x),\(la.y),\(fr.radius)"
+            } else { lineD = line; stretchKey = "" }
+            // 輪郭に含まれない絵文字(カラー字形)を、本来の位置へ CoreText で描く(混在行では輪郭だけだと絵文字が抜ける)
+            let drawEmojiRuns: () -> Void = {
+                guard shown.unicodeScalars.contains(where: { $0.properties.isEmojiPresentation }) else { return }
+                var prefix = ""
+                for ch in shown {
+                    if ch.unicodeScalars.contains(where: { $0.properties.isEmojiPresentation }) {
+                        let w = prefix.isEmpty ? 0 : TextCache.layout(f, font: font, line: prefix, spacing: spacing, italic: italic).width
+                        Renderer.drawColorGlyphs(String(ch), f: f, spacing: spacing, italic: italic, x: ox + w, baseline: baseline, ctx: ctx)
+                    }
+                    prefix.append(ch)
+                }
+            }
             if lineStyled, let st = style {
-                guard !line.path.isEmpty else { continue }
+                if lineD.path.isEmpty {
+                    // 絵文字だけの行は輪郭が無い。装飾は付かないが、絵文字そのものは描く
+                    if shown.unicodeScalars.contains(where: { $0.properties.isEmojiPresentation }) {
+                        Renderer.drawColorGlyphs(shown, f: f, spacing: spacing, italic: italic, x: ox, baseline: baseline, ctx: ctx)
+                    }
+                    continue
+                }
                 let ix = floor(ox), iy = floor(baseline)
                 let fx = ox - ix, fy = baseline - iy
                 let k = cacheable ? 1.0 : min(4, max(1, Double(hypot(ctx.ctm.a, ctx.ctm.b))))
-                let build = { Renderer.rasterizeLine(line, f, size: size, fill: fillC, outline: outC, fx: fx, fy: fy, style: st, k: k) }
-                let key = "\(font)|\(size)|\(shown)|\(color)|\(outline)|\(fx)|\(fy)|\(st.lineKey)"
+                let build = { Renderer.rasterizeLine(lineD, f, size: size, fill: fillC, outline: outC, fx: fx, fy: fy, style: st, k: k) }
+                let key = "\(font)|\(size)|\(shown)|\(color)|\(outline)|\(fx)|\(fy)|\(st.lineKey)\(stretchKey)"
                 if let bm = cacheable ? TextCache.bitmap(key: key, build: build) : build() {
                     drawCG(ctx, bm.image, CGRect(x: ix + bm.x, y: iy + bm.y, width: Double(bm.image.width) / bm.k, height: Double(bm.image.height) / bm.k))
                 }
+                drawEmojiRuns()
                 continue
             }
-            if cacheable, !line.path.isEmpty {
+            if cacheable, !lineD.path.isEmpty {
                 let ix = floor(ox), iy = floor(baseline)
                 let fx = ox - ix, fy = baseline - iy
                 let key = "\(font)|\(size)|\(shown)|\(color)|\(outline)|\(fx)|\(fy)"
-                if let bm = TextCache.bitmap(key: key, build: { Renderer.rasterizeLine(line, f, size: size, fill: fillC, outline: outC, fx: fx, fy: fy) }) {
+                if let bm = TextCache.bitmap(key: key, build: { Renderer.rasterizeLine(lineD, f, size: size, fill: fillC, outline: outC, fx: fx, fy: fy) }) {
                     drawCG(ctx, bm.image, CGRect(x: ix + bm.x, y: iy + bm.y, width: Double(bm.image.width), height: Double(bm.image.height)))
+                    drawEmojiRuns()
                     continue
                 }
             }
@@ -1202,34 +1430,13 @@ public struct Renderer {
             }
             ctx.saveGState()
             ctx.translateBy(x: CGFloat(ox), y: CGFloat(baseline))
-            Renderer.paintLine(line, f, size: size, fill: fillC, outline: outC, ctx: ctx, style: style)
+            Renderer.paintLine(lineD, f, size: size, fill: fillC, outline: outC, ctx: ctx, style: style)
             ctx.restoreGState()
+            drawEmojiRuns()
         }
         // ルビ: 行を全部描いたあとに、読みを親文字の上へ重ねる(見えている範囲の分だけ)
-        if !resolvedRuby.isEmpty {
-            var rem = visible
-            var lineStart = 0
-            for (i, ln) in lines.enumerated() {
-                let n = ln.count
-                var shownCount = n
-                if let r = rem { shownCount = min(n, r); rem = max(0, r - n) }
-                let segs = resolvedRuby.filter { $0.start >= lineStart && $0.end <= lineStart + n && $0.start - lineStart < shownCount }
-                    .map { (start: $0.start - lineStart, end: $0.end - lineStart, reading: $0.reading) }
-                if !segs.isEmpty {
-                    let yy = y + (Double(i) - Double(lines.count - 1) / 2) * pitch
-                    let baseline = yy + (f.ascent - f.descent) / 2
-                    let ox: Double
-                    switch align {
-                    case .center: ox = x - full[i].width / 2
-                    case .left: ox = x - blockW / 2
-                    case .right: ox = x + blockW / 2 - full[i].width
-                    }
-                    drawRubyReadings(segs, line: ln, fontName: font, size: size, lineLeftX: ox, baseline: baseline,
-                                     fill: fillC, outline: outC, ctx: ctx, cacheable: cacheable, style: style)
-                }
-                lineStart += n + 1
-            }
-        }
+        drawRubyOverlay(resolvedRuby, lines: lines, visible: visible, x: x, y: y, pitch: pitch, f: f, full: full, blockW: blockW, align: align,
+                        font: font, size: size, fill: fillC, outline: outC, ctx: ctx, cacheable: cacheable, style: style)
     }
 
     /// 文字の後ろの箱(中心 (x, y)、文字の枠 blockW × blockH に余白を足した大きさ)。
@@ -1245,6 +1452,45 @@ public struct Renderer {
         ctx.restoreGState()
     }
 
+    /// 文字の後ろの箱(従来のブロック全体 1 枚か、行ごとの帯)。`widths` は各行の文字幅(タイプライター中も全文の幅で、帯が伸び縮みしない)。
+    /// 呼び出し元(デバッグビルドでスタックの深い描画)のフレームを増やさないよう、別関数にしている。
+    @inline(never)
+    static func drawTextBackground(_ style: TextStyle?, x: Double, y: Double, widths: [Double], blockW: Double, pitch: Double, align: TextStyle.Align, ctx: CGContext) {
+        guard let box = style?.box else { return }
+        guard box.perLineOrDefault else {
+            drawTextBox(box, x: x, y: y, blockW: blockW, blockH: Double(widths.count) * pitch, ctx: ctx)
+            return
+        }
+        var rects: [CGRect] = []
+        for (i, w) in widths.enumerated() where w > 0 {
+            let left: Double
+            switch align {
+            case .center: left = x - w / 2
+            case .left: left = x - blockW / 2
+            case .right: left = x + blockW / 2 - w
+            }
+            rects.append(CGRect(x: left, y: y + (Double(i) - Double(widths.count - 1) / 2) * pitch - pitch / 2, width: w, height: pitch))
+        }
+        drawLineBands(box, rects, ctx: ctx)
+    }
+
+    /// 行ごとの帯。`rects` は各行の文字の枠(幅 = 文字幅、高さ = 行の送り)で、余白を足した帯を、1 つの形にまとめて 1 回で塗る
+    /// (行どうしの帯が重なっても、濃さが二重にならない)。
+    static func drawLineBands(_ box: TextStyle.Box?, _ rects: [CGRect], ctx: CGContext) {
+        guard let b = box, let bc = parseHexColor(b.color), b.opacity > 0, !rects.isEmpty else { return }
+        let path = CGMutablePath()
+        for r in rects {
+            let band = r.insetBy(dx: -b.paddingX, dy: -b.paddingY)
+            let cr = min(b.cornerRadius, band.width / 2, band.height / 2)
+            path.addPath(CGPath(roundedRect: band, cornerWidth: cr, cornerHeight: cr, transform: nil))
+        }
+        ctx.saveGState()
+        ctx.setFillColor(bc.copy(alpha: CGFloat(b.opacity)) ?? bc)
+        ctx.addPath(path)
+        ctx.fillPath()
+        ctx.restoreGState()
+    }
+
     /// 字形の輪郭が無い文字(絵文字)を、CoreText で直接描く。ctx は y 下向きなので、文字の行列を上下反転して合わせる。
     static func drawColorGlyphs(_ text: String, f: TextFont, spacing: Double, italic: Bool, x: Double, baseline: Double, ctx: CGContext) {
         let attr = NSAttributedString(string: text, attributes: [NSAttributedString.Key(kCTFontAttributeName as String): f.ct,
@@ -1256,6 +1502,49 @@ public struct Renderer {
         ctx.textPosition = .zero
         CTLineDraw(line, ctx)
         ctx.restoreGState()
+    }
+
+    /// 縁取りまわりのストローク(押し出し → 外縁の帯 → 縁取り → 内側の白線)。`paintLine` の中で、ctx は y 上向き(グリフの座標)。
+    /// 呼び出し元のフレームを増やさないよう、別関数にしている(デバッグビルドでスタックの深い描画に備える)。
+    @inline(never)
+    static func strokeOutlines(_ path: CGPath, size: Double, extra: Double, outline: CGColor, white: CGColor, ctx: CGContext, style: TextStyle?) {
+        // 装飾文字 第2弾: 文字ごとの描画(RendererTextDecor)からも使うため internal にしている
+        // 縁取りの太さ(大きさに対する線の全幅。既定 0.22)と、その外の帯(多重縁取り。内側から並ぶ)
+        let ow = style?.outlineWidthOrDefault ?? TextStyle.defaultOutlineWidth
+        // 帯 i の外側の端までの累積(線は輪郭の中央に乗るので、線幅 = 内側の線幅 + 2 × 累積の帯の太さ)
+        var rings: [(acc: Double, color: CGColor)] = []
+        var acc = 0.0
+        for b in style?.bands ?? [] {
+            acc += b.widthOrDefault
+            if b.widthOrDefault > 0, let bc = parseHexColor(b.color) { rings.append((acc, bc)) }
+        }
+        // 押し出し(任意): 全体の外形(縁取り + 帯)を、向きへ少しずつずらして奥から重ねる。縁取りは付けず、押し出しの色だけ。
+        // ずらしの刻みは 0.75 以下(どの線幅でも隙間の縞が出ない)。影の透明レイヤーの内側なので、押し出しも影の形に含まれる。
+        if let ex = style?.extrude, ex.lengthOrDefault > 0, let ec = parseHexColor(ex.color) {
+            let len = ex.lengthOrDefault * size
+            let steps = min(1024, max(1, Int((len / 0.75).rounded(.up))))
+            let a = ex.angle * .pi / 180
+            let dx = cos(a) * len, dy = -sin(a) * len  // グリフの座標は y 上向きなので、画面の向きの sin を反転する
+            ctx.setFillColor(ec); ctx.setStrokeColor(ec)
+            ctx.setLineWidth(CGFloat(size * (ow + 2 * acc) + extra))
+            for i in stride(from: steps, through: 1, by: -1) {
+                let f = Double(i) / Double(steps)
+                ctx.saveGState()
+                ctx.translateBy(x: CGFloat(dx * f), y: CGFloat(dy * f))
+                ctx.addPath(path)
+                ctx.drawPath(using: .fillStroke)
+                ctx.restoreGState()
+            }
+        }
+        for r in rings.reversed() {
+            ctx.addPath(path)
+            ctx.setLineWidth(CGFloat(size * (ow + 2 * r.acc) + extra)); ctx.setStrokeColor(r.color); ctx.strokePath()
+        }
+        ctx.addPath(path)
+        ctx.setLineWidth(CGFloat(size * ow + extra)); ctx.setStrokeColor(outline); ctx.strokePath()
+        // 内側の白線: 既定(縁取り 0.22)では 0.1。縁取りがそれより細いときは、縁取りが隠れないよう比例して細くする
+        ctx.addPath(path)
+        ctx.setLineWidth(CGFloat(size * (ow >= TextStyle.defaultOutlineWidth ? 0.1 : ow * 0.1 / TextStyle.defaultOutlineWidth) + extra)); ctx.setStrokeColor(white); ctx.strokePath()
     }
 
     /// 原点(基準線の左端)に移動済みの ctx(左上原点)へ 1 行を描く。
@@ -1274,15 +1563,7 @@ public struct Renderer {
         }
         // 疑似ボールドは輪郭を太らせる(各パスの線幅に extra を足す)
         let extra = f.syntheticBoldExtra
-        // 外縁(任意): 縁取りの外に色の帯を 1 本。線は中央に乗るので、縁取り(0.22)の外側に見える帯は size × width になる
-        if let o = style?.outer, o.widthOrDefault > 0, let oc = parseHexColor(o.color) {
-            ctx.addPath(line.path)
-            ctx.setLineWidth(CGFloat(size * (0.22 + 2 * o.widthOrDefault) + extra)); ctx.setStrokeColor(oc); ctx.strokePath()
-        }
-        ctx.addPath(line.path)
-        ctx.setLineWidth(CGFloat(size * 0.22 + extra)); ctx.setStrokeColor(outline); ctx.strokePath()
-        ctx.addPath(line.path)
-        ctx.setLineWidth(CGFloat(size * 0.1 + extra)); ctx.setStrokeColor(white); ctx.strokePath()
+        strokeOutlines(line.path, size: size, extra: extra, outline: outline, white: white, ctx: ctx, style: style)
         if let g = style?.gradient, let c1 = parseHexColor(g.color1), let c2 = parseHexColor(g.color2),
            let grad = CGGradient(colorsSpace: sRGB, colors: [c1, c2] as CFArray, locations: [0, 1]) {
             let bb = line.path.boundingBoxOfPath
@@ -1316,9 +1597,10 @@ public struct Renderer {
                               style: TextStyle? = nil, k: Double = 1) -> (image: CGImage, x: Double, y: Double, k: Double)? {
         let bb = line.path.boundingBoxOfPath
         guard !bb.isNull, !bb.isInfinite else { return nil }
-        var pad = (size * 0.22 + f.syntheticBoldExtra) / 2 + 3
-        // 外縁は最も太いストローク。ビットマップの端で切れないよう、その半分まで余白を広げる
-        if let o = style?.outer { pad = max(pad, (size * (0.22 + 2 * o.widthOrDefault) + f.syntheticBoldExtra) / 2 + 3) }
+        // 最も太いストローク(縁取り + 帯の合計)の半分まで余白を取り、ビットマップの端で切れないようにする
+        let bandTotal = (style?.bands ?? []).reduce(0) { $0 + $1.widthOrDefault }
+        var pad = (size * ((style?.outlineWidthOrDefault ?? TextStyle.defaultOutlineWidth) + 2 * bandTotal) + f.syntheticBoldExtra) / 2 + 3
+        if let ex = style?.extrude { pad += ex.lengthOrDefault * size }
         if let sh = style?.shadow, sh.opacity > 0 { pad += max(abs(sh.dx), abs(sh.dy)) + sh.blur * 2 }
         // y 下向きの局所座標(原点 = 基準線の左端)
         let minX = floor(bb.minX - pad + fx), maxX = ceil(bb.maxX + pad + fx)

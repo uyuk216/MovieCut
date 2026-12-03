@@ -64,6 +64,13 @@ public enum PngWavExporter {
     public static func digits(frameCount n: Int) -> Int { max(6, String(max(1, n)).count) }
 
     /// `frame_000001.png` 形式の名前(番号は 1 から)。
+    /// 連番ファイル名(base_000001.png の形)かどうか。
+    static func isFrameFileName(_ name: String, base: String) -> Bool {
+        guard name.hasPrefix(base + "_"), name.hasSuffix(".png") else { return false }
+        let mid = name.dropFirst(base.count + 1).dropLast(4)
+        return !mid.isEmpty && mid.allSatisfy { $0.isASCII && $0.isNumber }
+    }
+
     public static func fileName(base: String, index: Int, digits: Int) -> String {
         let num = String(index)
         return base + "_" + String(repeating: "0", count: max(0, digits - num.count)) + num + ".png"
@@ -96,7 +103,7 @@ public enum PngWavExporter {
         let t0 = range?.start ?? 0
         let loudness = options.loudness
 
-        let work = Task.detached(priority: .userInitiated) { () throws -> Result in
+        let work = Task.detached(priority: .userInitiated) { try await ExportRenderThread.runCancellable { isCancelled throws -> Result in
             var written: [String] = []
             let wavURL = directory.appendingPathComponent(p.wavFileName)
             // F-5: この回に WAV を作ったか(.part の置き換えまで進んだか)と、変換途中の .part の場所。
@@ -115,7 +122,7 @@ public enum PngWavExporter {
                 assets.beginExportMode()
                 var last = -1.0
                 for i in 0..<p.frameCount {
-                    if Task.isCancelled { throw CancellationError() }
+                    if isCancelled() { throw CancellationError() }
                     let name = fileName(base: options.base, index: i + 1, digits: p.digits)
                     try autoreleasepool {
                         guard let img = renderer.renderImage(t: t0 + rate.time(ofFrame: i)) else { throw ExportError.pixelBufferFailed(-1) }
@@ -126,7 +133,7 @@ public enum PngWavExporter {
                     if v - last >= 0.001 || i + 1 == p.frameCount { last = v; progress?(v) }
                 }
                 assets.endExportMode()
-                if Task.isCancelled { throw CancellationError() }
+                if isCancelled() { throw CancellationError() }
 
                 // 音声: 既存ミックス経路 → (任意でラウドネス正規化) → WAV 16 ビット
                 let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("moviecut-pngwav-\(UUID().uuidString)")
@@ -134,22 +141,21 @@ public enum PngWavExporter {
                 defer { try? FileManager.default.removeItem(at: tmpDir) }
                 let mixURL = tmpDir.appendingPathComponent("mix.caf")
                 let mix: AudioMixer.MixResult
-                do { mix = try AudioMixer.mixdownDetailed(project: project, to: mixURL, range: range, vst3Provider: vst3Provider) }
+                do { mix = try AudioMixer.mixdownDetailed(project: project, to: mixURL, range: range, vst3Provider: vst3Provider, keepHeadroom: loudness.enabled) }
                 catch { throw ExportError.audioMixFailed(error) }
                 var audioURL = mixURL
                 if mix.sourceCount > 0, loudness.enabled {
                     let normURL = tmpDir.appendingPathComponent("mix-norm.caf")
-                    let res = try LoudnessNormalization.normalize(input: mixURL, output: normURL, settings: loudness)
+                    let res = try LoudnessNormalization.normalize(input: mixURL, output: normURL, settings: loudness, inputHasHeadroom: true)
                     FileHandle.standardError.write(Data((LoudnessNormalization.logLine(res.plan, settings: loudness) + "\n").utf8))
                     if let applied = res.outputURL { audioURL = applied }
                 }
-                if Task.isCancelled { throw CancellationError() }
+                if isCancelled() { throw CancellationError() }
                 let partWav = directory.appendingPathComponent(".moviecut-\(UUID().uuidString).wav.part")
                 wavPartURL = partWav
                 do {
                     try WavFileWriter.convertToWav16(input: audioURL, output: partWav)
-                    try? FileManager.default.removeItem(at: wavURL)
-                    try FileManager.default.moveItem(at: partWav, to: wavURL)
+                    try AtomicReplace.place(partWav, at: wavURL)
                     // ここから先は wavURL が「この回の WAV」。失敗・キャンセル時の cleanup で消してよい。
                     wavCreated = true
                     wavPartURL = nil
@@ -159,7 +165,15 @@ public enum PngWavExporter {
                 }
                 progress?(1.0)
                 // WAV を作った直後にキャンセルされていたら、その回のファイル一式を残さない(cleanup 側で消える)。
-                if Task.isCancelled { throw CancellationError() }
+                if isCancelled() { throw CancellationError() }
+                // 成功が決まったので、前回の余分なコマ(この回に書かなかった同じ名前付けのファイル)だけを消す。
+                // 書き出しの最初に消すと、キャンセル・失敗で前回の結果まで無くなるため、ここで消す
+                if let existing = try? FileManager.default.contentsOfDirectory(atPath: directory.path) {
+                    let keep = Set(written)
+                    for name in existing where isFrameFileName(name, base: options.base) && !keep.contains(name) {
+                        try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))
+                    }
+                }
                 let info = try WavFileWriter.info(of: wavURL)
                 return Result(directory: directory, frameCount: written.count, files: written,
                               wavURL: wavURL, wavDuration: info.duration, hasAudio: mix.sourceCount > 0)
@@ -168,6 +182,7 @@ public enum PngWavExporter {
                 cleanup()
                 throw error
             }
+        }
         }
         return try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
     }
@@ -204,6 +219,12 @@ public enum WavFileWriter {
     }
 
     /// Float32 ステレオ(48 kHz)の `input` を 16 ビット PCM WAV にする。サンプルは [-1, 1] にクランプ。
+    /// WAV(RIFF)に書けるフレーム数の上限(データのバイト数 + 36 が UInt32 に収まること)。48kHz・ステレオ・16ビットで約6.2時間。
+    public static func checkWavFrameCount(_ frames: Int) throws {
+        guard frames >= 0, frames <= (Int(UInt32.max) - 36) / 4 else { throw ExportError.audioReadFailed(nil) }
+    }
+
+    /// Float32 ステレオ(48 kHz)の `input` を 16 ビット PCM WAV にする。サンプルは [-1, 1] にクランプ。
     public static func convertToWav16(input: URL, output: URL) throws {
         let inFile: AVAudioFile
         do { inFile = try AVAudioFile(forReading: input) }
@@ -211,6 +232,7 @@ public enum WavFileWriter {
         let fmt = inFile.processingFormat
         guard fmt.channelCount == 2, fmt.commonFormat == .pcmFormatFloat32 else { throw ExportError.audioReadFailed(nil) }
         let frames = Int(inFile.length)
+        try checkWavFrameCount(frames)   // RIFF ヘッダ(大きさは UInt32)に収まらない長さは、落ちずにエラーで断る
         let sampleRate = Int(fmt.sampleRate)
 
         try? FileManager.default.removeItem(at: output)

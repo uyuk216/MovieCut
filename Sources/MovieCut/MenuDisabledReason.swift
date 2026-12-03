@@ -16,7 +16,7 @@ extension AppMenuSpec {
         if s.isLocked { return "書き出し中・音声生成中は使えません" }
         switch spec.command {
         case .export, .exportPreset, .exportCustomPreset, .saveCustomPreset, .exportStill, .exportSequence,
-             .exportThumbnail, .exportThumbnailCandidates, .exportGIF, .exportAPNG, .exportYmmp, .exportWebVideo, .exportPngWav, .exportExo, .exportFcpXml, .exportEdl, .exportPluginFormat, .queueExport, .measureLoudness:
+             .exportThumbnail, .exportThumbnailCandidates, .makeThumbnail, .exportGIF, .exportAPNG, .exportYmmp, .exportWebVideo, .exportPngWav, .exportStems, .exportExo, .exportFcpXml, .exportEdl, .exportOtio, .exportPluginFormat, .queueExport, .measureLoudness:
             return "書き出せるクリップがありません"
         case .rangeIn, .rangeOut: return "書き出し範囲を指定できる状態ではありません"
         case .rangeDelete, .rangeRippleDelete: return s.canMarkRange ? "先にイン点・アウト点で範囲を指定してください" : "書き出し範囲を指定できる状態ではありません"
@@ -68,7 +68,7 @@ extension AppMenuSpec {
         case .multicamSwitch: return "マルチカメラのグループがありません(先に「マルチカメラを作る…」)"
         case .multicamCut(let i): return s.hasMulticam ? (s.multicamAngleCount == 0 ? "再生位置にマルチカメラのグループがありません" : "このグループにはアングル \(i + 1) がありません") : "マルチカメラのグループがありません"
         case .slipEdit: return "動画・音声・ボイス・複合クリップを 1 つ選んでください(フリーズ・ロックは対象外)"
-        case .layerLock, .layerSolo, .layerTarget: return "レイヤーかクリップを選んでください"
+        case .layerLock, .layerSolo, .layerSyncLock, .layerTarget: return "レイヤーかクリップを選んでください"
         case .moveLayerUp: return "いちばん上のレイヤーです"
         case .moveLayerDown: return "いちばん下のレイヤーです"
         case .prevClip: return "前にクリップがありません"
@@ -92,7 +92,9 @@ extension AppMenuSpec {
         case .faceBlurApplyAll: return "顔ぼかしを付けられるクリップがありません(映像・画像・複合が対象です)"
         case .faceBlurRemoveAll: return "顔ぼかしが付いているクリップがありません"
         case .audioAutoSync: return AudioSyncEditing.selectionHint
-        case .autoWhiteBalance: return "画像か動画のクリップを選んでください"
+        case .autoWhiteBalance, .autoColor: return "画像か動画のクリップを選んでください"
+        case .matchFrame: return "動画・音声・ボイス・複合クリップを選び、再生位置をその上に置いてください"
+        case .sourceEdit: return "素材リストに素材がありません(先に「素材を追加…」)"
         case .copyChaptersColor: return "その色のマーカーがありません"
         case .effectClear, .effectCopy: return "エフェクトがありません"
         case .effectPaste: return "コピーしたエフェクトがないか、貼り付け先を選んでいません"
@@ -100,6 +102,7 @@ extension AppMenuSpec {
         case .textAnim(let k): return k.isScroll ? "文字クリップを選んでください（字幕はスクロールしません）" : "文字クリップか字幕を選んでください"
         case .toggleVertical: return "文字クリップか字幕を選んでください"
         case .togglePerChar: return "文字クリップか字幕を選び、先に文字アニメーション（スクロール以外）を付けてください"
+        case .splitLayout: return s.splitLayoutLockedOut ? "選んだ映像・画像はロックされています" : "映像か画像のクリップを選んでください（複数選ぶと、トラック・開始時刻の順にセルへ並びます）"
         case .pip: return "画像か映像のクリップを選んでください"
         case .speed, .toggleReverse: return "速度を変えられるクリップを選んでください"
         case .freezeFrame: return "再生位置が映像クリップの上にありません"
@@ -108,6 +111,15 @@ extension AppMenuSpec {
         case .silenceCut: return "音のあるクリップを選んでください"
         case .scaleDuplicate: return "音のあるクリップを1つ選んでください（ロックされたレイヤー・フリーズは対象外）"
         case .beatPlace: return s.canPitchLayout ? "クリップの位置以降にマーカーがありません（先に「ビートにマーカーを打つ」かマーカーを置いてください）" : "音のあるクリップを1つ選んでください（ロックされたレイヤー・フリーズは対象外）"
+        case .intervalPlace: return "音のあるクリップを1つ選んでください（ロックされたレイヤー・フリーズは対象外）"
+        case .imageCrop: return "切り抜きたい画像のクリップを1つ選んでください"
+        case .videoCrop: return "区間を切り出したい動画のクリップを1つ選んでください（フリーズは対象外）"
+        case .sequencePlace: return s.sequencePlaceVoiceOnly ? "ボイスは量産配置の対象外です（音声・映像・画像などのクリップを選んでください）" : "並べたいクリップを選んでください（ロックされたレイヤーのクリップ・ボイスは使えません）"
+        case .beatKeyframe(let p): return s.canAnimatePreset ? (p.needsBeats && !s.hasBeatsInClip ? "クリップの範囲にマーカーがありません（先に「ビートにマーカーを打つ」かマーカーを置いてください）" : "") : "画像・動画・文字のクリップを選んでください"
+        case .beatCut(let t):
+            if !s.canBeatCut { return "映像・画像・音声のクリップを選んでください" }
+            if !s.hasBeatCutPoints { return "クリップの範囲にマーカー（拍）がありません（先に「ビートにマーカーを打つ」かマーカーを置いてください）" }
+            return t != nil && !s.canTransition ? "トランジションは映像・画像のクリップに付けられます（音声は「拍でカット」だけ使えます）" : ""
         case .beatMarkers: return "音のクリップを選んでください"
         case .remix: return "音のクリップを選んでください"
         case .audioDuckToggle: return "ダッキングできる音のクリップを選んでください"

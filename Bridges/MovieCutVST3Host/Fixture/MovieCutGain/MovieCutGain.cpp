@@ -4,8 +4,11 @@
 #include "pluginterfaces/base/ibstream.h"
 #include "pluginterfaces/base/ustring.h"
 #include "pluginterfaces/vst/ivstparameterchanges.h"
+#include "pluginterfaces/gui/iplugview.h"
+#include "pluginterfaces/vst/ivstplugview.h"
 
 #include <cmath>
+#include <cstring>
 
 namespace MovieCutFixture {
 
@@ -16,6 +19,24 @@ using namespace Steinberg::Vst;
 const FUID kMovieCutGainUID(0x4D434749, 0x4E000100, 0x46495854, 0x00010000);
 
 MovieCutGain::MovieCutGain() = default;
+
+MovieCutGainEditorView::MovieCutGainEditorView() : CPluginView(nullptr) {
+    rect = ViewRect(0, 0, 320, 200);  // 固定の初期サイズ
+}
+
+tresult PLUGIN_API MovieCutGainEditorView::isPlatformTypeSupported(FIDString type) {
+#if defined(__APPLE__)
+    return (type && std::strcmp(type, kPlatformTypeNSView) == 0) ? kResultTrue : kResultFalse;
+#else
+    (void)type;
+    return kResultFalse;
+#endif
+}
+
+IPlugView* PLUGIN_API MovieCutGain::createView(FIDString name) {
+    if (name && std::strcmp(name, ViewType::kEditor) == 0) return new MovieCutGainEditorView;
+    return SingleComponentEffect::createView(name);
+}
 
 tresult PLUGIN_API MovieCutGain::initialize(FUnknown* context) {
     tresult r = SingleComponentEffect::initialize(context);

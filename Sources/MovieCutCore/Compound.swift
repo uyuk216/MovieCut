@@ -59,6 +59,7 @@ public enum CompoundEditing {
         let end = picked.map { $0.start + $0.duration }.max() ?? m
 
         // 中身: 元のレイヤーごとに、同じ id・名前・状態のレイヤーへ、選んだクリップだけを入れる(時刻は頭からの秒)
+        let home = found.map(\.ti).min() ?? 0
         var out = p
         var kids: [Track] = []
         for ti in Set(found.map(\.ti)).sorted() {
@@ -68,6 +69,9 @@ public enum CompoundEditing {
                 k.start = grid(c.start - m)
                 return k
             }
+            // 複合の置き先レイヤー自身の音量・パンは、外側でもそのまま掛かり続ける。
+            // 内側の写しにも残すと二重に掛かる(音量 0.5 が 0.25 になる)ため、置き先分だけ写し側を標準に戻す。
+            if ti == home { kt.volume = nil; kt.pan = nil }
             kids.append(kt)
             out.tracks[ti].clips.removeAll { wanted.contains($0.id) }
         }
@@ -76,7 +80,6 @@ public enum CompoundEditing {
         compound.start = m
         compound.duration = grid(end - m)
         compound.tracks = kids
-        let home = found.map(\.ti).min() ?? 0
         insertByStart(compound, into: &out.tracks[home].clips)
         return (out, compound.id)
     }
@@ -94,7 +97,9 @@ public enum CompoundEditing {
         out.tracks[loc.track].clips.remove(at: loc.index)
         var ids: [String] = []
         for (kt, target) in zip(kids, targets) {
-            for k in kt.clips {
+            // 描画・音声と同じ窓(offset から duration だけ)で切り取ってから戻す。
+            // 中身をそのまま戻すと、トリムで除外した部分が復活し、位置もずれる。
+            for k in window(kt.clips, from: comp.offset, duration: comp.duration) {
                 var c = k
                 c.start = grid(comp.start + k.start)
                 insertByStart(c, into: &out.tracks[target].clips)
@@ -149,13 +154,15 @@ public enum CompoundEditing {
     }
 
     /// 複製・貼り付け用: クリップと、その中のすべての子に新しい id を振る(元と id が重ならないように)。
-    public static func freshIds(_ c: Clip) -> Clip {
+    /// `dropScriptLink` なら台本との対応(scriptSentenceId)も外す(複製・貼り付け用。コピーが台本操作に巻き込まれないように)。
+    public static func freshIds(_ c: Clip, dropScriptLink: Bool = false) -> Clip {
         var k = c
         k.id = newId()
+        if dropScriptLink { k.scriptSentenceId = nil }
         if let tr = c.tracks {
             k.tracks = tr.map { t in
                 var u = t
-                u.clips = t.clips.map(freshIds)
+                u.clips = t.clips.map { freshIds($0, dropScriptLink: dropScriptLink) }
                 return u
             }
         }
@@ -186,6 +193,21 @@ public enum CompoundEditing {
         var out: [(clip: Clip, mix: TrackMixGains)] = []
         for tr in p.tracks where p.isAudible(tr) {
             flatten(tr.clips, base: nil, stack: [], scenes: p.scenes, mix: TrackMixGains.identity.multiplied(by: TrackMix.of(tr)), into: &out)
+        }
+        return out
+    }
+
+    /// `audibleClipsWithTrackMix` に、最上位レイヤーの番号と「最上位レイヤーの設定を除いた(入れ子の中だけの)ゲイン」を添えたもの。
+    /// ミックス段のバス・センド・トラックFX・オートメーション(第7波)が、最上位レイヤーごとにまとめ直すために使う。
+    /// `mix` は `audibleClipsWithTrackMix` と同じ値(最上位の設定込み)。
+    public static func audibleClipsWithRouting(in p: Project) -> [(clip: Clip, mix: TrackMixGains, inner: TrackMixGains, trackIndex: Int)] {
+        var out: [(clip: Clip, mix: TrackMixGains, inner: TrackMixGains, trackIndex: Int)] = []
+        for (i, tr) in p.tracks.enumerated() where p.isAudible(tr) {
+            var full: [(clip: Clip, mix: TrackMixGains)] = []
+            flatten(tr.clips, base: nil, stack: [], scenes: p.scenes, mix: TrackMixGains.identity.multiplied(by: TrackMix.of(tr)), into: &full)
+            var inner: [(clip: Clip, mix: TrackMixGains)] = []
+            flatten(tr.clips, base: nil, stack: [], scenes: p.scenes, mix: .identity, into: &inner)
+            for (f, n) in zip(full, inner) { out.append((clip: f.clip, mix: f.mix, inner: n.mix, trackIndex: i)) }
         }
         return out
     }
@@ -222,7 +244,7 @@ public enum CompoundEditing {
                     flatten(window(kt.clips, from: c.offset, duration: c.duration), base: abs, stack: stack.union([c.id]), scenes: scenes, mix: mix.multiplied(by: TrackMix.of(kt)), into: &out)
                 }
             } else {
-                var x = c
+                guard var x = Multicam.audioResolved(c) else { continue }   // マルチカムクリップは音声アングルの素材から鳴らす(それ以外は c のまま)
                 if let b = base { x.start = grid(b + c.start) }
                 out.append((clip: x, mix: mix))
             }

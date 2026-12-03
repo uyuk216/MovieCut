@@ -4,7 +4,7 @@ import Foundation
 
 /// エフェクトの引数 1 つ分の仕様(範囲・既定値・インスペクタの刻み)。
 public struct EffectParamSpec: Equatable, Sendable {
-    public enum Unit: Sendable { case plain, percent, px, degrees, mode, toggle, aperture, radialMode }
+    public enum Unit: Sendable { case plain, percent, px, degrees, mode, toggle, aperture, radialMode, mirrorDirection, rgbDirection }
     public let key: String
     public let label: String
     public let range: ClosedRange<Double>
@@ -50,6 +50,14 @@ public enum EffectKind: String, CaseIterable, Sendable {
     case bevelAlpha, bevelEmboss
     /// 放射ブラー(棚卸し残り候補): 中心点からの放射(ズーム)方向のブラー。方式で回転も選べる。基盤は 。
     case radialBlur
+    /// バイブランス(自然な彩度): 彩度の低い色だけを持ち上げ、すでに鮮やかな色と肌色を守る。基盤は CIVibrance。
+    case vibrance
+    /// ミラー(音MAD向け): 境界の片側を、反対側へ鏡像で複写する。方向 4 種(左→右・右→左・上→下・下→上)と分割位置。基盤は `MirrorEffect`。
+    case mirror
+    /// RGBずらし(音MAD向け): 赤と青を反対方向へ画素単位でずらす(緑は固定)。基盤は `RGBShift`。
+    case rgbShift
+    /// グリッチ(音MAD向け): 水平の帯ごとに横へずらす。seed とフレーム時刻から決定的。基盤は `GlitchEffect`。
+    case glitch
 
     public var label: String {
         switch self {
@@ -101,6 +109,10 @@ public enum EffectKind: String, CaseIterable, Sendable {
         case .bevelAlpha: return "ベベル（アルファ）"
         case .bevelEmboss: return "ベベル＆エンボス"
         case .radialBlur: return "放射ブラー"
+        case .vibrance: return "自然な彩度"
+        case .mirror: return "ミラー"
+        case .rgbShift: return "RGBずらし"
+        case .glitch: return "グリッチ"
         }
     }
 
@@ -127,6 +139,7 @@ public enum EffectKind: String, CaseIterable, Sendable {
         case .brightness: return [Self.p("amount", "明るさ", -1, 1, 0.2, 0.01)]
         case .contrast: return [Self.p("amount", "コントラスト", 0, 3, 1.3, 0.01)]
         case .saturation: return [Self.p("amount", "彩度", 0, 3, 1.5, 0.01)]
+        case .vibrance: return [Self.p("amount", "自然な彩度", -1, 1, 0.4, 0.01)]
         case .hue: return [Self.p("degrees", "色相（°）", -180, 180, 30, 1, .degrees)]
         case .exposure: return [Self.p("ev", "露出（EV）", -3, 3, 0.5, 0.05)]
         case .sharpen: return [Self.p("amount", "強さ", 0, 3, 1, 0.05)]
@@ -194,6 +207,9 @@ public enum EffectKind: String, CaseIterable, Sendable {
                                    Self.p("softness", "柔らかさ（px）", 0, 40, 2, 1, .px), Self.p("strength", "強さ", 0, 1, 0.8, 0.01, .percent)]
         case .radialBlur: return [Self.p("amount", "量", 0, 100, 0, 1), Self.p("centerX", "中心X", 0, 1, 0.5, 0.01),
                                   Self.p("centerY", "中心Y", 0, 1, 0.5, 0.01), Self.p("mode", "方式", 0, 1, 0, 1, .radialMode)]
+        case .mirror: return [Self.p("direction", "方向", 0, 3, 0, 1, .mirrorDirection), Self.p("split", "分割位置", 0, 1, 0.5, 0.01, .percent)]
+        case .rgbShift: return [Self.p("amount", "ずれ量（px）", 0, 200, 0, 1, .px), Self.p("direction", "方向", 0, 1, 0, 1, .rgbDirection)]
+        case .glitch: return [Self.p("amount", "ずれ量（px）", 0, 300, 0, 1, .px), Self.p("bands", "帯の数", 2, 64, 8, 1), Self.p("seed", "シード", 0, 9999, 0, 1), Self.p("fixed", "固定", 0, 1, 0, 1, .toggle)]
         }
     }
 

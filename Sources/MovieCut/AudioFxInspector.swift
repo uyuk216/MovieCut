@@ -9,12 +9,12 @@ struct AudioFxPanel: View {
     /// 起動時に開いておく節(撮影・試験用。ふだんは、効いている節だけ開く)
     var forceExpanded = false
 
-    @State private var openEQ: Bool?
-    @State private var openComp: Bool?
-    @State private var openReverb: Bool?
-    @State private var openDelay: Bool?
-    @State private var openNorm: Bool?
-    @State private var openDuck: Bool?
+    @State private var openEQ: Bool? = InspectorDisclosurePersistence.saved("inspector.audioFx.eq")
+    @State private var openComp: Bool? = InspectorDisclosurePersistence.saved("inspector.audioFx.comp")
+    @State private var openReverb: Bool? = InspectorDisclosurePersistence.saved("inspector.audioFx.reverb")
+    @State private var openDelay: Bool? = InspectorDisclosurePersistence.saved("inspector.audioFx.delay")
+    @State private var openNorm: Bool? = InspectorDisclosurePersistence.saved("inspector.audioFx.norm")
+    @State private var openDuck: Bool? = InspectorDisclosurePersistence.saved("inspector.audioFx.duck")
 
     fileprivate var clip: Clip? { model.clip(clipId) }
 
@@ -33,9 +33,14 @@ struct AudioFxPanel: View {
         return p == 0 ? "中央" : (v < 0 ? "左 \(p)%" : "右 \(p)%")
     }
 
-    fileprivate func expanded(_ s: Binding<Bool?>, active: Bool) -> Binding<Bool> {
-        Binding(get: { s.wrappedValue ?? (forceExpanded || active) }, set: { s.wrappedValue = $0 })
+    /// 開閉の Binding。ユーザーが明示的に開閉した値だけを `mc.disclosure.<id>` へ保存し、未保存なら従来どおり「forceExpanded か効いている節だけ開く」。
+    fileprivate func expanded(_ s: Binding<Bool?>, id: String, active: Bool) -> Binding<Bool> {
+        Binding(get: { s.wrappedValue ?? (forceExpanded || active) },
+                set: { s.wrappedValue = $0; InspectorDisclosurePersistence.save($0, id: id) })
     }
+
+    /// 周波数の表示(1 kHz 以上は kHz)。
+    static func hzText(_ hz: Double) -> String { hz >= 1000 ? String(format: "%.2f kHz", hz / 1000) : String(format: "%.0f Hz", hz) }
 
     /// 数値スライダー(ドラッグ = 1 回の Undo)。
     private func fxSlider(_ label: String, value: Double, range: ClosedRange<Double>, step: Double, format: @escaping (Double) -> String,
@@ -46,13 +51,33 @@ struct AudioFxPanel: View {
                    end: { model.commitGesture(undo) })
     }
 
+    /// パン。キーフレームで動かせる(キーがあればここのキーを編集、無ければ静的なパンを書く)。
+    private func panSlider(_ c: Clip) -> some View {
+        let key = Animation.panKey
+        let rel = model.currentTime - c.start, tol = model.keyTolerance
+        let control: KeyframeControl? = Animation.keys(for: c).contains(key)
+            ? KeyframeControl(
+                state: model.keyState(key, of: c),
+                canPrev: KeyframeEditing.previousKeyTime(c, key: key, before: rel, tolerance: tol) != nil,
+                canNext: KeyframeEditing.nextKeyTime(c, key: key, after: rel, tolerance: tol) != nil,
+                toggle: { model.toggleKeyframe(key, clipId: clipId) },
+                prev: { model.seekKeyframe(forward: false, key: key) },
+                next: { model.seekKeyframe(forward: true, key: key) },
+                ease: KeyframeEditing.segmentEase(c, key: key, at: rel, tolerance: tol),
+                setEase: { model.setKeyEase(key, $0, clipId: clipId) })
+            : nil
+        return LiveSlider(label: "パン", key: control, value: model.animatedValue(key, of: c), range: -1...1, step: 0.01, format: Self.panText,
+                          begin: { model.beginGesture() },
+                          change: { model.liveKeyed(key, $0, clipId: clipId) },
+                          end: { model.commitGesture(ProjectModel.panUndoName) })
+    }
+
     var body: some View {
         if let c = clip, AudioFxEditing.supports(c) {
             VStack(alignment: .leading, spacing: 8) {
                 EssentialSoundPanel(model: model, clipId: clipId)
-                fxSlider("パン", value: c.panOrDefault, range: -1...1, step: 0.01, format: Self.panText, undo: ProjectModel.panUndoName) {
-                    _ = AudioFxEditing.setPan(&$0, $1)
-                }
+                InspectorSubsection("inspector.audioFx.basic") {
+                panSlider(c)
                 InspectorField(label: L10n.t("素材チャンネル")) {
                     Picker("", selection: Binding(get: { c.channelModeOrDefault }, set: { v in
                         model.setAudioFx({ _ = AudioFxEditing.setChannelMode(&$0, v) }, name: ProjectModel.channelModeUndoName, clipId: clipId)
@@ -83,6 +108,16 @@ struct AudioFxPanel: View {
                     get: { c.audioFx?.spectralDenoiseOn ?? false },
                     set: { on in model.setAudioFx({ _ = AudioFxEditing.setDenoiseSpectral(&$0, on) }, name: ProjectModel.denoiseUndoName, clipId: clipId) }))
                     .help(L10n.t("いちばん静かな 0.5 秒をノイズとみなし、周波数ごとにノイズだけを減らします（声の最中のノイズにも効く。書き出しは少し時間がかかります）。静かな所が無いクリップでは効きが弱くなります"))
+                Toggle(L10n.t("反響除去"), isOn: Binding(
+                    get: { (c.audioFx?.dereverbStrength ?? 0) > 0 },
+                    set: { on in model.setAudioFx({ _ = AudioFxEditing.setDereverb(&$0, on ? AudioFxEditing.defaultDereverb : 0) }, name: ProjectModel.dereverbUndoName, clipId: clipId) }))
+                    .help(L10n.t("部屋の残響（直接音のあとに遅れて続く響き）を減らします。ノイズ除去のあとにかかります。学習型ではない簡易処理なので、強い残響・音楽・持続音では不自然になることがあります"))
+                if (c.audioFx?.dereverbStrength ?? 0) > 0 {
+                    fxSlider("反響除去の強さ", value: c.audioFx?.dereverbStrength ?? 0, range: 0.01...1, step: 0.01,
+                             format: { "\(Int(($0 * 100).rounded()))%" }, undo: ProjectModel.dereverbUndoName) {
+                        _ = AudioFxEditing.setDereverb(&$0, $1)
+                    }
+                }
                 fxSlider("ノイズゲート", value: c.audioFx?.gateDb ?? AudioFx.gateRange.lowerBound - 1, range: (AudioFx.gateRange.lowerBound - 1)...AudioFx.gateRange.upperBound, step: 1,
                          format: { $0 < AudioFx.gateRange.lowerBound ? "なし" : String(format: L10n.t("−%.0f dB 以下を消す"), abs($0)) }, undo: ProjectModel.gateUndoName) {
                     _ = AudioFxEditing.setGate(&$0, $1 < AudioFx.gateRange.lowerBound ? nil : $1)
@@ -90,6 +125,7 @@ struct AudioFxPanel: View {
                 fxSlider("リミッター", value: c.audioFx?.limiterDb ?? AudioFx.limiterRange.lowerBound - 1, range: (AudioFx.limiterRange.lowerBound - 1)...AudioFx.limiterRange.upperBound, step: 0.5,
                          format: { $0 < AudioFx.limiterRange.lowerBound ? "なし" : "天井 " + Self.db($0) }, undo: ProjectModel.limiterUndoName) {
                     _ = AudioFxEditing.setLimiter(&$0, $1 < AudioFx.limiterRange.lowerBound ? nil : $1)
+                }
                 }
                 eqGroup(c)
                 compressorGroup(c)
@@ -110,17 +146,34 @@ struct AudioFxPanel: View {
 
     @ViewBuilder private func eqGroup(_ c: Clip) -> some View {
         let eq = c.audioFx?.eq ?? AudioFx.EQ()
-        DisclosureGroup(isExpanded: expanded($openEQ, active: eq.isActive)) {
+        DisclosureGroup(isExpanded: expanded($openEQ, id: "inspector.audioFx.eq", active: eq.isActive)) {
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(AudioFxEditing.Band.allCases, id: \.self) { band in
                     fxSlider(band.label, value: band.value(of: eq), range: AudioFx.EQ.range, step: 0.5, format: Self.db, undo: ProjectModel.eqUndoName) {
                         _ = AudioFxEditing.setEQ(&$0, band: band, db: $1)
                     }
                 }
+                DisclosureGroup(L10n.t("周波数とQ")) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach(AudioFxEditing.Band.allCases, id: \.self) { band in
+                            fxSlider(band.shortName + L10n.t("の周波数"), value: log10(band.freq(of: eq)), range: log10(AudioFx.EQ.freqRange.lowerBound)...log10(AudioFx.EQ.freqRange.upperBound),
+                                     step: 0.005, format: { Self.hzText(pow(10, $0)) }, undo: "イコライザーの周波数の変更") {
+                                _ = AudioFxEditing.setEQFreq(&$0, band: band, hz: pow(10, $1))
+                            }
+                            fxSlider(band.shortName + "Q", value: band.q(of: eq), range: band == .mid ? AudioFx.EQ.qRange : AudioFx.EQ.shelfQRange.lowerBound...AudioFx.EQ.shelfQDefaultDisplay, step: 0.05,
+                                     format: { String(format: "%.2f", $0) }, undo: "イコライザーのQの変更") {
+                                _ = AudioFxEditing.setEQQ(&$0, band: band, q: $1)
+                            }
+                        }
+                        Button(L10n.t("周波数とQを初期値に戻す")) { model.setAudioFx({ _ = AudioFxEditing.resetEQShape(&$0) }, name: "イコライザーの周波数とQのリセット", clipId: clipId) }
+                            .disabled(!eq.hasCustomShape)
+                    }
+                    .padding(.top, 4)
+                }
                 HStack {
                     Spacer()
                     Button(L10n.t("リセット")) { model.setAudioFx({ _ = AudioFxEditing.resetEQ(&$0) }, name: "イコライザーのリセット", clipId: clipId) }
-                        .disabled(!eq.isActive)
+                        .disabled(!(eq.isActive || eq.hasCustomShape))
                 }
             }
             .padding(.top, 4)
@@ -134,7 +187,7 @@ struct AudioFxPanel: View {
     @ViewBuilder private func compressorGroup(_ c: Clip) -> some View {
         let comp = c.audioFx?.compressor
         let on = comp?.isActive ?? false
-        DisclosureGroup(isExpanded: expanded($openComp, active: on)) {
+        DisclosureGroup(isExpanded: expanded($openComp, id: "inspector.audioFx.comp", active: on)) {
             VStack(alignment: .leading, spacing: 6) {
                 Toggle(L10n.t("コンプレッサーを使う"), isOn: Binding(get: { on }, set: { v in
                     model.setAudioFx({ _ = AudioFxEditing.setCompressorEnabled(&$0, v) }, name: "コンプレッサーの切り替え", clipId: clipId)
@@ -161,7 +214,7 @@ struct AudioFxPanel: View {
     @ViewBuilder private func reverbGroup(_ c: Clip) -> some View {
         let rv = c.audioFx?.reverb
         let on = rv?.isActive ?? false
-        DisclosureGroup(isExpanded: expanded($openReverb, active: on)) {
+        DisclosureGroup(isExpanded: expanded($openReverb, id: "inspector.audioFx.reverb", active: on)) {
             VStack(alignment: .leading, spacing: 6) {
                 Toggle(L10n.t("リバーブを使う"), isOn: Binding(get: { rv?.enabled ?? false }, set: { v in
                     model.setAudioFx({ _ = AudioFxEditing.setReverbEnabled(&$0, v) }, name: "リバーブの切り替え", clipId: clipId)
@@ -181,6 +234,20 @@ struct AudioFxPanel: View {
                         .pickerStyle(.segmented)
                         .labelsHidden()
                     }
+                    DisclosureGroup(L10n.t("詳細")) {
+                        VStack(alignment: .leading, spacing: 6) {
+                            ForEach(AudioFxEditing.ReverbDetail.allCases, id: \.self) { p in
+                                fxSlider(p.label, value: p.value(of: k), range: p.range, step: p == .preDelay ? 1 : 0.01,
+                                         format: { p == .preDelay ? String(format: "%.0f ms", $0) : String(format: "%.2f", $0) },
+                                         undo: ProjectModel.reverbUndoName) { _ = AudioFxEditing.setReverbDetail(&$0, p, $1) }
+                            }
+                            Text(L10n.t("広さのプリセットの値から調整できます。広さを選び直すとプリセットの値に戻ります。"))
+                                .font(MCDesign.Font.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                            Button(L10n.t("詳細を初期値に戻す")) { model.setAudioFx({ _ = AudioFxEditing.resetReverbDetail(&$0) }, name: ProjectModel.reverbUndoName, clipId: clipId) }
+                                .disabled(!k.hasCustomDetail)
+                        }
+                        .padding(.top, 4)
+                    }
                 }
                 .opacity(rv?.enabled ?? false ? 1 : 0.45)
             }
@@ -195,7 +262,7 @@ struct AudioFxPanel: View {
     @ViewBuilder private func delayGroup(_ c: Clip) -> some View {
         let dl = c.audioFx?.delay
         let on = dl?.isActive ?? false
-        DisclosureGroup(isExpanded: expanded($openDelay, active: on)) {
+        DisclosureGroup(isExpanded: expanded($openDelay, id: "inspector.audioFx.delay", active: on)) {
             VStack(alignment: .leading, spacing: 6) {
                 Toggle(L10n.t("ディレイを使う"), isOn: Binding(get: { dl?.enabled ?? false }, set: { v in
                     model.setAudioFx({ _ = AudioFxEditing.setDelayEnabled(&$0, v) }, name: "ディレイの切り替え", clipId: clipId)
@@ -207,6 +274,9 @@ struct AudioFxPanel: View {
                         fxSlider(p.label, value: p.value(of: k), range: p.range, step: p == .time ? 0.01 : 0.05,
                                  format: { p == .time ? String(format: L10n.t("%.2f 秒"), $0) : "\(Int(($0 * 100).rounded()))%" },
                                  undo: p.undoName) { _ = AudioFxEditing.setDelay(&$0, p, $1) }
+                    }
+                    BpmSyncGroup(clip: c, range: AudioFx.Delay.timeRange, currentSeconds: k.timeSeconds) { sec in
+                        model.setAudioFx({ _ = AudioFxEditing.setDelayTime(&$0, seconds: sec) }, name: "ディレイの時間（BPM 同期）", clipId: clipId)
                     }
                     Text(L10n.t("遅れた音を重ねます(エコー)。繰り返しを大きくすると尾が長くなります。"))
                         .font(MCDesign.Font.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -224,7 +294,7 @@ struct AudioFxPanel: View {
     @ViewBuilder private func normalizeGroup(_ c: Clip) -> some View {
         let nm = c.audioFx?.normalize
         let on = nm?.isActive ?? false
-        DisclosureGroup(isExpanded: expanded($openNorm, active: on)) {
+        DisclosureGroup(isExpanded: expanded($openNorm, id: "inspector.audioFx.norm", active: on)) {
             VStack(alignment: .leading, spacing: 6) {
                 Toggle(L10n.t("ノーマライズを使う"), isOn: Binding(get: { on }, set: { v in
                     model.setAudioFx({ _ = AudioFxEditing.setNormalizeEnabled(&$0, v) }, name: "ノーマライズの切り替え", clipId: clipId)
@@ -263,7 +333,7 @@ extension AudioFxPanel {
         if DuckEditing.supports(c) {
             let on = c.hasDuck
             let d = c.duck ?? Duck()
-            DisclosureGroup(isExpanded: expanded($openDuck, active: on)) {
+            DisclosureGroup(isExpanded: expanded($openDuck, id: "inspector.audioFx.duck", active: on)) {
                 VStack(alignment: .leading, spacing: 6) {
                     Toggle(L10n.t("声があるときに BGM を下げる"), isOn: Binding(get: { on }, set: { v in
                         model.setDuck({ _ = DuckEditing.setEnabled(&$0, v) }, name: v ? "自動ダッキングをオン" : "自動ダッキングをオフ", clipId: clipId)

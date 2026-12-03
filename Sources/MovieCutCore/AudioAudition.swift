@@ -68,6 +68,12 @@ public enum AudioAudition {
         return out
     }
 
+    /// そのクリップが本番のミックスの中でかかっているトラックゲイン(レイヤーの音量・パン。複合・シーンの中は外側へ掛け算済み)。
+    /// 試聴用プロジェクトは素のトラックに入れ直すので、これを別に渡して本番と同じ鳴り方にする。見つからなければ nil。
+    public static func trackMix(_ p: Project, clipId: String) -> TrackMixGains? {
+        CompoundEditing.audibleClipsWithTrackMix(in: p).first(where: { $0.clip.id == clipId && makesSound($0.clip) })?.mix
+    }
+
     /// 試聴用の短い音を `url`(CAF)に書き、書いた長さ(秒)を返す。鳴らせないとき(対象が無い・範囲が短い)は nil。
     /// 読めない素材は例外(呼び出し側で状態欄に出す)。
     /// `vst3Provider` を渡すと、そのクリップの VST3 指定も効かせて鳴らす(試聴は「ミックスの中で
@@ -76,7 +82,7 @@ public enum AudioAudition {
     public static func renderSnippet(project p: Project, clipId: String, at t: Double, length: Double = snippetLength, to url: URL, vst3Provider: (any AudioEffectProviding)? = nil) throws -> Double? {
         guard let solo = soloProject(p, clipId: clipId), let clip = solo.tracks.first?.clips.first,
               let r = snippetRange(clip: clip, at: t, length: length) else { return nil }
-        let res = try AudioMixer.mixdownDetailed(project: solo, to: url, range: r, vst3Provider: vst3Provider)
+        let res = try AudioMixer.mixdownDetailed(project: solo, to: url, range: r, vst3Provider: vst3Provider, trackMixOverride: trackMix(p, clipId: clipId))
         return res.sourceCount > 0 ? res.duration : nil
     }
 }
