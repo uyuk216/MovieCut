@@ -105,14 +105,15 @@ extension ProjectModel {
         let rest = allUrls.filter { !handled.contains($0.path) }
         let psds = rest.filter { PSDImporter.isPSD(path: $0.path) }
         let urls = rest.filter { !PSDImporter.isPSD(path: $0.path) }
+        var psdIds: [String] = []
         if !psds.isEmpty {
-            let psdIds = await importPSDFiles(urls: psds, at: dropTime)
+            psdIds = await importPSDFiles(urls: psds, at: dropTime)
             if urls.isEmpty { return specialIds + psdIds }
         } else if urls.isEmpty {
             return specialIds
         }
         let files = urls.filter { ClipEditing.isSupportedMedia(path: $0.path) }
-        guard !files.isEmpty else { return specialIds }
+        guard !files.isEmpty else { return specialIds + psdIds }
         var media: [(path: String, kind: ClipType, duration: Double)] = []
         for u in files {
             let kind = ClipEditing.kindOf(path: u.path)
@@ -122,11 +123,11 @@ extension ProjectModel {
                                            playhead: currentTime, pps: pps, snapEnabled: snapEnabled)
         var ids: [String] = []
         edit("素材のドロップ") { p in ids = ClipEditing.place(media: media, at: place.start, preferredTrack: place.track, in: &p); UnusedMedia.register(media.map(\.path), in: &p) }
-        guard !ids.isEmpty else { return specialIds }
+        guard !ids.isEmpty else { return specialIds + psdIds }
         selectedClipId = ids.last
         statusText = "\(ids.count) 個の素材を追加しました"
         autoCreateProxiesIfNeeded(forVideoPaths: media.filter { $0.kind == .video }.map(\.path))
-        return specialIds + ids
+        return specialIds + psdIds + ids
     }
 
     /// 「テキスト」ボタン: 一番上のレイヤーの再生ヘッド位置に 3 秒の文字を足して選択する。

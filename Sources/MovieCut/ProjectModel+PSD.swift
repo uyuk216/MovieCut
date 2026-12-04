@@ -37,7 +37,9 @@ extension ProjectModel {
                 errorMessage = "\(u.lastPathComponent): \((error as? PSDError)?.description ?? error.localizedDescription)"
                 continue
             }
-            guard let mode = await askPSDMode(url: u, doc: doc) else { continue }
+            let chosen: PSDImportMode?
+            if let ov = psdModeOverride { chosen = ov(u, doc) } else { chosen = await askPSDMode(url: u, doc: doc) }
+            guard let mode = chosen else { continue }
             all += await importPSD(document: doc, url: u, mode: mode, at: time)
         }
         return all
@@ -64,7 +66,7 @@ extension ProjectModel {
     @discardableResult
     func importPSD(document doc: PSDDocument, url: URL, mode: PSDImportMode, at time: Double? = nil, cacheRoot: URL? = nil) async -> [String] {
         guard !isLocked else { return [] }
-        guard let root = cacheRoot ?? Self.psdCacheRoot else { statusText = "PSDの画像を置く場所を作れませんでした"; return [] }
+        guard let root = cacheRoot ?? psdCacheRootOverride ?? Self.psdCacheRoot else { statusText = "PSDの画像を置く場所を作れませんでした"; return [] }
         let attrs = try? FileManager.default.attributesOfItem(atPath: url.path)
         let key = PSDImporter.cacheKey(path: url.path, modified: attrs?[.modificationDate] as? Date, size: (attrs?[.size] as? NSNumber)?.int64Value)
         let dir = root.appendingPathComponent(key, isDirectory: true)
