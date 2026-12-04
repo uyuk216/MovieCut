@@ -178,6 +178,15 @@ final class BC11BatchBFailureDisplayTests: XCTestCase {
 
     // MARK: BC11-38
 
+    func testDialogueImportCountsOnlyNewLines() {
+        let m = ProjectModel(project: Project.new())
+        m.scriptText = "こんにちは\nさようなら"
+        XCTAssertEqual(m.appendScriptLinesWithUndo(["こんにちは", " さようなら "], name: "t"), 0, "重複だけなら 0")
+        XCTAssertEqual(m.scriptText, "こんにちは\nさようなら")
+        XCTAssertEqual(m.appendScriptLinesWithUndo(["こんにちは", "新しい行", "もう一行"], name: "t"), 2)
+        XCTAssertTrue(m.scriptText.hasSuffix("新しい行\nもう一行"))
+    }
+
     func testDialogueImportOfNothingReturnsZeroAndHasNotice() {
         let m = ProjectModel(project: Project.new())
         XCTAssertEqual(m.importDialogueSuggestions([]), 0)
