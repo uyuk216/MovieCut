@@ -7,6 +7,7 @@ struct SubclipBatchSheet: View {
     @ObservedObject var model: ProjectModel
     @State private var text = ""
     @State private var creating = false
+    @State private var createError: String?
 
     private var parsed: SubclipBatch.Parsed { model.parseSubclipText(text) }
 
@@ -19,6 +20,9 @@ struct SubclipBatchSheet: View {
                 .frame(minHeight: 160)
                 .overlay(RoundedRectangle(cornerRadius: 4).stroke(Color.secondary.opacity(0.4)))
             summary
+            if let createError {
+                Text(createError).font(.caption).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+            }
             HStack {
                 Menu(L10n.t("素材を挿入")) {
                     ForEach(model.subclipPoolItems, id: \.self) { p in
@@ -31,10 +35,16 @@ struct SubclipBatchSheet: View {
                 Button(L10n.t("キャンセル")) { model.showSubclipSheet = false }.keyboardShortcut(.cancelAction)
                 Button(L10n.t("作成")) {
                     creating = true
+                    createError = nil
                     Task {
                         let n = await model.createSubclips(from: text)
                         creating = false
-                        if n > 0 { model.showSubclipSheet = false }
+                        if n > 0 {
+                            model.showSubclipSheet = false
+                        } else {
+                            // 0 件はシートを開いたまま、理由をシート内に出す
+                            createError = model.lastSubclipFailure ?? "サブクリップを作成できませんでした"
+                        }
                     }
                 }
                 .keyboardShortcut(.defaultAction)
