@@ -41,16 +41,34 @@ extension ProjectModel {
         panel.message = String(format: L10n.t("全体を %d 枚に区切った代表フレームを、%d 列で並べます"), Storyboard.defaultCount, Storyboard.defaultColumns)
         let run: (NSApplication.ModalResponse) -> Void = { [weak self] resp in
             guard resp == .OK, let url = panel.url, let self else { return }
-            do {
-                try Storyboard.write(project: self.project, pluginEffectProviders: AppServices.pluginEffectProviders, to: url)
-                self.statusText = "絵コンテを \(url.lastPathComponent) に書き出しました"
-                NSWorkspace.shared.activateFileViewerSelecting([url])
-            } catch {
-                self.statusText = "絵コンテの書き出しに失敗しました"
-                self.errorTitle = "書き出せませんでした"
-                self.errorMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            Task { @MainActor in
+                if await self.exportStoryboard(to: url) { NSWorkspace.shared.activateFileViewerSelecting([url]) }
             }
         }
         FilePanelPresenter.shared.present(panel, window: window, completion: run)
+    }
+
+    /// 絵コンテを `url` に書く。全体の代表フレーム描画と PNG 書き出しは重いので背景で実行し、結果の反映だけをメインで行う。
+    @discardableResult
+    func exportStoryboard(to url: URL) async -> Bool {
+        guard canExport else { return false }
+        busyMessage = "絵コンテを書き出しています…"
+        let project = self.project
+        let providers = AppServices.pluginEffectProviders
+        let failure: Error? = await Task.detached(priority: .userInitiated) { () -> Error? in
+            do {
+                try Storyboard.write(project: project, pluginEffectProviders: providers, to: url)
+                return nil
+            } catch { return error }
+        }.value
+        busyMessage = nil
+        if let error = failure {
+            statusText = "絵コンテの書き出しに失敗しました"
+            errorTitle = "書き出せませんでした"
+            errorMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            return false
+        }
+        statusText = "絵コンテを \(url.lastPathComponent) に書き出しました"
+        return true
     }
 }
