@@ -18,7 +18,13 @@ final class TextStyleStore: ObservableObject {
     var all: [SavedTextStyle] { TextStyleLibrary.all(user: user) }
     func find(_ id: String) -> SavedTextStyle? { TextStyleLibrary.find(id, user: user) }
 
-    private func persist() { if let d = defaults { TextStyleLibrary.saveUser(user, to: d) } }
+    /// 直近の保存に失敗したか(JSON にできなかった)。画面側が確認して知らせる。UserDefaults なし(静かな検証)は失敗にしない。
+    private(set) var lastPersistFailed = false
+
+    private func persist() {
+        guard let d = defaults else { lastPersistFailed = false; return }
+        lastPersistFailed = !TextStyleLibrary.saveUser(user, to: d)
+    }
 
     /// 見た目を名前をつけて保存する。足した id(名前が空・上限なら nil)。
     @discardableResult
