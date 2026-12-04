@@ -368,4 +368,21 @@ final class BC11BatchETests: XCTestCase {
         XCTAssertEqual(CustomExportPresetCache.presets.count, 1)
         XCTAssertEqual(reads, 2, "保存・取り込みのあとは読み直す")
     }
+
+    // MARK: BC11-35: 取り込み後の選択は残す
+
+    func testBC11_35_SelectionKeptWhenStillInList() {
+        XCTAssertEqual(SharedPresetSection.keepingSelection("B", in: ["A", "B", "C"]), "B")
+        XCTAssertEqual(SharedPresetSection.keepingSelection("X", in: ["A", "B"]), "A", "消えたときだけ先頭")
+        XCTAssertEqual(SharedPresetSection.keepingSelection("X", in: []), "X")
+    }
+
+    // MARK: BC11-30: 探索の世代管理
+
+    func testBC11_30_ToolScanGateDropsStaleResults() {
+        var gate = LibraryReloadGate()
+        let first = gate.next(), second = gate.next()
+        XCTAssertFalse(gate.isCurrent(first))
+        XCTAssertTrue(gate.isCurrent(second))
+    }
 }
