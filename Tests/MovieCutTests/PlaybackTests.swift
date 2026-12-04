@@ -369,29 +369,109 @@ final class PlaybackTests: XCTestCase {
         }
     }
 
-    /// ミックスの作成を最初の1回だけ止める門。
-    private final class MixGate: @unchecked Sendable {
-        let semaphore = DispatchSemaphore(value: 0)
+    /// 呼び出しを番号順に止める門。blockFrom 番目以降の呼び出しは、allow(through:) で許されるまで待つ。
+    private final class CallGate: @unchecked Sendable {
         private let lock = NSLock()
         private var calls = 0
-        func run() { lock.lock(); calls += 1; let n = calls; lock.unlock(); if n == 1 { semaphore.wait() } }
+        private var allowed = 0
+        private let blockFrom: Int
+        init(blockFrom: Int) { self.blockFrom = blockFrom }
+        var callCount: Int { lock.lock(); defer { lock.unlock() }; return calls }
+        func allow(through n: Int) { lock.lock(); allowed = max(allowed, n); lock.unlock() }
+        func run() {
+            lock.lock(); calls += 1; let n = calls; lock.unlock()
+            guard n >= blockFrom else { return }
+            while true {
+                lock.lock(); let ok = allowed >= n; lock.unlock()
+                if ok { return }
+                usleep(2_000)
+            }
+        }
     }
 
-    /// BC11-13: 再生の準備(ミックス作成)中に編集が入っても、準備が終われば最新の音で再生が始まる。
-    func testPlayStillBeginsWhenEditedWhilePreparingMix() async {
+    private func waitUntil(_ cond: () -> Bool) async {
+        for _ in 0..<250 where !cond() { try? await Task.sleep(nanoseconds: 20_000_000) }
+    }
+
+    private func makeGated(mixGate: CallGate) -> (ProjectModel, PlaybackController, FakeBackend) {
         let m = ProjectModel(project: voiceProject())
         let b = FakeBackend(), k = FakeClock()
-        let gate = MixGate()
-        let c = PlaybackController(model: m, backend: b, clock: k, debounce: 0, mixer: { _, _ in gate.run(); return 5 })
+        let c = PlaybackController(model: m, backend: b, clock: k, debounce: 0, mixer: { _, _ in mixGate.run(); return 5 })
         c.timerFallback = false
         m.playback = c
+        return (m, c, b)
+    }
+
+    /// BC11-13: 再生の準備(ミックス作成)中に編集が入っても、準備をやり直して最新の音で再生が始まる。
+    /// ミックス作成を全呼び出しで止め、編集側(debounce)の作成が先にキャッシュを作れない形にしてある
+    /// (修正前は末尾の判定が外れて begin() されず、再生が始まらないまま armed が残った)。
+    func testPlayStillBeginsWhenEditedWhilePreparingMix() async {
+        let mix = CallGate(blockFrom: 1)
+        let (m, c, b) = makeGated(mixGate: mix)
         c.play()
-        try? await Task.sleep(nanoseconds: 150_000_000)   // 最初のミックスが止まっている間に
-        m.edit("消音") { $0.tracks[0].muted = true }       // 編集する
-        gate.semaphore.signal()
+        await waitUntil { mix.callCount >= 1 }
+        m.edit("消音") { $0.tracks[0].muted = true }          // 1回目のミックスが止まっている間に編集する
+        await waitUntil { mix.callCount >= 2 }                 // 編集側の作成(2回目)も止まっている
+        mix.allow(through: 1)                                  // 1回目だけ解放: 古い版なので捨てられる
+        await waitUntil { mix.callCount >= 3 }                 // 準備のやり直し(2周目)が3回目の作成を始める
+        XCTAssertGreaterThanOrEqual(mix.callCount, 3, "準備が編集に追従してやり直される")
+        XCTAssertFalse(c.isPlaying, "最新の音ができるまでは始めない")
+        XCTAssertTrue(c.isPreparing)
+        mix.allow(through: 99)
         await c.preparation?.value
         XCTAssertTrue(c.isPlaying, "準備中に編集が入っても再生は始まる")
         XCTAssertFalse(c.isPreparing)
+        XCTAssertEqual(b.loaded.count, 1, "読み込まれるのは最新の版のミックスだけ")
+        XCTAssertEqual(b.starts.count, 1)
+    }
+
+    /// BC11-13: 2周目の先頭で、編集側の作成がすでに終わっていて begin() するときも、状態欄の「音声を準備しています…」を消す。
+    func testPreparingStatusClearedWhenSecondLapBeginsAtTheHead() async {
+        let mix = CallGate(blockFrom: 1)
+        let keys = CallGate(blockFrom: 4)   // 鍵の計算: 再生の先頭(1)・編集側(2)・1周目の末尾(3)・2周目の先頭(4)
+        let (m, c, b) = makeGated(mixGate: mix)
+        c.keyMaker = { p in keys.run(); return AudioCacheKey.make(for: p, fileDate: { _ in nil }) }
+        c.play()
+        await waitUntil { mix.callCount >= 1 }
+        m.edit("消音") { $0.tracks[0].muted = true }
+        await waitUntil { mix.callCount >= 2 }
+        mix.allow(through: 1)                                  // 1周目が終わる(古い版なので捨てられる)
+        await waitUntil { keys.callCount >= 4 }                // 2周目の先頭の鍵の計算で止まる
+        XCTAssertEqual(m.statusText, "音声を準備しています…")
+        mix.allow(through: 2)                                  // その間に編集側の作成が終わりキャッシュができる
+        await waitUntil { b.loaded.count >= 1 }
+        try? await Task.sleep(nanoseconds: 100_000_000)
+        keys.allow(through: 4)                                 // 2周目の先頭が「できている」と判定して begin() する
+        await c.preparation?.value
+        XCTAssertTrue(c.isPlaying)
+        XCTAssertEqual(mix.callCount, 2, "2周目の先頭で始めるので、準備のやり直しの作成は起きない")
+        XCTAssertEqual(m.statusText, "", "再生が始まったら「音声を準備しています…」は残さない")
+    }
+
+    /// BC11-13: 編集が収束せず5回で諦めたら、状態欄で知らせ、再生は始めず、armed を下ろす(以後の編集で作り直さない)。
+    func testPreparationGivesUpAfterMaxAttemptsAndDisarms() async {
+        let m = ProjectModel(project: voiceProject())
+        let b = FakeBackend(), k = FakeClock()
+        let c = PlaybackController(model: m, backend: b, clock: k, debounce: 0, mixer: { _, _ in 5 })
+        c.timerFallback = false
+        m.playback = c
+        // 鍵が毎回変わる(=作ったミックスの鍵と二度と一致しない)ので、準備は収束しない
+        let counter = NSLock(); nonisolated(unsafe) var n = 0
+        c.keyMaker = { p in
+            counter.lock(); n += 1; let v = n; counter.unlock()
+            return AudioCacheKey.make(for: p, fileDate: { _ in Date(timeIntervalSince1970: Double(v)) })
+        }
+        c.play()
+        await c.preparation?.value
+        XCTAssertFalse(c.isPlaying)
+        XCTAssertFalse(c.isPreparing)
+        XCTAssertEqual(c.rebuildCount, PlaybackController.maxPreparationAttempts, "試行は上限の回数で止まる")
+        XCTAssertEqual(m.statusText, "編集が続いたため再生を開始できませんでした。もう一度再生してください")
+        // armed が下りている: 以後の編集で再構築は走らない
+        let before = c.rebuildCount
+        m.edit("消音") { $0.tracks[0].muted = true }
+        try? await Task.sleep(nanoseconds: 200_000_000)
+        XCTAssertEqual(c.rebuildCount, before, "諦めたあとは armed が下りていて、編集しても作り直さない")
     }
 
     // MARK: キー操作

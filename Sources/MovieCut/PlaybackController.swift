@@ -258,6 +258,8 @@ final class PlaybackController {
                 if key == self.cacheKey || key == self.failedKey {
                     self.isPreparing = false
                     self.preparation = nil
+                    // 前の周で出した「準備中」の表示が残らないようにする(他の文言は消さない)
+                    if self.model?.statusText == "音声を準備しています…" { self.model?.statusText = "" }
                     self.begin()
                     return
                 }
