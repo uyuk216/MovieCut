@@ -79,7 +79,7 @@ struct ScriptTableSheet: View {
             if let n = notice { Text(L10n.t(n)).font(MCDesign.Font.subheadline).foregroundStyle(.red) }
             HStack {
                 Text(String(format: L10n.t("%d 行"), rows.count)).font(MCDesign.Font.subheadline).foregroundStyle(MCDesign.Color.textSecondary)
-                Button(L10n.t("AIでセリフ案…")) { model.openDialogueSuggestionsFromScriptTable() }
+                Button(L10n.t("AIでセリフ案…")) { openSuggestions() }
                 Spacer()
                 Button(L10n.t("キャンセル")) { dismiss() }.keyboardShortcut(.cancelAction)
                 Button(L10n.t("保存")) { save() }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
@@ -93,6 +93,13 @@ struct ScriptTableSheet: View {
             loaded = true
             rows = model.scriptTableLines().map(Row.init)
         }
+    }
+
+    /// 編集中の行を書き戻してからセリフ案へ切り替える。書き戻せないときは切り替えず、理由を出す。
+    private func openSuggestions() {
+        let r = model.openDialogueSuggestionsFromScriptTable(committing: rows.map(\.voiceLine))
+        if r.blocked { notice = "ロック中などで保存できないため、セリフ案へは切り替えませんでした" }
+        else if r.emptyCount > 0 { notice = ProjectModel.scriptTableEmptyNotice(r) }
     }
 
     private func save() {
