@@ -46,7 +46,7 @@ extension ProjectModel {
     @discardableResult
     func applyVideoCrop(source: URL, start: Double, end: Double, directory: URL? = nil) async -> Bool {
         // 実行中の再入(二度押し)は何もしない。1 回目の結果・理由を壊さない
-        guard !videoCropInFlight else { return false }
+        guard !videoCropInFlight else { videoCropFailure = "切り出し中です。終わるまでお待ちください"; return false }
         videoCropFailure = nil
         guard !isLocked else { videoCropFailure = "書き出しや処理の最中なので、切り出せません。終わってからもう一度お試しください"; return false }
         videoCropInFlight = true

@@ -250,7 +250,7 @@ final class BC11BatchBFailureDisplayTests: XCTestCase {
         let ok = await m.applyVideoCrop(source: tmp("a.mov"), start: 0, end: 1, directory: tmp("out"))
         XCTAssertFalse(ok)
         XCTAssertNil(m.busyMessage, "2 回目は何も始めない")
-        XCTAssertNil(m.videoCropFailure, "再入は理由を書き換えない")
+        XCTAssertEqual(m.videoCropFailure, "切り出し中です。終わるまでお待ちください", "再入では実行中である理由を出す")
         XCTAssertTrue(m.videoCropInFlight, "1 回目のフラグを 2 回目が落とさない")
     }
 
