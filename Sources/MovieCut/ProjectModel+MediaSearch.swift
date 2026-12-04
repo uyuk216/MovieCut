@@ -28,14 +28,21 @@ extension ProjectModel {
 
     /// いまのプロジェクトの検索索引を組み立てる(保存庫にある文字起こしだけが対象)。同期版(呼んだスレッドで実行する)。
     func mediaSearchIndex() -> MediaSearch.Index {
-        Self.buildMediaSearchIndex(project: project, dir: mirror.projectFolder, store: mediaTranscriptStore)
+        let (p, d, st) = (project, mirror.projectFolder, mediaTranscriptStore)
+        // 同期版は取り消されない前提。取り消された文脈から呼ばれたときだけ、文字起こし無しの索引で済ませる。
+        return (try? Self.buildMediaSearchIndex(project: p, dir: d, store: st))
+            ?? MediaSearch.buildIndex(project: p, projectDir: d, transcripts: [:])
     }
 
     /// 索引の組み立て本体。素材ごとの場所の解決と文字起こしの読み込み(ファイル I/O)を含むので、背景で呼べるよう
-    /// モデルに触れず、値だけを受け取る(BC11-10)。
-    nonisolated static func buildMediaSearchIndex(project: Project, dir: String?, store: MediaTranscriptStore) -> MediaSearch.Index {
+    /// モデルに触れず、値だけを受け取る(BC11-10)。素材ごとに取り消しを確かめ、取り消されたら途中で止まって CancellationError を投げる。
+    /// `beforeEachSource` は素材ごとの処理の前に呼ばれる(テストが待ちを差し込むため)。
+    nonisolated static func buildMediaSearchIndex(project: Project, dir: String?, store: MediaTranscriptStore,
+                                                  beforeEachSource: (@Sendable () -> Void)? = nil) throws -> MediaSearch.Index {
         var transcripts: [String: [TranscriptSegment]] = [:]
         for src in MediaFingerprintCollector.referencedSources(in: project) {
+            beforeEachSource?()
+            try Task.checkCancellation()
             let path = MediaResolver.resolve(src: src, projectDir: dir) ?? src
             if let segments = store.segments(forPath: path) {
                 transcripts[path] = segments
@@ -46,11 +53,12 @@ extension ProjectModel {
 
     /// 索引を背景(メインアクターの外)で組み立てる。呼び出し元のタスクが取り消されたら nil を返し、結果は使わない(BC11-10)。
     /// 組み立てのあいだメインスレッドは空いている。
-    func mediaSearchIndexInBackground() async -> MediaSearch.Index? {
+    /// `beforeEachSource` はテスト用の差し込み(素材ごとの処理の前に背景スレッドで呼ばれる)。
+    func mediaSearchIndexInBackground(beforeEachSource: (@Sendable () -> Void)? = nil) async -> MediaSearch.Index? {
         let project = project, dir = mirror.projectFolder, store = mediaTranscriptStore
         let work = Task.detached(priority: .userInitiated) { () -> MediaSearch.Index? in
             if Task.isCancelled { return nil }
-            let index = Self.buildMediaSearchIndex(project: project, dir: dir, store: store)
+            guard let index = try? Self.buildMediaSearchIndex(project: project, dir: dir, store: store, beforeEachSource: beforeEachSource) else { return nil }
             return Task.isCancelled ? nil : index
         }
         return await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
