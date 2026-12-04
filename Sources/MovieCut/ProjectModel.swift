@@ -268,6 +268,8 @@ final class ProjectModel: ObservableObject {
     @Published var exportProgress: Double = 0
     /// オブジェクトトラッキング(W3-03)実行中の進捗(0〜1。nil なら実行していない)。
     @Published var objectTrackingProgress: Double? = nil
+    /// 「動きに追従」の処理中(二重起動のガード)。
+    var isMotionTracking = false
     /// 実行中の追跡セッション(キャンセル用。保存しない)。
     var objectTrackingSession: ObjectTrackingSession? = nil
     /// オブジェクトマスク作成中の進捗(0〜1。nil なら実行していない)。

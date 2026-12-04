@@ -95,4 +95,77 @@ final class BC11BatchETests: XCTestCase {
         XCTAssertEqual(Set(ids).count, 2)
         XCTAssertTrue(ids.allSatisfy { id in m.project.allClips.contains { $0.id == id } })
     }
+
+    // MARK: BC11-42: 文字スタイルの保存失敗を画面側に知らせる
+
+    private func brokenLook() -> TextLook {
+        var style = TextStyle()
+        var sh = TextStyle.Shadow(); sh.dx = .nan   // JSON にできない数値
+        style.shadow = sh
+        return TextLook(style: style)
+    }
+
+    func testBC11_42_SaveUserReportsFailure() {
+        let d = UserDefaults(suiteName: "bc11-42-\(UUID().uuidString)")!
+        let bad = SavedTextStyle(id: "user.x", name: "壊れ", look: brokenLook())
+        XCTAssertFalse(TextStyleLibrary.saveUser([bad], to: d), "JSON にできないときは false")
+        XCTAssertNil(d.data(forKey: TextStyleLibrary.defaultsKey), "何も書かない")
+        XCTAssertTrue(TextStyleLibrary.saveUser([SavedTextStyle(id: "user.y", name: "正常", look: TextLook(color: "#ffffff"))], to: d))
+    }
+
+    func testBC11_42_ModelShowsErrorWhenSaveFails() {
+        let d = UserDefaults(suiteName: "bc11-42m-\(UUID().uuidString)")!
+        let m = ProjectModel(project: .new())
+        m.textStyles = TextStyleStore(defaults: d)
+        var c = Clip(); c.id = "t"; c.type = .text; c.start = 0; c.duration = 3
+        c.textStyle = brokenLook().style
+        m.project.tracks = [Track(name: "T")]
+        m.project.tracks[0].clips = [c]
+        let sid = m.saveCurrentTextStyle(named: "壊れたスタイル", clipId: "t")
+        XCTAssertNotNil(sid)
+        XCTAssertEqual(m.errorTitle, "文字スタイルを保存できませんでした")
+        XCTAssertFalse(m.statusText.hasPrefix("スタイルを保存しました"), "成功の文言を出さない")
+    }
+
+    func testBC11_42_ModelNoErrorOnNormalSave() {
+        let d = UserDefaults(suiteName: "bc11-42n-\(UUID().uuidString)")!
+        let m = ProjectModel(project: .new())
+        m.textStyles = TextStyleStore(defaults: d)
+        var c = Clip(); c.id = "t"; c.type = .text; c.start = 0; c.duration = 3; c.color = "#ff0000"
+        m.project.tracks = [Track(name: "T")]
+        m.project.tracks[0].clips = [c]
+        XCTAssertNotNil(m.saveCurrentTextStyle(named: "正常", clipId: "t"))
+        XCTAssertNil(m.errorMessage)
+        XCTAssertTrue(m.statusText.hasPrefix("スタイルを保存しました"))
+    }
+
+    // MARK: BC11-39: 初期範囲が無い画像は画像全体から始める
+
+    func testBC11_39_InitialRectFallsBackToWholeImage() {
+        let r = ImageCropSheet.initialRect(initial: nil, size: (width: 640, height: 480))
+        XCTAssertEqual([r.x, r.y, r.width, r.height], [0, 0, 640, 480])
+        let given = ImageCrop.PixelRect(x: 10, y: 20, width: 30, height: 40)
+        XCTAssertEqual(ImageCropSheet.initialRect(initial: given, size: (width: 640, height: 480)), given)
+    }
+
+    // MARK: BC11-36: 動きへの追従の二重起動
+
+    func testBC11_36_MotionTrackingRefusesReentry() async throws {
+        let m = ProjectModel(project: .new())
+        var video = Clip(); video.id = "v"; video.type = .video; video.src = "/nonexistent/v.mp4"; video.start = 0; video.duration = 5
+        var text = Clip(); text.id = "t"; text.type = .text; text.start = 0; text.duration = 3
+        m.project.tracks = [Track(name: "映像"), Track(name: "文字")]
+        m.project.tracks[0].clips = [video]
+        m.project.tracks[1].clips = [text]
+        m.selectedClipId = "t"
+        m.trackMotionSelected()
+        XCTAssertTrue(m.isMotionTracking, "起動したら進行中")
+        // 進行中の再入は何もしない(2 本目の裏処理を走らせない)
+        m.project.tracks[0].clips = []   // 元映像が無い状態にすると、ガードが無ければ「追従できません」が出る
+        m.errorMessage = nil
+        m.trackMotionSelected()
+        XCTAssertNil(m.errorMessage, "進行中は再入を断る")
+        for _ in 0..<100 where m.isMotionTracking { try await Task.sleep(nanoseconds: 50_000_000) }
+        XCTAssertFalse(m.isMotionTracking, "終わったら再び実行できる")
+    }
 }
