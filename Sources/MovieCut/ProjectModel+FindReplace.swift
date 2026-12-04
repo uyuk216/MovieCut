@@ -14,9 +14,17 @@ extension ProjectModel {
     /// シートの一致数の表示用。何も変えない。全体のときは台本の一致も数える。
     func findTextMatchCount(_ query: String, selectionOnly: Bool, options: TextSearch.Options) -> Int {
         let scope = findScope(selectionOnly: selectionOnly)
-        var n = TextSearch.matches(query, in: project, scope: scope, options: options).count
-        if scope == nil { n += TextSearch.scriptMatches(query, in: project, options: options) }
+        let searched = projectWithCurrentScript()
+        var n = TextSearch.matches(query, in: searched, scope: scope, options: options).count
+        if scope == nil { n += TextSearch.scriptMatches(query, in: searched, options: options) }
         return n
+    }
+
+    /// 台本は `project.scriptText`(開いたときの値のまま古くなる)ではなくモデルの現在の台本(`scriptText`)を対象にするため、差し替えた写し。
+    private func projectWithCurrentScript() -> Project {
+        var p = project
+        p.scriptText = scriptText
+        return p
     }
 
     /// 編集 ▸ 検索と置換…(書き出し中・音声生成中は開かない)。
@@ -30,7 +38,7 @@ extension ProjectModel {
     @discardableResult
     func replaceAllText(_ query: String, with replacement: String, options: TextSearch.Options, selectionOnly: Bool) async -> Int {
         guard !isLocked, !query.isEmpty else { return 0 }
-        let r = TextSearch.replaceAll(query, with: replacement, in: project, scope: findScope(selectionOnly: selectionOnly), options: options)
+        let r = TextSearch.replaceAll(query, with: replacement, in: projectWithCurrentScript(), scope: findScope(selectionOnly: selectionOnly), options: options)
         guard !r.changes.isEmpty || r.scriptCount > 0 else {
             if r.lockedMatches > 0 {
                 statusText = "ロックされたレイヤーの \(r.lockedMatches) 箇所は変えていません"
@@ -70,14 +78,15 @@ extension ProjectModel {
             }
             updated[ch.clipId] = c
         }
-        let scriptText = r.project.scriptText
+        let newScript = r.project.scriptText
         edit(Self.findReplaceUndoName) { p in
             for (id, c) in updated {
                 if let l = ClipEditing.locate(id, in: p) { p.tracks[l.track].clips[l.index] = c }
             }
-            p.scriptText = scriptText
             _ = applyVoiceRipple(&p, changed: Set(voiceIds))
         }
+        // 台本の正規の保持先はモデルの scriptText(→ mirror)。ここへ書かないと画面にも保存にも届かない。
+        if scriptText != newScript { self.scriptText = newScript }
         let total = r.count + r.scriptCount
         var note = "\(total) 箇所を置き換えました"
         if voiceCount > 0 { note += "(セリフ \(voiceCount) 個は音声を作り直しました)" }

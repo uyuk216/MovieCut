@@ -125,4 +125,30 @@ final class FindReplaceAppTests: XCTestCase {
         XCTAssertEqual(m.project, before)
         XCTAssertFalse(m.effectiveUndoManager.canUndo)
     }
+
+    /// BC11-01: 台本は開いたときの値(project.scriptText)ではなく、いま台本欄にある文字が対象。置換は画面と保存に届く。
+    func testScriptReplaceTargetsLiveScriptAndReachesSave() async {
+        let (m, _) = makeModel()
+        m.scriptText = "キャラ1: こんにちは\nキャラ1: またね"   // 未保存の編集(project.scriptText は空のまま)
+        XCTAssertEqual(m.project.scriptText, "")
+        // 一致数: クリップ 3 + 台本 2
+        XCTAssertEqual(m.findTextMatchCount("キャラ1", selectionOnly: false, options: TextSearch.Options()), 5)
+        let n = await m.replaceAllText("キャラ1", with: "ミナ", options: TextSearch.Options(), selectionOnly: false)
+        XCTAssertEqual(n, 5)
+        XCTAssertEqual(m.scriptText, "ミナ: こんにちは\nミナ: またね", "台本欄の表示")
+        XCTAssertEqual(m.savedProject.scriptText, "ミナ: こんにちは\nミナ: またね", "保存される台本")
+        XCTAssertTrue(m.statusText.contains("台本 2 箇所"), m.statusText)
+        // クリップ側は従来どおり Undo 1 回
+        XCTAssertEqual(undoCount(m), 1)
+    }
+
+    func testScriptOnlyMatchStillReplaces() async {
+        let m = ProjectModel(project: Project.new())
+        m.notices = OneTimeNotices()
+        m.scriptText = "あいうあ"
+        let n = await m.replaceAllText("あ", with: "か", options: TextSearch.Options(), selectionOnly: false)
+        XCTAssertEqual(n, 2)
+        XCTAssertEqual(m.scriptText, "かいうか")
+        XCTAssertEqual(m.savedProject.scriptText, "かいうか")
+    }
 }
