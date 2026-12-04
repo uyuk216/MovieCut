@@ -532,9 +532,10 @@ struct MenuState: Equatable {
         let rc = RecentProjectsController.shared
         recentItems = rc.recents.entries.map { RecentMenuItem(path: $0.path, name: $0.name, missing: rc.isMissing($0)) }
         welcomeAtLaunch = WelcomeSettings.showAtLaunch()
-        imageGenerationConfigured = ImageGenerationSettings.load().isConfigured
-        videoGenerationConfigured = VideoGenerationSettings.load().isConfigured
-        audioGenerationConfigured = AudioGenerationSettings.load().isConfigured
+        // キーチェーンの同期読みを含むので、保存時にだけ更新するキャッシュから読む(BC11-12)
+        imageGenerationConfigured = GenerativeConfigCache.shared.image
+        videoGenerationConfigured = GenerativeConfigCache.shared.video
+        audioGenerationConfigured = GenerativeConfigCache.shared.audio
         previewProxyEnabled = ProxySettings.enabled()
         proxyAutoCreateEnabled = ProxySettings.autoCreateEnabled()
         dockVisible = Set(DockPanel.allCases.filter { AppServices.panelDock.layout.isVisible($0) })

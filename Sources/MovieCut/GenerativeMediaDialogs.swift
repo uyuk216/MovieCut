@@ -92,5 +92,6 @@ enum GenerativeMediaDialogs {
         aus.model = aModel.stringValue.trimmingCharacters(in: .whitespaces)
         aus.apiKey = aKey.stringValue
         aus.save()
+        GenerativeConfigCache.shared.invalidate()
     }
 }
