@@ -209,6 +209,14 @@ final class BC11BatchBFailureDisplayTests: XCTestCase {
         XCTAssertTrue(m.project.allClips.isEmpty)
     }
 
+    func testRecordedMediaNonLockFailureDoesNotCarryStaleLockNotice() async {
+        let m = ProjectModel(project: Project.new())
+        m.statusText = ProjectModel.lockedNotice   // 前の操作の残り
+        let r = await m.addRecordedMedia(tmp("rec.unsupportedext"))
+        XCTAssertNotNil(r)
+        XCTAssertFalse(r!.contains(ProjectModel.lockedNotice), "非ロックの失敗にロック文言を付けない")
+    }
+
     func testAddMediaRefusedByLockedCompoundReturnsNothing() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("bc11b-img-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

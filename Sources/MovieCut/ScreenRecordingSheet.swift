@@ -84,6 +84,7 @@ struct ScreenRecordingSheet: View {
             guard let url else { return }
             Task { @MainActor in
                 addedToProject = false
+                addFailure = nil
                 addFailure = await model.addRecordedMedia(url)
                 addedToProject = addFailure == nil
             }

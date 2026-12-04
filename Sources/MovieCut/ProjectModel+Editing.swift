@@ -82,6 +82,7 @@ extension ProjectModel {
     /// 画面収録でできたファイルをプロジェクトへ入れる。入れられたら nil、入れられなかったら理由(シート内に出す)を返す。
     func addRecordedMedia(_ url: URL) async -> String? {
         if isLocked { return "書き出しや処理の最中なので、収録をプロジェクトに追加できませんでした。収録ファイルは \(url.path) に残っています" }
+        statusText = ""   // 下の lockedNotice 判定が、前の操作の残りを拾わないようにする
         let ids = await addMedia(urls: [url])
         if !ids.isEmpty { return nil }
         let detail = statusText == Self.lockedNotice ? "(\(Self.lockedNotice))" : ""
