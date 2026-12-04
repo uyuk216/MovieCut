@@ -9,6 +9,33 @@ final class BC11BatchBFailureDisplayTests: XCTestCase {
         FileManager.default.temporaryDirectory.appendingPathComponent("bc11b-\(UUID().uuidString)-\(name)")
     }
 
+    fileprivate static func be16(_ v: Int) -> [UInt8] { [UInt8((v >> 8) & 0xff), UInt8(v & 0xff)] }
+    fileprivate static func be32(_ v: Int) -> [UInt8] { let u = UInt32(truncatingIfNeeded: v); return (0..<4).map { UInt8((u >> UInt32(24 - 8 * $0)) & 0xff) } }
+
+    fileprivate static func psd(width: Int, height: Int, layers: [(name: String, rect: (Int, Int, Int, Int), color: [UInt8], opacity: UInt8, visible: Bool)]) -> Data {
+        var d: [UInt8] = Array("8BPS".utf8) + Self.be16(1) + [UInt8](repeating: 0, count: 6) + Self.be16(4) + Self.be32(height) + Self.be32(width) + Self.be16(8) + Self.be16(3)
+        d += Self.be32(0) + Self.be32(0)
+        var recs: [UInt8] = [], ch: [UInt8] = []
+        for l in layers {
+            let w = l.rect.3 - l.rect.1, h = l.rect.2 - l.rect.0
+            recs += Self.be32(l.rect.0) + Self.be32(l.rect.1) + Self.be32(l.rect.2) + Self.be32(l.rect.3) + Self.be16(4)
+            let ids = [0, 1, 2, 0xffff]
+            for id in ids { recs += Self.be16(id) + Self.be32(2 + w * h) }
+            recs += Array("8BIM".utf8) + Array("norm".utf8) + [l.opacity, 0, l.visible ? 0 : 2, 0]
+            let nm = Array(l.name.utf8)
+            var extra = Self.be32(0) + Self.be32(0) + [UInt8(nm.count)] + nm
+            extra += [UInt8](repeating: 0, count: (4 - (1 + nm.count) % 4) % 4)
+            recs += Self.be32(extra.count) + extra
+            for k in 0..<4 { ch += Self.be16(0) + [UInt8](repeating: l.color[k], count: w * h) }
+        }
+        var info = Self.be16(layers.count) + recs + ch
+        if info.count % 2 == 1 { info.append(0) }
+        let misc = Self.be32(info.count) + info
+        d += Self.be32(misc.count) + misc + Self.be16(0)
+        for _ in 0..<4 { d += [UInt8](repeating: 255, count: width * height) }
+        return Data(d)
+    }
+
     // MARK: BC11-24
 
     func testReviewCommentExportJSONFailureIsNotReportedAsSuccess() {
@@ -29,5 +56,38 @@ final class BC11BatchBFailureDisplayTests: XCTestCase {
         XCTAssertTrue(m.writeReviewComments(to: url))
         XCTAssertTrue(FileManager.default.fileExists(atPath: url.path))
         XCTAssertTrue((m.statusText ?? "").contains("書き出しました"))
+    }
+
+    // MARK: BC11-25
+
+    func testPSDImportRefusedByLockDoesNotReportSuccess() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("bc11b-psd-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("a.psd")
+        try Self.psd(width: 64, height: 36, layers: [("一", (0, 0, 36, 64), [1, 2, 3, 255], 255, true)]).write(to: file)
+        // ロックされた複合クリップの中: edit は本文を実行してから断る
+        var p = Project.new()
+        var a = Clip(); a.id = "a"; a.type = .image; a.src = "/x/a.png"; a.start = 0; a.duration = 2
+        var b = a; b.id = "b"; b.start = 1
+        p.tracks[0].clips = [a]; p.tracks[1].clips = [b]
+        let m = ProjectModel(project: p)
+        m.notices = OneTimeNotices()
+        m.selectedClipIDs = ["a", "b"]; m.selectedClipId = "a"
+        XCTAssertTrue(m.groupSelectedCompound())
+        let cid = try XCTUnwrap(m.selectedClipId)
+        XCTAssertTrue(m.edit("ロック") { p in
+            let t = p.tracks.firstIndex { $0.clips.contains { $0.id == cid } }!
+            p.tracks[t].locked = true
+        })
+        XCTAssertTrue(m.enterCompound(cid))
+        m.selectedClipId = nil
+        m.statusText = ""
+        let before = m.project
+        let ids = await m.importPSD(url: file, mode: .flattened, cacheRoot: dir.appendingPathComponent("c"))
+        XCTAssertTrue(ids.isEmpty)
+        XCTAssertEqual(m.project, before)
+        XCTAssertEqual(m.statusText, ProjectModel.lockedNotice)
+        XCTAssertNil(m.selectedClipId)
     }
 }

@@ -83,11 +83,13 @@ extension ProjectModel {
         }
         let t = max(0, time ?? currentTime)
         var ids: [String] = []
-        edit("PSDの読み込み") { p in
+        let applied = edit("PSDの読み込み") { p in
             ids = PSDImporter.place(plan.items, at: t, in: &p)
             UnusedMedia.register(plan.items.map(\.path), in: &p)
         }
-        guard !ids.isEmpty else { return [] }
+        // edit は本文を実行してから断ることがある(ロック違反)。そのとき ids は代入済みでも配置されていない。
+        // 断った理由(状態欄)は edit が出しているので、成功文言で上書きしない
+        guard applied, !ids.isEmpty else { return [] }
         selectedClipId = ids.last
         var s = mode == .flattened ? "PSDを統合して 1 枚で読み込みました" : "PSDのレイヤーを \(ids.count) 枚読み込みました"
         if plan.usedComposite { s += "(レイヤーを読めなかったため統合画像で代用)" }
