@@ -13,6 +13,18 @@ final class GenerativeConfigCache {
     var loadAudio: () -> Bool = { AudioGenerationSettings.load().isConfigured }
 
     private var cached: (image: Bool, video: Bool, audio: Bool)?
+    private var observer: NSObjectProtocol?
+
+    /// 各設定の `save()` が通知を投げる。ダイアログ以外から保存しても写しが古くならない。
+    init() {
+        observer = NotificationCenter.default.addObserver(forName: .generativeSettingsDidSave, object: nil, queue: nil) { [weak self] _ in
+            if Thread.isMainThread {
+                MainActor.assumeIsolated { self?.invalidate() }
+            } else {
+                DispatchQueue.main.async { self?.invalidate() }
+            }
+        }
+    }
 
     var image: Bool { value().image }
     var video: Bool { value().video }

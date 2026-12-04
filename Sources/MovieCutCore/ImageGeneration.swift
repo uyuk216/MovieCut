@@ -189,6 +189,11 @@ public struct OpenAICompatibleImageProvider: GenerativeMediaProvider {
 
 // MARK: - 設定(ユーザーがアプリ設定で入れる。プロジェクトには書かない)
 
+public extension Notification.Name {
+    /// 画像・動画・音声の生成設定を保存した(BC11-12。設定済みかの写しを読み直させる)。
+    static let generativeSettingsDidSave = Notification.Name("MovieCut.generativeSettingsDidSave")
+}
+
 public struct ImageGenerationSettings: Equatable, Sendable {
     /// 接続先の完全な URL(例: `https://api.example.com/v1/images/generations`)。
     public var endpoint: String = ""
@@ -226,6 +231,7 @@ public struct ImageGenerationSettings: Equatable, Sendable {
         d.removeObject(forKey: Self.apiKeyKey)
         d.set(timeoutSeconds, forKey: Self.timeoutKey)
         d.set(size, forKey: Self.sizeKey)
+        NotificationCenter.default.post(name: .generativeSettingsDidSave, object: nil)
     }
 
     /// エンドポイントが使える形か(検証結果)。判定は AI テキスト生成と共通
