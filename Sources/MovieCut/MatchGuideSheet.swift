@@ -199,18 +199,7 @@ struct MatchGuideSheet: View {
     }
 
     private func pctField(_ label: String, _ value: Binding<Double>) -> some View {
-        HStack(spacing: 3) {
-            Text(label).font(.caption).foregroundStyle(.secondary)
-            TextField("", value: percent(value), format: .number.precision(.fractionLength(1)))
-                .frame(width: 50)
-                .onSubmit { commit() }
-            Text("%").font(.caption).foregroundStyle(.secondary)
-        }
-    }
-
-    /// 0...1 の値を % 表示のバインディングへ。
-    private func percent(_ v: Binding<Double>) -> Binding<Double> {
-        Binding(get: { v.wrappedValue * 100 }, set: { v.wrappedValue = ($0 / 100).clamped01ish })
+        MatchGuidePercentField(label: label, value: value, onCommit: { commit() })
     }
 
     /// クリップの表示名（文字クリップは中身、それ以外は素材のファイル名）。
@@ -414,5 +403,53 @@ struct MatchGuideCanvasEditor: View {
                 }
             }
             .onEnded { _ in onCommit() }
+    }
+}
+
+
+/// 位置合わせガイドの % 入力欄。Return でもフォーカスが外れたときでも確定する(NumField と同じ作法: BC11-19)。
+/// 値は 0...1 の割合で持ち、欄には % で出す。入力していない(表示のままの)ときは確定せず、不正な入力は元の値に戻す。
+struct MatchGuidePercentField: View {
+    let label: String
+    @Binding var value: Double
+    let onCommit: () -> Void
+
+    @State private var text = ""
+    @State private var shown = ""
+    @FocusState private var focused: Bool
+
+    static func format(_ fraction: Double) -> String { String(format: "%.1f", fraction * 100) }
+
+    /// 入力文字列から新しい割合を決める(nil: 変更なし/不正なので元に戻す)。
+    static func resolve(text: String, shown: String) -> NumField.CommitResolution {
+        NumField.resolveCommit(text: text, shown: shown, clamp: { $0 })
+    }
+
+    private func commit() {
+        switch Self.resolve(text: text, shown: shown) {
+        case .unchanged:
+            return
+        case .invalid:
+            text = Self.format(value)
+        case .value(let pct):
+            value = (pct / 100).clamped01ish
+            text = Self.format(value)
+            onCommit()
+        }
+        shown = text
+    }
+
+    var body: some View {
+        HStack(spacing: 3) {
+            Text(label).font(.caption).foregroundStyle(.secondary)
+            TextField("", text: $text)
+                .frame(width: 50)
+                .focused($focused)
+                .onSubmit { commit() }
+                .onChange(of: focused) { _, now in if !now { commit() } }
+            Text("%").font(.caption).foregroundStyle(.secondary)
+        }
+        .onAppear { text = Self.format(value); shown = text }
+        .onChange(of: value) { _, v in if !focused { text = Self.format(v); shown = text } }
     }
 }
