@@ -151,4 +151,43 @@ final class FindReplaceAppTests: XCTestCase {
         XCTAssertEqual(m.scriptText, "かいうか")
         XCTAssertEqual(m.savedProject.scriptText, "かいうか")
     }
+
+    /// BC11-01: クリップ変更が無く台本だけ一致のときは、Undo 項目を積まない(台本は Undo 対象外)。
+    func testScriptOnlyMatchRegistersNoUndoStep() async {
+        let m = ProjectModel(project: Project.new())
+        m.notices = OneTimeNotices()
+        m.scriptText = "あいうあ"
+        let n = await m.replaceAllText("あ", with: "か", options: TextSearch.Options(), selectionOnly: false)
+        XCTAssertEqual(n, 2)
+        XCTAssertEqual(m.scriptText, "かいうか")
+        XCTAssertFalse(m.effectiveUndoManager.canUndo, "戻しても何も変わらない Undo 項目を作らない")
+    }
+
+    /// BC11-01: edit が断られた(複合クリップのロック)ときは、台本も変えず成功表示も出さない。
+    func testEditRefusedLeavesScriptAndStatusUntouched() async throws {
+        var p = Project.new()
+        var a = Clip(); a.id = "a"; a.type = .text; a.text = "キャラ1です"; a.start = 0; a.duration = 2; a.fontSize = 80
+        var b = Clip(); b.id = "b"; b.type = .image; b.start = 1; b.duration = 2
+        p.tracks[0].clips = [a]; p.tracks[1].clips = [b]
+        let m = ProjectModel(project: p)
+        m.notices = OneTimeNotices()
+        m.selectedClipIDs = ["a", "b"]; m.selectedClipId = "a"
+        XCTAssertTrue(m.groupSelectedCompound())
+        let cid = try XCTUnwrap(m.selectedClipId)
+        XCTAssertTrue(m.edit("ロック") { q in
+            let t = q.tracks.firstIndex { $0.clips.contains { $0.id == cid } }!
+            q.tracks[t].locked = true
+        })
+        XCTAssertTrue(m.enterCompound(cid))
+        m.scriptText = "キャラ1: こんにちは"
+        m.statusText = ""
+        let innerBefore = m.project
+        let undoBefore = m.effectiveUndoManager.canUndo
+        let n = await m.replaceAllText("キャラ1", with: "ミナ", options: TextSearch.Options(), selectionOnly: false)
+        XCTAssertEqual(n, 0)
+        XCTAssertEqual(m.project, innerBefore)
+        XCTAssertEqual(m.scriptText, "キャラ1: こんにちは", "断られたら台本も変えない")
+        XCTAssertEqual(m.statusText, ProjectModel.lockedNotice, "成功表示ではなくロックの理由が残る")
+        XCTAssertEqual(m.effectiveUndoManager.canUndo, undoBefore)
+    }
 }

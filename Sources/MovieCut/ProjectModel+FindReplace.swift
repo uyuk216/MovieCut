@@ -79,14 +79,22 @@ extension ProjectModel {
             updated[ch.clipId] = c
         }
         let newScript = r.project.scriptText
-        edit(Self.findReplaceUndoName) { p in
-            for (id, c) in updated {
-                if let l = ClipEditing.locate(id, in: p) { p.tracks[l.track].clips[l.index] = c }
-            }
-            _ = applyVoiceRipple(&p, changed: Set(voiceIds))
-            p.scriptText = newScript   // Undo 1 回で字幕・台本が一緒に戻るよう、project 側にも書く
+        // クリップに実際の変更があるときだけ edit(= Undo 項目)を作る。台本だけ一致のときは Undo しても何も戻らない項目を積まない。
+        let hasClipChange = updated.contains { id, c in
+            guard let l = ClipEditing.locate(id, in: project) else { return false }
+            return project.tracks[l.track].clips[l.index] != c
         }
-        // 台本の正規の保持先はモデルの scriptText(→ mirror)。ここへ書かないと画面にも保存にも届かない。
+        if hasClipChange {
+            let ok = edit(Self.findReplaceUndoName) { p in
+                for (id, c) in updated {
+                    if let l = ClipEditing.locate(id, in: p) { p.tracks[l.track].clips[l.index] = c }
+                }
+                _ = applyVoiceRipple(&p, changed: Set(voiceIds))
+            }
+            // 複合クリップのロック等で断られたら、台本も変えず成功表示も出さない(理由の表示は edit が出している)。
+            guard ok else { return 0 }
+        }
+        // 台本の正規の保持先はモデルの scriptText(→ mirror)。台本は Undo の対象外(Undo は project だけを戻す)ので、ここで直接書く。
         if scriptText != newScript { self.scriptText = newScript }
         let total = r.count + r.scriptCount
         var note = "\(total) 箇所を置き換えました"
