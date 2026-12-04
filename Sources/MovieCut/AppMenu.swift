@@ -571,7 +571,7 @@ struct MenuState: Equatable {
         hasNotes = m.project.allClips.contains { $0.note != nil }
         canExportSubtitles = m.canExportSubtitles
         canGenerateSubtitles = SubtitleGeneration.hasTargets(m.project)
-        hasMissingMedia = !MissingMedia.find(in: m.project).isEmpty
+        hasMissingMedia = m.hasMissingMedia   // 素材構成が変わったときだけ計算するキャッシュ(BC11-02)
         hasUnusedMedia = !UnusedMedia.find(in: m.project).isEmpty
         hasMediaPool = m.project.mediaPool.contains { ClipEditing.isSupportedMedia(path: $0) }
         canMatchFrame = m.selectedClip.flatMap { InsertEditing.sourceTime(of: $0, at: m.currentTime) } != nil

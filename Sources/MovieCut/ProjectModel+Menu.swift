@@ -169,6 +169,15 @@ extension ProjectModel {
         CharacterPartCheck.missingInScript(scriptText, characters: project.characters) { FileManager.default.fileExists(atPath: $0) }
     }
 
+    /// 欠けた素材があるか。メニューの状態計算(再生中は毎 tick 走る)から読むので、
+    /// プロジェクトが変わったとき(`projectRevision` が進んだとき)だけ計算し直す(BC11-02)。
+    var hasMissingMedia: Bool {
+        if let c = missingMediaCache, c.revision == projectRevision { return c.value }
+        let v = !MissingMedia.find(in: project, exists: { [existsMemo] in existsMemo.exists($0) }).isEmpty
+        missingMediaCache = (projectRevision, v)
+        return v
+    }
+
     /// 「台本から音声を作る」: 左の台本欄の文字から作る。空なら案内だけ出す。
     func generateVoicesFromScript() async {
         guard !isLocked else { return }

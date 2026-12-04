@@ -199,6 +199,10 @@ final class ProjectModel: ObservableObject {
     /// メディアインテリジェンス検索(第 1 段)の元になる文字起こしの保存庫(再構築可能なキャッシュ)。
     nonisolated let mediaTranscriptStore = MediaTranscriptStore.standard
     private(set) var projectRevision = 0
+    /// 欠け素材・台本の表情画像の確認で使う、ファイルの存在確認の写し(BC11-02/03)。
+    let existsMemo = ExistsMemo()
+    /// 欠け素材の有無の写しと、それを計算したときの `projectRevision`(BC11-02)。
+    var missingMediaCache: (revision: Int, value: Bool)?
     /// 自動保存(復元の写し)の持ち主の番号と、最後に写したときの版・タイマー。
     let recoverySessionID = UUID().uuidString
     var recoveryWrittenRevision: Int?
