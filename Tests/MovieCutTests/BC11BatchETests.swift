@@ -340,4 +340,13 @@ final class BC11BatchETests: XCTestCase {
         m.effectiveUndoManager.undo()
         XCTAssertEqual(m.project, before)
     }
+
+    // MARK: BC11-30: 設定画面の外部ツール探索は一度だけ・背景で
+
+    func testBC11_30_ToolLookupMatchesLocatorsAndRunsOffMain() async {
+        let direct = ExternalToolLookup(aques: AquesTalkLocator.resolve(), whisperExe: WhisperLocator.resolve(),
+                                        whisperModel: WhisperLocator.resolveModel(), vad: WhisperLocator.resolveVADModel())
+        let bg = await Task.detached { ExternalToolLookup.scan() }.value   // nonisolated: メインの外から呼べる
+        XCTAssertEqual(bg, direct)
+    }
 }

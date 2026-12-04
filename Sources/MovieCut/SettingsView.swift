@@ -38,6 +38,13 @@ struct SettingsContent: View {
         catch { return error.localizedDescription }
     }
 
+    /// 探索は背景で行い、結果だけを持つ。
+    private func refreshTools() {
+        Task { @MainActor in
+            tools = await Task.detached(priority: .userInitiated) { ExternalToolLookup.scan() }.value
+        }
+    }
+
     private func chooseAquesTalk() {
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
@@ -108,6 +115,8 @@ struct SettingsContent: View {
     @State private var whisperModelPath = SecuritySettings.whisperModelPath() ?? ""
     @State private var whisperMessage = ""
     @State private var original: VideoSettingsDraft
+    /// AquesTalk・Whisper の探索結果。画面を開いたときと、パスの設定が変わったときにだけ探索して持つ(body では探索しない)。
+    @State private var tools: ExternalToolLookup?
     private static let customFpsTag = "custom"
 
     init(model: ProjectModel?) {
@@ -300,8 +309,8 @@ struct SettingsContent: View {
             }
             GroupBox(L10n.t("ゆっくり（AquesTalk 系）")) {
                 VStack(alignment: .leading, spacing: MCDesign.Spacing.xs) {
-                    let found = AquesTalkLocator.resolve()
-                    Text(found.map { "使う実行ファイル: \($0.path)" } ?? "AquesTalkPlayer が見つかりません(macOS の「Kyoko」で代用します)。")
+                    let found = tools?.aques
+                    Text(tools == nil ? L10n.t("確認しています…") : (found.map { "使う実行ファイル: \($0.path)" } ?? "AquesTalkPlayer が見つかりません(macOS の「Kyoko」で代用します)。"))
                         .font(MCDesign.Font.caption).textSelection(.enabled)
                     HStack {
                         Button(L10n.t("実行ファイルを選ぶ…")) { chooseAquesTalk() }
@@ -316,9 +325,9 @@ struct SettingsContent: View {
             }
             GroupBox(L10n.t("Whisper（文字起こし）")) {
                 VStack(alignment: .leading, spacing: MCDesign.Spacing.xs) {
-                    let exe = WhisperLocator.resolve()
-                    let mdl = WhisperLocator.resolveModel()
-                    let vad = WhisperLocator.resolveVADModel()
+                    let exe = tools?.whisperExe
+                    let mdl = tools?.whisperModel
+                    let vad = tools?.vad
                     let recommended = WhisperModelCatalog.recommended
                     Text(exe.map { "\(L10n.t("使う実行ファイル")): \($0.path)" } ?? L10n.t("実行ファイル(whisper-cli)が見つかりません。"))
                         .font(MCDesign.Font.caption).textSelection(.enabled)
@@ -366,7 +375,26 @@ struct SettingsContent: View {
         }
         .padding(MCDesign.Spacing.l)
         .frame(width: 560)
+        .task { refreshTools() }
+        .onChange(of: aquesPath) { _, _ in refreshTools() }
+        .onChange(of: whisperPath) { _, _ in refreshTools() }
+        .onChange(of: whisperModelPath) { _, _ in refreshTools() }
         .onChange(of: draft.codec) { _, c in res.codec = c }
         .onChange(of: fpsText) { _, t in if case .success(let v) = FrameRateInput.parse(t) { res.fps = v } }
+    }
+}
+
+
+/// 設定画面に出す、外部ツール(AquesTalk・Whisper)の探索結果。
+struct ExternalToolLookup: Equatable {
+    var aques: URL?
+    var whisperExe: URL?
+    var whisperModel: URL?
+    var vad: URL?
+
+    /// 実行ファイルとモデルを探す(ファイルの確認があるので背景から呼ぶ)。
+    nonisolated static func scan() -> ExternalToolLookup {
+        ExternalToolLookup(aques: AquesTalkLocator.resolve(), whisperExe: WhisperLocator.resolve(),
+                           whisperModel: WhisperLocator.resolveModel(), vad: WhisperLocator.resolveVADModel())
     }
 }
