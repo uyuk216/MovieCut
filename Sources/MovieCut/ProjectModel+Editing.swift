@@ -70,11 +70,22 @@ extension ProjectModel {
         }
         let t = max(0, time ?? currentTime)
         var ids: [String] = []
-        edit("素材の追加") { p in ids = ClipEditing.place(media: media, at: t, preferredTrack: TrackTarget.index(in: p), in: &p); UnusedMedia.register(media.map(\.path), in: &p) }
+        let applied = edit("素材の追加") { p in ids = ClipEditing.place(media: media, at: t, preferredTrack: TrackTarget.index(in: p), in: &p); UnusedMedia.register(media.map(\.path), in: &p) }
+        // 断られたとき(ロック違反など)は ids が代入済みでも置かれていない。成功文言で理由を上書きしない
+        guard applied else { return specialIds + psdIds }
         selectedClipId = ids.last
         statusText = "\(ids.count) 個の素材を追加しました"
         if !ids.isEmpty { autoCreateProxiesIfNeeded(forVideoPaths: media.filter { $0.kind == .video }.map(\.path)) }
         return specialIds + psdIds + ids
+    }
+
+    /// 画面収録でできたファイルをプロジェクトへ入れる。入れられたら nil、入れられなかったら理由(シート内に出す)を返す。
+    func addRecordedMedia(_ url: URL) async -> String? {
+        if isLocked { return "書き出しや処理の最中なので、収録をプロジェクトに追加できませんでした。収録ファイルは \(url.path) に残っています" }
+        let ids = await addMedia(urls: [url])
+        if !ids.isEmpty { return nil }
+        let detail = statusText == Self.lockedNotice ? "(\(Self.lockedNotice))" : ""
+        return "収録をプロジェクトに追加できませんでした\(detail)。収録ファイルは \(url.path) に残っています"
     }
 
     /// タイムラインへのドロップ(Finder・素材ブラウザ共通): 落とした時刻を吸着して、落とした行のレイヤーへ置く。

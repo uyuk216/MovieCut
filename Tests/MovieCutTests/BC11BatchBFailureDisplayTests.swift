@@ -162,4 +162,44 @@ final class BC11BatchBFailureDisplayTests: XCTestCase {
         XCTAssertEqual(m.importDialogueSuggestions([]), 0)
         XCTAssertFalse(ProjectModel.dialogueImportNothingNotice.isEmpty)
     }
+
+    // MARK: BC11-16
+
+    func testRecordedMediaThatCannotBeAddedReturnsReason() async {
+        let m = ProjectModel(project: Project.new())
+        let url = tmp("rec.mov")
+        m.isExporting = true
+        let r1 = await m.addRecordedMedia(url)
+        XCTAssertNotNil(r1)
+        XCTAssertTrue(r1?.contains(url.path) == true)
+        m.isExporting = false
+        // 対応しない拡張子 = 0 件
+        let r2 = await m.addRecordedMedia(tmp("rec.unsupportedext"))
+        XCTAssertNotNil(r2)
+        XCTAssertTrue(m.project.allClips.isEmpty)
+    }
+
+    func testAddMediaRefusedByLockedCompoundReturnsNothing() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("bc11b-img-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let img = dir.appendingPathComponent("a.png")
+        try Data([0x89, 0x50, 0x4E, 0x47]).write(to: img)
+        var p = Project.new()
+        var a = Clip(); a.id = "a"; a.type = .image; a.src = "/x/a.png"; a.start = 0; a.duration = 2
+        var b = a; b.id = "b"; b.start = 1
+        p.tracks[0].clips = [a]; p.tracks[1].clips = [b]
+        let m = ProjectModel(project: p)
+        m.notices = OneTimeNotices()
+        m.selectedClipIDs = ["a", "b"]; m.selectedClipId = "a"
+        XCTAssertTrue(m.groupSelectedCompound())
+        let cid = try XCTUnwrap(m.selectedClipId)
+        XCTAssertTrue(m.edit("ロック") { p in p.tracks[p.tracks.firstIndex { $0.clips.contains { $0.id == cid } }!].locked = true })
+        XCTAssertTrue(m.enterCompound(cid))
+        let before = m.project
+        let reason = await m.addRecordedMedia(img)
+        XCTAssertNotNil(reason)
+        XCTAssertEqual(m.project, before)
+        XCTAssertEqual(m.statusText, ProjectModel.lockedNotice)
+    }
 }

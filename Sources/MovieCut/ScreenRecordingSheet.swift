@@ -9,6 +9,7 @@ struct ScreenRecordingSheet: View {
     @ObservedObject var model: ProjectModel
     @StateObject private var controller = ScreenRecordingController()
     @State private var addedToProject = false
+    @State private var addFailure: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -34,9 +35,14 @@ struct ScreenRecordingSheet: View {
             }
 
             if controller.phase == .finished, let url = controller.finishedURL {
-                Label(addedToProject ? "収録をプロジェクトに追加しました: \(url.lastPathComponent)" : "収録しました: \(url.lastPathComponent)",
-                      systemImage: "checkmark.circle")
-                    .font(.callout)
+                if let addFailure {
+                    Label(addFailure, systemImage: "exclamationmark.triangle")
+                        .font(.callout).foregroundStyle(.red)
+                } else {
+                    Label(addedToProject ? "収録をプロジェクトに追加しました: \(url.lastPathComponent)" : "収録しました: \(url.lastPathComponent)",
+                          systemImage: "checkmark.circle")
+                        .font(.callout)
+                }
             }
 
             HStack {
@@ -77,8 +83,9 @@ struct ScreenRecordingSheet: View {
         .onChange(of: controller.finishedURL) { _, url in
             guard let url else { return }
             Task { @MainActor in
-                _ = await model.addMedia(urls: [url])
-                addedToProject = true
+                addedToProject = false
+                addFailure = await model.addRecordedMedia(url)
+                addedToProject = addFailure == nil
             }
         }
         .onDisappear {
