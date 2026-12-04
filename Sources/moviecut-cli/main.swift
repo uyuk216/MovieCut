@@ -5,8 +5,14 @@ import AVFoundation
 import UniformTypeIdentifiers
 import CoreText
 
+/// fail() が exit する前に走らせる後始末(音声エンジンなど外部プロセスを止める)。defer は exit(1) では走らない。
+nonisolated(unsafe) var exitCleanups: [() -> Void] = []
+
 func fail(_ msg: String) -> Never {
     FileHandle.standardError.write(Data((msg + "\n").utf8))
+    let cleanups = exitCleanups
+    exitCleanups = []
+    for c in cleanups { c() }
     exit(1)
 }
 
@@ -607,6 +613,7 @@ case "speak":
             guard let id = Int(sp) else { fail("--voicevox は話者IDの数字") }
             let engine = VoicevoxEngine()
             defer { engine.shutdown() }
+            exitCleanups.append { engine.shutdown() }
             guard await engine.ensureRunning(baseURL: proj.voicevoxUrl) else { fail("VOICEVOX に接続できません(\(DependencyStatus.voicevoxURL))") }
             let t1 = Date()
             url = try await VoicevoxClient(baseURL: proj.voicevoxUrl).synthesize(text: text, speaker: id, speed: optValue("--speed").flatMap(Double.init), pitch: optValue("--pitch").flatMap(Double.init), intonation: optValue("--intonation").flatMap(Double.init), prePhonemeLength: optValue("--pre").flatMap(Double.init), postPhonemeLength: optValue("--post").flatMap(Double.init), pauseLengthScale: optValue("--pause").flatMap(Double.init))
@@ -630,6 +637,7 @@ case "speakers":
     let proj = Project.new()
     let engine = VoicevoxEngine()
     defer { engine.shutdown() }
+    exitCleanups.append { engine.shutdown() }
     guard await engine.ensureRunning(baseURL: proj.voicevoxUrl) else { fail("VOICEVOX に接続できません(\(DependencyStatus.voicevoxURL))") }
     do {
         for sp in try await VoicevoxClient(baseURL: proj.voicevoxUrl).speakers() {
@@ -671,6 +679,7 @@ case "script" where args.count >= 2:
             : rawScript.components(separatedBy: "\n")
         let provider = RealVoiceProvider(project: p)
         defer { provider.engine.shutdown() }
+        exitCleanups.append { provider.engine.shutdown() }
         try await ScriptTimeline.add(lines: lines, to: &p, voice: provider, directory: FileManager.default.temporaryDirectory, selectedCharId: selectedCharId)
         try p.save(to: URL(fileURLWithPath: outPath))
         print("engines used: \(provider.enginesUsed.sorted().joined(separator: ", ")); fallback: \(provider.usingFallback)")
@@ -995,6 +1004,7 @@ case "smoke":
         if let c = codec, !["h264", "hevc"].contains(c) { fail("--codec は h264 か hevc") }
         let real = RealVoiceProvider(project: Project.new())
         defer { real.engine.shutdown() }
+        exitCleanups.append { real.engine.shutdown() }
         let useTone = args.contains("--tone")
         let voice: VoiceProvider = useTone ? ToneVoiceProvider() : real
         var p = try await ScriptTimeline.smokeProject(size: size.map { (width: $0.0, height: $0.1) }, codec: codec, blur: args.contains("--blur"), voice: voice, directory: dir)
