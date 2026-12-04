@@ -539,6 +539,10 @@ final class ProjectModel: ObservableObject {
     var dockOverride: DockProgressController?
     /// 書き出しキューの差し替え(テスト用。通常は `AppServices.exportQueue`)。
     var exportQueueOverride: ExportQueueController?
+    /// PSD 取り込みの「レイヤー分け/統合」を聞くシートの差し替え(テスト用。nil なら NSAlert)。
+    /// PSD の画像キャッシュ置き場の差し替え(テスト用。nil なら既定の場所)。
+    var psdCacheRootOverride: URL?
+    var psdModeOverride: ((URL, PSDDocument) -> PSDImportMode?)?
     let keyRouter = KeyRouter()
 
     private var exportTask: Task<Void, Error>?
@@ -840,6 +844,7 @@ final class ProjectModel: ObservableObject {
 
     /// 設定シートの「適用」。1 回の Undo にまとめる。
     func applySettings(_ d: VideoSettingsDraft, original: VideoSettingsDraft) {
+        let sizeBefore = (project.width, project.height)
         edit("動画設定", enforcesLock: false) { p in
             let w = max(16, d.width), h = max(16, d.height)
             if w != p.width || h != p.height, OutputPlan.hevcSupports(width: w, height: h) {
@@ -853,7 +858,8 @@ final class ProjectModel: ObservableObject {
             p.voicevoxUrl = d.voicevoxUrl
             p.aquestalkCommand = d.aquestalkCommand
         }
-        if d.width != original.width || d.height != original.height { rememberCustomResolution(width: d.width, height: d.height) }
+        // 「最近使った大きさ」には、実際に project へ反映された大きさだけを残す(HEVC 非対応で捨てられた入力値や、変化なしは残さない)
+        if (project.width, project.height) != sizeBefore { rememberCustomResolution(width: project.width, height: project.height) }
         if !FrameRate.same(d.fps, original.fps) { rememberCustomFps(d.fps) }
     }
 
