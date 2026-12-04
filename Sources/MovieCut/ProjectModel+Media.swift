@@ -109,7 +109,18 @@ extension ProjectModel {
     }
 
     /// パッケージの計画づくり(素材ごとの属性読み)とコピーを行う。重いので背景から呼ぶ(メインアクターに依存しない)。
+    /// テスト用: `buildPackage` が実行されたスレッド(メインか)を記録する仕掛け。本番では nil。
+    nonisolated(unsafe) static var packageThreadProbe: (@Sendable (Bool) -> Void)?
+
+    /// `buildPackage` を背景で実行する本番の入口(`saveAsPackage` が使う)。
+    nonisolated static func buildPackageInBackground(_ saved: Project, folder: URL, name: String, projectDir: URL?, legacyProxyDirectory legacy: URL) async -> Result<MediaPackage.Plan, Error> {
+        await Task.detached(priority: .userInitiated) { () -> Result<MediaPackage.Plan, Error> in
+            Result { try Self.buildPackage(saved, folder: folder, name: name, projectDir: projectDir, legacyProxyDirectory: legacy) }
+        }.value
+    }
+
     nonisolated static func buildPackage(_ saved: Project, folder: URL, name: String, projectDir: URL?, legacyProxyDirectory legacy: URL) throws -> MediaPackage.Plan {
+        packageThreadProbe?(Thread.isMainThread)
         let fm = FileManager.default
         let plan = MediaPackage.plan(saved, size: { p in
             (try? fm.attributesOfItem(atPath: p)[.size] as? NSNumber)?.int64Value
@@ -147,9 +158,7 @@ extension ProjectModel {
             self.busyMessage = "パッケージを作っています…"
             Task { @MainActor [weak self] in
                 // 属性読み(plan)とコピー一式(write)は重いので、メインアクターの外で実行する
-                let result = await Task.detached(priority: .userInitiated) { () -> Result<MediaPackage.Plan, Error> in
-                    Result { try Self.buildPackage(saved, folder: folder, name: name, projectDir: curFolder, legacyProxyDirectory: legacy) }
-                }.value
+                let result = await Self.buildPackageInBackground(saved, folder: folder, name: name, projectDir: curFolder, legacyProxyDirectory: legacy)
                 guard let self else { return }
                 self.busyMessage = nil
                 switch result {
