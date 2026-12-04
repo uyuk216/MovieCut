@@ -280,6 +280,7 @@ case "rig-frame" where args.count >= 2:
             let cache = RigFrameCache(); cache.frameLimit = 2
             let cols = 8, cell = 240
             let n = rig.slots[si].parts.count
+            guard n > 0 else { fail("--sheet \(sheetSlot): このスロットにはパーツがありません") }
             let rows = (n + cols - 1) / cols
             let ctx = CGContext(data: nil, width: cols * cell, height: rows * cell, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)!
             ctx.setFillColor(CGColor(red: 0.92, green: 0.92, blue: 0.92, alpha: 1)); ctx.fill(CGRect(x: 0, y: 0, width: cols * cell, height: rows * cell))
