@@ -90,6 +90,9 @@ extension ProjectModel {
                     if let l = ClipEditing.locate(id, in: p) { p.tracks[l.track].clips[l.index] = c }
                 }
                 _ = applyVoiceRipple(&p, changed: Set(voiceIds))
+                // project 側の台本も一緒に書く(Undo 1回で project = クリップ＋台本が元に戻る)。
+                // ただしモデルの scriptText(表示・保存の本体)は Undo で戻らない。台本を Undo 対象に含めるかは設計判断のため未対応。
+                p.scriptText = newScript
             }
             // 複合クリップのロック等で断られたら、台本も変えず成功表示も出さない(理由の表示は edit が出している)。
             guard ok else { return 0 }
