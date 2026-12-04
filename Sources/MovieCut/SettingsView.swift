@@ -40,8 +40,11 @@ struct SettingsContent: View {
 
     /// 探索は背景で行い、結果だけを持つ。
     private func refreshTools() {
+        let g = toolsGate.next()
         Task { @MainActor in
-            tools = await Task.detached(priority: .userInitiated) { ExternalToolLookup.scan() }.value
+            let found = await Task.detached(priority: .userInitiated) { ExternalToolLookup.scan() }.value
+            guard toolsGate.isCurrent(g) else { return }
+            tools = found
         }
     }
 
@@ -117,6 +120,7 @@ struct SettingsContent: View {
     @State private var original: VideoSettingsDraft
     /// AquesTalk・Whisper の探索結果。画面を開いたときと、パスの設定が変わったときにだけ探索して持つ(body では探索しない)。
     @State private var tools: ExternalToolLookup?
+    @State private var toolsGate = LibraryReloadGate()
     private static let customFpsTag = "custom"
 
     init(model: ProjectModel?) {
@@ -329,17 +333,17 @@ struct SettingsContent: View {
                     let mdl = tools?.whisperModel
                     let vad = tools?.vad
                     let recommended = WhisperModelCatalog.recommended
-                    Text(exe.map { "\(L10n.t("使う実行ファイル")): \($0.path)" } ?? L10n.t("実行ファイル(whisper-cli)が見つかりません。"))
+                    Text(tools == nil ? L10n.t("確認しています…") : (exe.map { "\(L10n.t("使う実行ファイル")): \($0.path)" } ?? L10n.t("実行ファイル(whisper-cli)が見つかりません。")))
                         .font(MCDesign.Font.caption).textSelection(.enabled)
-                    Text(mdl.map { "\(L10n.t("使うモデル")): \($0.path)" } ?? L10n.t("モデルが未配置です。"))
+                    Text(tools == nil ? L10n.t("確認しています…") : (mdl.map { "\(L10n.t("使うモデル")): \($0.path)" } ?? L10n.t("モデルが未配置です。")))
                         .font(MCDesign.Font.caption).textSelection(.enabled)
-                    if mdl?.lastPathComponent != recommended.fileName {
+                    if tools != nil, mdl?.lastPathComponent != recommended.fileName {
                         Text(L10n.t("精度を上げるには large-v3（約3.1GB）がおすすめです"))
                             .font(MCDesign.Font.caption).foregroundStyle(MCDesign.Color.textSecondary)
                         Button(L10n.t("large-v3 をダウンロード…")) { NSWorkspace.shared.open(recommended.downloadURL) }
                     }
-                    Text(vad.map { "\(L10n.t("VAD(無音の区間を先に除く)")): \($0.lastPathComponent)" }
-                         ?? L10n.t("VAD モデルは未配置です(ggml-silero-v5.1.2.bin を置くと自動で使います)。"))
+                    Text(tools == nil ? L10n.t("確認しています…") : (vad.map { "\(L10n.t("VAD(無音の区間を先に除く)")): \($0.lastPathComponent)" }
+                         ?? L10n.t("VAD モデルは未配置です(ggml-silero-v5.1.2.bin を置くと自動で使います)。")))
                         .font(MCDesign.Font.caption).foregroundStyle(MCDesign.Color.textSecondary).textSelection(.enabled)
                     HStack {
                         Button(L10n.t("実行ファイルを選ぶ…")) { chooseWhisperExecutable() }
@@ -376,6 +380,7 @@ struct SettingsContent: View {
         .padding(MCDesign.Spacing.l)
         .frame(width: 560)
         .task { refreshTools() }
+        .onReceive(NotificationCenter.default.publisher(for: SettingsWindowController.didReshowNotification)) { _ in refreshTools() }
         .onChange(of: aquesPath) { _, _ in refreshTools() }
         .onChange(of: whisperPath) { _, _ in refreshTools() }
         .onChange(of: whisperModelPath) { _, _ in refreshTools() }
