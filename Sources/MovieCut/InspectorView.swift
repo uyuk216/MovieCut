@@ -211,6 +211,8 @@ struct NumField: View {
     let onStep: (Double) -> Void
 
     @State private var text = ""
+    /// 最後に表示した(丸めた)文字列。これと同じ間は、ユーザーが入力していないものとして確定しない。
+    @State private var shown = ""
     @FocusState private var focused: Bool
 
     static func format(_ v: Double, decimals: Int) -> String {
@@ -219,15 +221,33 @@ struct NumField: View {
         return s == "-0" ? "0" : s
     }
 
-    private func commit() {
+    /// 入力文字列の確定の判定(テスト可能な形に切り出し)。
+    /// 表示のために丸めた文字列のまま(触っていない)なら何もしない:
+    /// フォーカスを外しただけで、丸めた値をモデルへ書き戻さない・Return 後のフォーカス解除で二重に確定しない(BC11-14)。
+    enum CommitResolution: Equatable {
+        case unchanged
+        case invalid
+        case value(Double)
+    }
+
+    static func resolveCommit(text: String, shown: String, clamp: (Double) -> Double) -> CommitResolution {
         let t = text.trimmingCharacters(in: .whitespaces)
-        if let v = Double(t), v.isFinite {
-            // 受け渡すのは範囲に収めた値だけ(巨大値・NaN が変換先で落ちないように)
-            onCommit(clamp(v))
-            text = Self.format(clamp(v), decimals: decimals)
-        } else {
+        if t == shown { return .unchanged }
+        if let v = Double(t), v.isFinite { return .value(clamp(v)) }   // 受け渡すのは範囲に収めた値だけ(巨大値・NaN が変換先で落ちないように)
+        return .invalid
+    }
+
+    private func commit() {
+        switch Self.resolveCommit(text: text, shown: shown, clamp: clamp) {
+        case .unchanged:
+            return
+        case .invalid:
             text = Self.format(value, decimals: decimals)
+        case .value(let v):
+            onCommit(v)
+            text = Self.format(v, decimals: decimals)
         }
+        shown = text
     }
 
     var body: some View {
@@ -241,8 +261,8 @@ struct NumField: View {
                 .onChange(of: focused) { _, now in if !now { commit() } }
             PressHoldStepper(onIncrement: { onStep(value + step) }, onDecrement: { onStep(value - step) })
         }
-        .onAppear { text = Self.format(value, decimals: decimals) }
-        .onChange(of: value) { _, v in if !focused { text = Self.format(v, decimals: decimals) } }
+        .onAppear { text = Self.format(value, decimals: decimals); shown = text }
+        .onChange(of: value) { _, v in if !focused { text = Self.format(v, decimals: decimals); shown = text } }
     }
 }
 
