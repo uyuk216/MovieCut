@@ -124,4 +124,42 @@ final class BC11BatchBFailureDisplayTests: XCTestCase {
         XCTAssertEqual(m.statusText, "対象への追従を付けました")
         XCTAssertNotNil(m.clip("f")?.tracking)
     }
+
+    // MARK: BC11-32
+
+    func testRoughCutApplyFailureGivesReasonAndKeepsProject() {
+        let plan = RoughCutPlan(segments: [], summary: nil, droppedCount: 0)
+        let m = ProjectModel(project: Project.new())
+        m.compoundPath = ["x"]
+        XCTAssertNotNil(m.roughCutApplyBlockReason)
+        XCTAssertNil(m.applyAIRoughCut(plan))
+        XCTAssertTrue(m.roughCutApplyFailureReason.contains("複合クリップ"))
+        m.compoundPath = []
+        m.isExporting = true
+        XCTAssertNil(m.applyAIRoughCut(plan))
+        XCTAssertNotNil(m.roughCutApplyBlockReason)
+        m.isExporting = false
+        XCTAssertNil(m.roughCutApplyBlockReason)
+        XCTAssertEqual(m.roughCutApplyFailureReason, "ラフカットを作成できませんでした")
+    }
+
+    // MARK: BC11-34
+
+    func testSubclipBatchZeroResultRecordsReason() async {
+        let m = ProjectModel(project: Project.new())
+        let n = await m.createSubclips(from: "nosuch.mov 0:05-0:12")
+        XCTAssertEqual(n, 0)
+        XCTAssertFalse((m.lastSubclipFailure ?? "").isEmpty)
+        let n2 = await m.createSubclips(from: "")
+        XCTAssertEqual(n2, 0)
+        XCTAssertEqual(m.lastSubclipFailure, "範囲の指定がありません")
+    }
+
+    // MARK: BC11-38
+
+    func testDialogueImportOfNothingReturnsZeroAndHasNotice() {
+        let m = ProjectModel(project: Project.new())
+        XCTAssertEqual(m.importDialogueSuggestions([]), 0)
+        XCTAssertFalse(ProjectModel.dialogueImportNothingNotice.isEmpty)
+    }
 }

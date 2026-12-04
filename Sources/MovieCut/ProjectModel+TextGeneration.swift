@@ -62,6 +62,8 @@ extension ProjectModel {
 
     func cancelTextGeneration() { textGenCancel?() }
 
+    static let dialogueImportNothingNotice = "取り込める行がありませんでした(選んだ案が空か、台本欄にすでにある行です)"
+
     /// 選んだセリフ案を台本欄へ取り込む(Undo 1 回)。取り込んだ行数を返す。
     @discardableResult
     func importDialogueSuggestions(_ suggestions: [DialogueSuggestion]) -> Int {
