@@ -44,6 +44,12 @@ final class BC11ThumbnailBackgroundTests: XCTestCase {
     }
 }
 
+private final class RenderFlags: @unchecked Sendable {
+    private let lock = NSLock(); private var v: [Bool] = []
+    func add(_ b: Bool) { lock.lock(); v.append(b); lock.unlock() }
+    var values: [Bool] { lock.lock(); defer { lock.unlock() }; return v }
+}
+
 /// BC11-07: サムネイルメーカーのプレビュー・書き出しも背景で実行する。
 @MainActor
 final class BC11ThumbnailMakerBackgroundTests: XCTestCase {
@@ -70,12 +76,20 @@ final class BC11ThumbnailMakerBackgroundTests: XCTestCase {
 
     func testBackgroundPreviewRendersOffMain() async {
         let m = makeModel()
+        let box = RenderFlags()
+        ProjectModel.renderThreadProbe = { box.add($0) }
+        defer { ProjectModel.renderThreadProbe = nil }
         let img = await m.thumbnailMakerPreviewInBackground()
         XCTAssertNotNil(img)
-        let onMain = await Task.detached {
-            Thread.isMainThread
-        }.value
-        XCTAssertFalse(onMain)
+        XCTAssertEqual(box.values.count, 1)
+        XCTAssertFalse(box.values.contains(true), "プレビュー描画がメインスレッドで走っている")
+    }
+
+    func testPreviewInputChangesWithBackground() {
+        let m = makeModel()
+        let a = m.thumbnailMakerPreviewInput
+        m.project.bg = m.project.bg == "#123456" ? "#654321" : "#123456"
+        XCTAssertNotEqual(a, m.thumbnailMakerPreviewInput)
     }
 
     func testBackgroundExportWritesAndClosesSheet() async throws {

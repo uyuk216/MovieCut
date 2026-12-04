@@ -58,15 +58,21 @@ extension ProjectModel {
         var spec: ThumbnailSpec
         var width: Int
         var height: Int
+        /// 描画が実際に使う背景色(`project.bg`)。
+        var bg: String
     }
 
     var thumbnailMakerPreviewInput: ThumbnailMakerPreviewInput? {
         guard let s = thumbnailMaker else { return nil }
-        return ThumbnailMakerPreviewInput(time: clampedThumbnailTime(s.time), spec: s.spec, width: project.width, height: project.height)
+        return ThumbnailMakerPreviewInput(time: clampedThumbnailTime(s.time), spec: s.spec, width: project.width, height: project.height, bg: project.bg)
     }
+
+    /// テスト用: 描画関数が実行されたスレッド(メインか)を記録する仕掛け。本番では nil。
+    nonisolated(unsafe) static var renderThreadProbe: (@Sendable (Bool) -> Void)?
 
     /// プレビューを 1 枚描く(出力と同じ処理)。重いので背景から呼ぶ(メインアクターに依存しない)。
     nonisolated static func renderThumbnailMakerPreview(project: Project, time: Double, spec: ThumbnailSpec, pluginEffectProviders: [any VideoEffectProviding]) -> CGImage? {
+        renderThreadProbe?(Thread.isMainThread)
         guard project.width > 0, project.height > 0,
               let frame = Renderer(project: project, assets: RenderAssets(), pluginEffectProviders: pluginEffectProviders).renderImage(t: time) else { return nil }
         return ThumbnailMaker.make(frame: frame, spec: spec, background: parseHexColor(project.bg))
