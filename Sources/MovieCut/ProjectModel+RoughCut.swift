@@ -68,7 +68,7 @@ extension ProjectModel {
     /// 作れたらシーンを開いて中を見せ、シーン名を返す。
     @discardableResult
     func applyAIRoughCut(_ plan: RoughCutPlan) -> String? {
-        guard !isLocked, editingSceneId == nil, compoundPath.isEmpty else { return nil }
+        guard roughCutApplyBlockReason == nil else { return nil }
         let name = roughCutSceneName()
         var madeId: String?
         let ok = edit("AIラフカットを作成", enforcesLock: false) { p in
@@ -83,6 +83,19 @@ extension ProjectModel {
         statusText = note
         _ = enterScene(madeId)
         return name
+    }
+
+    /// いまラフカットを適用できない理由(適用できるなら nil)。シートが失敗をシート内に出すのに使う。
+    var roughCutApplyBlockReason: String? {
+        if isLocked { return "書き出しや処理の最中なので、ラフカットを適用できません。終わってからもう一度お試しください" }
+        if editingSceneId != nil { return "シートの編集中は、ラフカットをシーンとして適用できません。シートを出てからお試しください" }
+        if !compoundPath.isEmpty { return "複合クリップの中では、ラフカットをシーンとして適用できません。複合クリップを出てからお試しください" }
+        return nil
+    }
+
+    /// 適用に失敗した理由(シート表示用)。
+    var roughCutApplyFailureReason: String {
+        roughCutApplyBlockReason ?? "ラフカットを作成できませんでした"
     }
 
     /// 「AIラフカット」「AIラフカット 2」…のうち、まだ使われていない最初の名前。

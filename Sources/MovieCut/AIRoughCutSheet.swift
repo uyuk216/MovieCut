@@ -14,6 +14,7 @@ struct AIRoughCutSheet: View {
     @State private var sources: [RoughCutSourceClip] = []
     @State private var plan: RoughCutPlan?
     @State private var generating = false
+    @State private var applyError: String?
 
     private var configured: Bool { model.roughCutConfigured }
     private var canGenerate: Bool {
@@ -72,6 +73,10 @@ struct AIRoughCutSheet: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, minHeight: 120, alignment: .topLeading)
             }
+            if let applyError {
+                Text(L10n.t(applyError)).font(MCDesign.Font.subheadline).foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             HStack {
                 Spacer()
                 Button(L10n.t("キャンセル")) { dismiss() }.keyboardShortcut(.cancelAction)
@@ -117,6 +122,7 @@ struct AIRoughCutSheet: View {
 
     private func generate() async {
         generating = true
+        applyError = nil
         defer { generating = false }
         plan = await model.generateAIRoughCut(instruction: instruction,
                                               targetDuration: useTarget ? Double(targetSeconds) : nil,
@@ -125,7 +131,12 @@ struct AIRoughCutSheet: View {
 
     private func apply() {
         guard let plan else { return }
-        _ = model.applyAIRoughCut(plan)
+        // 失敗(ロック中・シーン編集中・複合の中など)ではシートを閉じない。作ったプランを残し、理由をシート内に出す
+        guard model.applyAIRoughCut(plan) != nil else {
+            applyError = model.roughCutApplyFailureReason
+            return
+        }
+        applyError = nil
         model.showAIRoughCutSheet = false
         dismiss()
     }
