@@ -1,4 +1,5 @@
 import XCTest
+import AppKit
 import MovieCutCore
 @testable import MovieCut
 
@@ -56,4 +57,35 @@ final class BC11MissingMediaCacheTests: XCTestCase {
         XCTAssertEqual(calls, 2)
     }
 
+    /// 外部変更(Finder でファイルを戻す等)は、アプリが前面に戻ったときに読み直される。
+    func testActivationDiscardsExistenceCaches() async {
+        let m = makeModel(srcs: ["/nonexistent/a.png"])
+        var present = false
+        var calls = 0
+        m.existsMemo.probe = { _ in calls += 1; return present }
+        XCTAssertTrue(m.hasMissingMedia)
+        XCTAssertTrue(m.hasMissingMedia)
+        XCTAssertEqual(calls, 1)
+        present = true   // 編集なしでファイルが現れた
+        XCTAssertTrue(m.hasMissingMedia, "前面復帰までは古いまま")
+        NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: nil)
+        for _ in 0..<50 where m.missingMediaCache != nil { try? await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertFalse(m.hasMissingMedia, "前面復帰後は再計算される")
+        XCTAssertEqual(calls, 2)
+    }
+
+    func testActivationRecomputesScriptMissingExpressions() async {
+        let m = makeModel(srcs: [])
+        m.scriptText = "キャラ1: こんにちは"
+        var calls = 0
+        m.existsMemo.probe = { _ in calls += 1; return false }
+        _ = m.scriptMissingExpressions
+        let first = calls
+        _ = m.scriptMissingExpressions
+        XCTAssertEqual(calls, first, "キャッシュが効いている")
+        m.invalidateExistenceCaches()
+        XCTAssertNil(m.scriptMissingCache)
+        _ = m.scriptMissingExpressions
+        XCTAssertEqual(calls, first * 2, "破棄後は存在確認から再計算される")
+    }
 }

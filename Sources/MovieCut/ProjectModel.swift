@@ -480,6 +480,8 @@ final class ProjectModel: ObservableObject {
     let assets = RenderAssets()
     /// プレビュー画質の設定変更の購読(deinit で外す)。
     private var previewTierObserver: NSObjectProtocol?
+    /// アプリが前面に戻ったときに、ファイルの存在の写しを捨てる購読(BC11-02/03。deinit で外す)。
+    private var activationObserver: NSObjectProtocol?
     /// 立ち絵パーツの先読み(`ProjectModel+Prewarm`): 先読み済みの指紋と、主スレッドでの予約の有無
     var prewarmSignature: Int?
     var prewarmScheduled = false
@@ -571,10 +573,15 @@ final class ProjectModel: ObservableObject {
         previewTierObserver = NotificationCenter.default.addObserver(forName: PreviewTierStore.didChange, object: nil, queue: .main) { _ in
             tierAssets?.setPreviewVideoScale(PreviewTierStore.effectiveTier().resolutionScale)
         }
+        // Finder でファイルを戻した・外付けドライブをつないだ等の外部変更は、前面に戻ったときに読み直す(BC11-11 と同じ扱い)
+        activationObserver = NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { model?.invalidateExistenceCaches() }
+        }
     }
 
     deinit {
         if let previewTierObserver { NotificationCenter.default.removeObserver(previewTierObserver) }
+        if let activationObserver { NotificationCenter.default.removeObserver(activationObserver) }
     }
 
     var documentName: String {

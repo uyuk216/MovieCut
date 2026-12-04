@@ -164,6 +164,15 @@ extension ProjectModel {
         pps = TimelineLayout.clampPps(pps * factor)
     }
 
+    /// ファイルの存在に依る写し(欠け素材・台本の表情画像・存在確認の短期記憶)を捨てる。
+    /// 外部での変更(ファイルを戻す・ドライブの接続・画像の追加)は編集を伴わないので、アプリが前面に戻ったときに呼ぶ(BC11-02/03)。
+    /// メニュー状態の作り直しは次回に委ねる。
+    func invalidateExistenceCaches() {
+        existsMemo.removeAll()
+        missingMediaCache = nil
+        scriptMissingCache = nil
+    }
+
     /// 台本で使われている表情タグのうち、表情の画像が無いもの(「キャラ名: 表情名」)。台本欄の下に赤く出す。
     /// 画面の再評価のたびにファイルを確認しないよう、台本かプロジェクトが変わったときだけ計算し直す(BC11-03)。
     var scriptMissingExpressions: [String] {
