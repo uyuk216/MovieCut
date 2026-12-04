@@ -44,17 +44,24 @@ extension ProjectModel {
         }
         let startRect = trackingStartRect(for: c)
         runTracking(source: source, watching: [source, c], start: c.start, duration: c.duration, startRect: startRect) { [weak self] track in
-            guard let self else { return }
-            _ = self.edit(Self.objectTrackingUndoName) { p in
-                guard let loc = ClipEditing.locate(id, in: p) else { return }
-                _ = ObjectTracking.apply(track: track, to: &p.tracks[loc.track].clips[loc.index])
-            }
-            if let lostAt = track.lostAt {
-                self.statusText = String(format: L10n.t("対象への追従を付けました（%.1f 秒で対象を見失ったため、そこまでで打ち切りました）"), lostAt)
-            } else {
-                self.statusText = "対象への追従を付けました"
-            }
+            self?.applyObjectTrack(track, toClip: id)
         }
+    }
+
+    /// 追跡結果をクリップへ付ける。編集が通ったときだけ成功文言を出す(ロック違反などで断られたら edit が理由を出す)。
+    @discardableResult
+    func applyObjectTrack(_ track: ObjectTrack, toClip id: String) -> Bool {
+        let applied = edit(Self.objectTrackingUndoName) { p in
+            guard let loc = ClipEditing.locate(id, in: p) else { return }
+            _ = ObjectTracking.apply(track: track, to: &p.tracks[loc.track].clips[loc.index])
+        }
+        guard applied else { return false }
+        if let lostAt = track.lostAt {
+            statusText = String(format: L10n.t("対象への追従を付けました（%.1f 秒で対象を見失ったため、そこまでで打ち切りました）"), lostAt)
+        } else {
+            statusText = "対象への追従を付けました"
+        }
+        return true
     }
 
     /// 選んだ映像・画像クリップの対象を追い、ぼかし範囲クリップを新規に作って追従させる。
@@ -69,7 +76,7 @@ extension ProjectModel {
             let tmpl = ClipEditing.makeBlurClip(at: source.start, project: self.project)
             blur.strength = tmpl.strength; blur.shape = tmpl.shape
             let newId = blur.id
-            _ = self.edit("ぼかし範囲の追従を追加") { p in ClipEditing.appendToTopLayer(blur, in: &p) }
+            guard self.edit("ぼかし範囲の追従を追加", { p in ClipEditing.appendToTopLayer(blur, in: &p) }) else { return }
             self.selectedClipId = newId
             if let lostAt = track.lostAt {
                 self.statusText = String(format: L10n.t("ぼかし範囲の追従を付けました（%.1f 秒で対象を見失ったため、そこまでで打ち切りました）"), lostAt)

@@ -90,4 +90,38 @@ final class BC11BatchBFailureDisplayTests: XCTestCase {
         XCTAssertEqual(m.statusText, ProjectModel.lockedNotice)
         XCTAssertNil(m.selectedClipId)
     }
+
+    // MARK: BC11-26
+
+    private func trackingModel(locked: Bool) -> ProjectModel {
+        var p = Project.new()
+        var c = Clip(); c.id = "f"; c.type = .image; c.src = "/x/f.png"; c.start = 0; c.duration = 2
+        c.locked = locked ? true : nil
+        p.tracks[0].clips = [c]
+        let m = ProjectModel(project: p)
+        m.notices = OneTimeNotices()
+        return m
+    }
+
+    private func sampleTrack() -> ObjectTrack {
+        let r = TrackRect(x: 0.4, y: 0.4, w: 0.2, h: 0.2)
+        let r2 = TrackRect(x: 0.5, y: 0.5, w: 0.2, h: 0.2)
+        return ObjectTrack(sourceClipId: "s", startRect: r, samples: [TrackSample(t: 0, rect: r), TrackSample(t: 1, rect: r2), TrackSample(t: 2, rect: r2)])
+    }
+
+    func testObjectTrackRefusedByClipLockDoesNotReportSuccess() {
+        let m = trackingModel(locked: true)
+        m.statusText = ""
+        let before = m.project
+        XCTAssertFalse(m.applyObjectTrack(sampleTrack(), toClip: "f"))
+        XCTAssertEqual(m.project, before)
+        XCTAssertEqual(m.statusText, ProjectModel.lockedNotice)
+    }
+
+    func testObjectTrackAppliesAndReportsSuccess() {
+        let m = trackingModel(locked: false)
+        XCTAssertTrue(m.applyObjectTrack(sampleTrack(), toClip: "f"))
+        XCTAssertEqual(m.statusText, "対象への追従を付けました")
+        XCTAssertNotNil(m.clip("f")?.tracking)
+    }
 }
