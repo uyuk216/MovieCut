@@ -64,6 +64,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         MainActor.assumeIsolated { WindowFrameKeeper.saveAll() }
         PlaybackTempFiles.removeCurrent()
+        ProjectModel.waitForPendingRecoveryRemovals()
         if HangWatch.enabled { HangWatch.shared.printSummary() }
         DebugHooks.logQuit(engineStartedByUs: AppServices.engine.startedByUs)
         AppServices.engine.shutdown()
