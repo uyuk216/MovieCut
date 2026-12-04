@@ -203,6 +203,8 @@ final class ProjectModel: ObservableObject {
     let existsMemo = ExistsMemo()
     /// 欠け素材の有無の写しと、それを計算したときの `projectRevision`(BC11-02)。
     var missingMediaCache: (revision: Int, value: Bool)?
+    /// 台本の表情画像が無い行の写しと、計算したときの版(BC11-03)。
+    var scriptMissingCache: (project: Int, script: Int, value: [String])?
     /// 自動保存(復元の写し)の持ち主の番号と、最後に写したときの版・タイマー。
     let recoverySessionID = UUID().uuidString
     var recoveryWrittenRevision: Int?

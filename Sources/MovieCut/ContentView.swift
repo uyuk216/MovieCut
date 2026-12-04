@@ -319,8 +319,9 @@ struct LeftPanel: View {
                 }
             }
             .frame(maxHeight: .infinity)
-            if !model.scriptMissingExpressions.isEmpty {
-                Text(L10n.t("表情の画像が無い行: ") + model.scriptMissingExpressions.joined(separator: "、"))
+            let missingExpressions = model.scriptMissingExpressions
+            if !missingExpressions.isEmpty {
+                Text(L10n.t("表情の画像が無い行: ") + missingExpressions.joined(separator: "、"))
                     .font(.caption).foregroundStyle(.red)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, 6)

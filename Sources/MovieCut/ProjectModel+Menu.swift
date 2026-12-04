@@ -165,8 +165,12 @@ extension ProjectModel {
     }
 
     /// 台本で使われている表情タグのうち、表情の画像が無いもの(「キャラ名: 表情名」)。台本欄の下に赤く出す。
+    /// 画面の再評価のたびにファイルを確認しないよう、台本かプロジェクトが変わったときだけ計算し直す(BC11-03)。
     var scriptMissingExpressions: [String] {
-        CharacterPartCheck.missingInScript(scriptText, characters: project.characters) { FileManager.default.fileExists(atPath: $0) }
+        if let c = scriptMissingCache, c.project == projectRevision, c.script == scriptRevision { return c.value }
+        let v = CharacterPartCheck.missingInScript(scriptText, characters: project.characters) { [existsMemo] in existsMemo.exists($0) }
+        scriptMissingCache = (projectRevision, scriptRevision, v)
+        return v
     }
 
     /// 欠けた素材があるか。メニューの状態計算(再生中は毎 tick 走る)から読むので、
