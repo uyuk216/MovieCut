@@ -26,17 +26,34 @@ extension ProjectModel {
         mediaTranscriptRecorder(for: clip)(segments)
     }
 
-    /// いまのプロジェクトの検索索引を組み立てる(保存庫にある文字起こしだけが対象)。
+    /// いまのプロジェクトの検索索引を組み立てる(保存庫にある文字起こしだけが対象)。同期版(呼んだスレッドで実行する)。
     func mediaSearchIndex() -> MediaSearch.Index {
-        let dir = mirror.projectFolder
+        Self.buildMediaSearchIndex(project: project, dir: mirror.projectFolder, store: mediaTranscriptStore)
+    }
+
+    /// 索引の組み立て本体。素材ごとの場所の解決と文字起こしの読み込み(ファイル I/O)を含むので、背景で呼べるよう
+    /// モデルに触れず、値だけを受け取る(BC11-10)。
+    nonisolated static func buildMediaSearchIndex(project: Project, dir: String?, store: MediaTranscriptStore) -> MediaSearch.Index {
         var transcripts: [String: [TranscriptSegment]] = [:]
         for src in MediaFingerprintCollector.referencedSources(in: project) {
             let path = MediaResolver.resolve(src: src, projectDir: dir) ?? src
-            if let segments = mediaTranscriptStore.segments(forPath: path) {
+            if let segments = store.segments(forPath: path) {
                 transcripts[path] = segments
             }
         }
         return MediaSearch.buildIndex(project: project, projectDir: dir, transcripts: transcripts)
+    }
+
+    /// 索引を背景(メインアクターの外)で組み立てる。呼び出し元のタスクが取り消されたら nil を返し、結果は使わない(BC11-10)。
+    /// 組み立てのあいだメインスレッドは空いている。
+    func mediaSearchIndexInBackground() async -> MediaSearch.Index? {
+        let project = project, dir = mirror.projectFolder, store = mediaTranscriptStore
+        let work = Task.detached(priority: .userInitiated) { () -> MediaSearch.Index? in
+            if Task.isCancelled { return nil }
+            let index = Self.buildMediaSearchIndex(project: project, dir: dir, store: store)
+            return Task.isCancelled ? nil : index
+        }
+        return await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
     }
 
     /// 出力 ▸ 素材の内容を検索…(書き出し中・音声生成中は開かない)。
