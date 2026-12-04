@@ -251,4 +251,27 @@ final class BC11BatchETests: XCTestCase {
         let loaded = await MediaThumbnail.load(item, maxSide: 50)
         XCTAssertNotNil(loaded)
     }
+
+    // MARK: BC11-17: 音声ライブラリの走査は背景、古い結果は捨てる
+
+    func testBC11_17_ScanLibraryRunsOffMainAndMatchesSyncScan() async throws {
+        let dir = try tmpDir(); defer { try? FileManager.default.removeItem(at: dir) }
+        try Data([0]).write(to: dir.appendingPathComponent("a.wav"))
+        try FileManager.default.createDirectory(at: dir.appendingPathComponent("sub"), withIntermediateDirectories: true)
+        try Data([0]).write(to: dir.appendingPathComponent("sub/b.wav"))
+        let bg = await Task.detached { AudioLibrarySheet.scanLibrary(root: dir, subpath: "") }.value   // nonisolated: メインの外から呼べる
+        XCTAssertEqual(bg.items.map(\.name), MediaBrowser.scan(folder: dir).map(\.name))
+        XCTAssertEqual(bg.subfolders.map(\.relativePath), ["sub"])
+        let sub = await Task.detached { AudioLibrarySheet.scanLibrary(root: dir, subpath: "sub") }.value
+        XCTAssertEqual(sub.items.map(\.name), ["b.wav"])
+    }
+
+    func testBC11_17_ReloadGateDropsStaleGenerations() {
+        var gate = LibraryReloadGate()
+        let first = gate.next()
+        XCTAssertTrue(gate.isCurrent(first))
+        let second = gate.next()
+        XCTAssertFalse(gate.isCurrent(first), "後から始まった読み直しがあれば、古い結果は反映しない")
+        XCTAssertTrue(gate.isCurrent(second))
+    }
 }

@@ -79,6 +79,8 @@ struct AudioLibrarySheet: View {
     @State private var subpath: String = ""
     @State private var subfolders: [MediaBrowser.FolderInfo] = []
     @State private var probeTask: Task<Void, Never>?
+    /// 一覧の読み直しの世代。連続して切り替えたとき、古い走査の結果が後から上書きしないようにする。
+    @State private var reloadGate = LibraryReloadGate()
     @StateObject private var preview = AudioPreviewPlayer()
 
     /// 絞り込み条件。検索語は自由文として、名前だけでなくキーワード・メモにも当てる。
@@ -547,25 +549,46 @@ struct AudioLibrarySheet: View {
         })
     }
 
-    /// 同梱素材を一覧にする(初回は作る)。選んだフォルダの記憶は変えない。
+    /// 同梱素材を一覧にする(初回は作る)。選んだフォルダの記憶は変えない。展開コピーは背景で行う。
     private func useBuiltIn() {
-        folder = BuiltInLibrary.ensureInstalled()
-        subpath = ""
-        reload()
+        probeTask?.cancel()
+        let gen = reloadGate.next()
+        probeTask = Task { @MainActor in
+            let dir = await Task.detached(priority: .userInitiated) { BuiltInLibrary.ensureInstalled() }.value
+            guard !Task.isCancelled, reloadGate.isCurrent(gen) else { return }   // その間に別のフォルダへ切り替わっていたら捨てる
+            folder = dir
+            subpath = ""
+            reload()
+        }
     }
 
-    /// 一覧を読み直す。長さと読めるかは後から 1 件ずつ確かめて、確かめたものから行に反映する(読み込み中も操作できる)。
+    /// 走査の結果(背景で作り、反映だけメインで行う)。
+    struct ScanResult: Sendable {
+        var items: [MediaBrowser.Item]
+        var subfolders: [MediaBrowser.FolderInfo]
+    }
+
+    /// フォルダの中身を数える(列挙と属性読みでファイル数ぶん時間がかかるので、背景から呼ぶ)。
+    nonisolated static func scanLibrary(root: URL, subpath: String) -> ScanResult {
+        let current = subpath.isEmpty ? root : root.appendingPathComponent(subpath)
+        return ScanResult(items: MediaBrowser.scan(folder: current), subfolders: MediaBrowser.subfolders(of: current, root: root))
+    }
+
+    /// 一覧を読み直す。走査は背景で行い、終わってから一覧へ反映する。
+    /// 長さと読めるかは後から 1 件ずつ確かめて、確かめたものから行に反映する(読み込み中も操作できる)。
     private func reload() {
         probeTask?.cancel()
+        let gen = reloadGate.next()
         guard let f = folder else { items = []; subfolders = []; return }
-        let current = subpath.isEmpty ? f : f.appendingPathComponent(subpath)
-        items = MediaBrowser.scan(folder: current)
-        subfolders = MediaBrowser.subfolders(of: current, root: f)
+        let sub = subpath
         selectedId = nil
-        let targets = items
         probeTask = Task { @MainActor in
-            for target in targets {
-                if Task.isCancelled { return }
+            let result = await Task.detached(priority: .userInitiated) { Self.scanLibrary(root: f, subpath: sub) }.value
+            guard !Task.isCancelled, reloadGate.isCurrent(gen) else { return }
+            items = result.items
+            subfolders = result.subfolders
+            for target in result.items {
+                if Task.isCancelled || !reloadGate.isCurrent(gen) { return }
                 let probed = await MediaBrowser.probe(url: target.url, kind: target.kind)
                 if let i = items.firstIndex(where: { $0.id == target.id }) {
                     items[i] = MediaBrowser.applying(probed, to: items[i])
@@ -635,4 +658,12 @@ private struct BrowserDragSource: ViewModifier {
             content.onDrag { NSItemProvider(contentsOf: item.url) ?? NSItemProvider() }
         }
     }
+}
+
+
+/// 一覧の読み直しの世代管理。新しい読み直しが始まると古い世代は無効になる。
+struct LibraryReloadGate: Equatable {
+    private(set) var generation = 0
+    mutating func next() -> Int { generation += 1; return generation }
+    func isCurrent(_ g: Int) -> Bool { g == generation }
 }
