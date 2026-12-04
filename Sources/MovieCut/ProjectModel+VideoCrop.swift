@@ -35,6 +35,7 @@ extension ProjectModel {
                 return
             }
             videoCropSource = url
+            videoCropFailure = nil
             videoCropSourceDuration = d
             videoCropInitial = Self.videoCropInitialRange(for: c, sourceDuration: d)
             showVideoCropSheet = true
@@ -44,10 +45,16 @@ extension ProjectModel {
     /// 切り出して書き出し、素材リストへ取り込む。取り込みは 1 回の Undo(ファイルは残る)。成功したら true。
     @discardableResult
     func applyVideoCrop(source: URL, start: Double, end: Double, directory: URL? = nil) async -> Bool {
-        guard !isLocked else { return false }
+        // 実行中の再入(二度押し)は何もしない。1 回目の結果・理由を壊さない
+        guard !videoCropInFlight else { return false }
+        videoCropFailure = nil
+        guard !isLocked else { videoCropFailure = "書き出しや処理の最中なので、切り出せません。終わってからもう一度お試しください"; return false }
+        videoCropInFlight = true
+        defer { videoCropInFlight = false }
         // ファイルを書く前に、`edit` がロックで断る条件(ロックされた複合クリップの中)を見る。断られてからではファイルだけ残る
         if !compoundPath.isEmpty, let root = scopeRoot, CompoundScope.ancestorLocked(root, path: compoundPath) {
             statusText = Self.lockedNotice
+            videoCropFailure = Self.lockedNotice
             return false
         }
         busyMessage = "動画を切り出しています…"
@@ -56,7 +63,9 @@ extension ProjectModel {
         do {
             r = try await VideoCrop.export(source: source, start: start, end: end, to: directory ?? DataLocations.current.videoCrops)
         } catch {
-            statusText = (error as? LocalizedError)?.errorDescription ?? "動画を切り出せませんでした"
+            let why = (error as? LocalizedError)?.errorDescription ?? "動画を切り出せませんでした"
+            statusText = why
+            videoCropFailure = why
             return false
         }
         let path = r.url.path
@@ -64,6 +73,7 @@ extension ProjectModel {
         let changed = edit(Self.videoCropUndoName, { UnusedMedia.register([path], in: &$0) })
         guard changed || project.mediaPool.contains(path) else {
             try? FileManager.default.removeItem(at: r.url)
+            videoCropFailure = statusText == Self.lockedNotice ? Self.lockedNotice : "切り出した動画を素材に取り込めませんでした"
             return false
         }
         var msg = String(format: "%@ を切り出して、素材に取り込みました（%.2f〜%.2f 秒・%.2f 秒）", r.url.lastPathComponent, r.start, r.end, r.length)

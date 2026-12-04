@@ -362,6 +362,10 @@ final class ProjectModel: ObservableObject {
     /// 「動画を切り出して素材にする…」(X2)のシートと、その対象(元の動画・長さ・初期の範囲(素材の秒))。
     @Published var showVideoCropSheet = false
     var videoCropSource: URL?
+    /// 直近の切り出しが失敗した理由(シート内に出す)。成功・開始時は nil。
+    @Published var videoCropFailure: String?
+    /// 切り出しの実行中(再入して並行に走らせない)。
+    var videoCropInFlight = false
     /// 直近のサブクリップ一括作成が 0 件だった理由(シート内に出す)。成功・開始時は nil。
     var lastSubclipFailure: String?
     var videoCropSourceDuration: Double = 0

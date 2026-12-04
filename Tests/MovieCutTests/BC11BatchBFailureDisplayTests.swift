@@ -202,4 +202,31 @@ final class BC11BatchBFailureDisplayTests: XCTestCase {
         XCTAssertEqual(m.project, before)
         XCTAssertEqual(m.statusText, ProjectModel.lockedNotice)
     }
+
+    // MARK: BC11-18 / BC11-46
+
+    func testVideoCropReentryIsIgnoredAndKeepsState() async {
+        let m = ProjectModel(project: Project.new())
+        m.videoCropInFlight = true   // 1 回目の実行中
+        m.videoCropFailure = nil
+        let ok = await m.applyVideoCrop(source: tmp("a.mov"), start: 0, end: 1, directory: tmp("out"))
+        XCTAssertFalse(ok)
+        XCTAssertNil(m.busyMessage, "2 回目は何も始めない")
+        XCTAssertNil(m.videoCropFailure, "再入は理由を書き換えない")
+        XCTAssertTrue(m.videoCropInFlight, "1 回目のフラグを 2 回目が落とさない")
+    }
+
+    func testVideoCropFailureShowsReasonAndReleasesFlag() async {
+        let m = ProjectModel(project: Project.new())
+        let ok = await m.applyVideoCrop(source: tmp("missing.mov"), start: 0, end: 1, directory: tmp("out"))
+        XCTAssertFalse(ok)
+        XCTAssertFalse((m.videoCropFailure ?? "").isEmpty)
+        XCTAssertFalse(m.videoCropInFlight)
+        XCTAssertNil(m.busyMessage)
+        // 次の実行の開始で理由は消える(ロック中なら別の理由)
+        m.isExporting = true
+        let ok2 = await m.applyVideoCrop(source: tmp("missing.mov"), start: 0, end: 1, directory: tmp("out"))
+        XCTAssertFalse(ok2)
+        XCTAssertTrue(m.videoCropFailure?.contains("切り出せません") == true)
+    }
 }
