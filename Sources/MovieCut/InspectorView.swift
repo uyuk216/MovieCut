@@ -197,6 +197,13 @@ struct InspectorField<Content: View>: View {
     }
 }
 
+/// VOICEVOX の話者一覧を読み込み直す条件。接続先 URL だけでなく、キャラのエンジンが
+/// VOICEVOX に切り替わったときにも変わる(BC11-15: URL だけを見ていると、切り替えでは読み込まれない)。
+struct SpeakerLoadKey: Equatable {
+    var url: String
+    var isVoicevox: Bool
+}
+
 /// 数値の入力欄(Return・フォーカスが外れたときに確定、右のステッパーは連続編集)。
 /// ステッパーは長押しで連続ステップする共通部品(PressHoldStepper)を使う:
 /// 短押し 1 回、0.4 秒押し続けると 0.05 秒間隔で繰り返し、離すと即止まる。
@@ -1639,7 +1646,7 @@ struct CharacterInspector: View {
             .controlSize(.regular)
             .sheet(isPresented: $showPresets) { VoicePresetSheet(model: model, charId: charId) }
             .onDisappear { model.flushCoalesced() }
-            .task(id: model.project.voicevoxUrl) {
+            .task(id: SpeakerLoadKey(url: model.project.voicevoxUrl, isVoicevox: c.engine == "voicevox")) {
                 if c.engine == "voicevox" { await speakers.load(baseURL: model.project.voicevoxUrl) }
             }
         }
