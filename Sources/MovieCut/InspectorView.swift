@@ -1728,7 +1728,8 @@ enum ReferenceFileStatus {
     }
 }
 
-/// 参照ファイル行。状態は参照パスが変わったときだけ背景で確定し、確定するまでは赤字にしない。
+/// 参照ファイル行。状態は参照パスが変わったとき・前面に戻ったときに背景で確定し、確定するまでは赤字にしない。
+/// (同じパスのまま中身が変わっても、キャッシュキーが mtime・サイズ込みなので再確定で拾える)
 private struct ReferenceFileStatusRow: View {
     let path: String
     let emptyLabel: String
@@ -1738,6 +1739,12 @@ private struct ReferenceFileStatusRow: View {
     let resolve: (String) async -> ReferenceFileStatus.Status
     let choose: () -> Void
     @State private var status: ReferenceFileStatus.Status?
+    @State private var resolvedPath: String?
+    /// 前面復帰のたびに増やして `.task` を取り直す。
+    @State private var refreshTick = 0
+    @Environment(\.scenePhase) private var scenePhase
+
+    private struct TaskKey: Equatable { var path: String; var tick: Int }
 
     var body: some View {
         HStack(spacing: 6) {
@@ -1750,13 +1757,17 @@ private struct ReferenceFileStatusRow: View {
                 .controlSize(.small).disabled(isLocked)
                 .help(L10n.t(chooseHelp))
         }
-        if status == .missing { Text(L10n.t("ファイルが見つかりません（何もかかりません）")).font(.system(size: 10)).foregroundStyle(.red) }
-        if status == .invalid { Text(L10n.t(invalidText)).font(.system(size: 10)).foregroundStyle(.red) }
-        Color.clear.frame(height: 0).task(id: path) {
-            status = nil
+        .task(id: TaskKey(path: path, tick: refreshTick)) {
+            // パスが変わったときだけ「未確定」に戻す(前面復帰の再確定では今の表示を保ち、ちらつかせない)
+            if resolvedPath != path { status = nil; resolvedPath = path }
             guard !path.isEmpty else { return }
             let r = await resolve(path)
             if !Task.isCancelled { status = r }
         }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { refreshTick += 1 }
+        }
+        if status == .missing { Text(L10n.t("ファイルが見つかりません（何もかかりません）")).font(.system(size: 10)).foregroundStyle(.red) }
+        if status == .invalid { Text(L10n.t(invalidText)).font(.system(size: 10)).foregroundStyle(.red) }
     }
 }
