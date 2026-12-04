@@ -35,4 +35,33 @@ final class BC11GenerativeConfigCacheTests: XCTestCase {
         XCTAssertTrue(cache.image)
         XCTAssertEqual(loads, 6)
     }
+
+    /// `save()` が投げる通知を経由して、写しが破棄される(invalidate() を直接呼ばない経路)。画像・動画・音声の 3 種とも。
+    func testSaveNotificationInvalidatesCache() {
+        let suite = "BC11GenCfg-\(UUID().uuidString)"
+        let d = UserDefaults(suiteName: suite)!
+        defer { d.removePersistentDomain(forName: suite) }
+        let secrets = SecretStore(backend: InMemorySecretBackend())
+        let cache = GenerativeConfigCache()
+        var loads = 0
+        cache.loadImage = { loads += 1; return false }
+        cache.loadVideo = { loads += 1; return false }
+        cache.loadAudio = { loads += 1; return false }
+        _ = cache.image
+        XCTAssertEqual(loads, 3)
+        _ = cache.image
+        XCTAssertEqual(loads, 3, "保存されるまでは読み直さない")
+
+        ImageGenerationSettings.load().save(to: d, secrets: secrets)
+        _ = cache.image
+        XCTAssertEqual(loads, 6, "画像設定の save() の通知で写しが捨てられる")
+
+        VideoGenerationSettings.load().save(to: d, secrets: secrets)
+        _ = cache.video
+        XCTAssertEqual(loads, 9, "動画設定の save()")
+
+        AudioGenerationSettings.load().save(to: d, secrets: secrets)
+        _ = cache.audio
+        XCTAssertEqual(loads, 12, "音声設定の save()")
+    }
 }
