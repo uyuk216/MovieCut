@@ -2095,7 +2095,7 @@ enum AppMenu {
             case .toggleVertical: m.toggleVerticalSelected()
             case .togglePerChar: m.togglePerCharSelected()
             case .pip(let k): m.setPipCorner(k)
-            case .splitLayout(let k, let gap): m.applySplitLayout(k, gap: gap)
+            case .splitLayout(let k, let gap): m.applySplitLayoutSelected(k, gap: gap)
             case .speed(let v): m.setSpeedSelected(v)
             case .toggleReverse: m.toggleReverseSelected()
             case .freezeFrame: m.freezeFrameSelected()

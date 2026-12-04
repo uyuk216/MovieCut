@@ -270,6 +270,8 @@ final class ProjectModel: ObservableObject {
     @Published var objectTrackingProgress: Double? = nil
     /// 「動きに追従」の処理中(二重起動のガード)。
     var isMotionTracking = false
+    /// 画面分割の適用待ち(素材の縦横比を背景で調べている間。再入のガードと、テストが完了を待つための入れ物)。
+    var splitLayoutTask: Task<Void, Never>?
     /// 実行中の追跡セッション(キャンセル用。保存しない)。
     var objectTrackingSession: ObjectTrackingSession? = nil
     /// オブジェクトマスク作成中の進捗(0〜1。nil なら実行していない)。

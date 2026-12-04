@@ -17,10 +17,11 @@ final class SplitLayoutAppTests: XCTestCase {
         return m
     }
 
-    func testSplitIsOneUndoAndSkipsAudio() {
+    func testSplitIsOneUndoAndSkipsAudio() async {
         let m = makeModel()
         let before = m.project
         AppMenu.perform(.splitLayout(.twoSide, false), model: m)
+        await m.splitLayoutTask?.value
         XCTAssertEqual(m.clip("a")?.xOrDefault ?? 0, 0.25, accuracy: 1e-9)
         XCTAssertEqual(m.clip("b")?.xOrDefault ?? 0, 0.75, accuracy: 1e-9)
         XCTAssertEqual(m.clip("s"), before.allClips.first { $0.id == "s" }, "音声は対象外")
@@ -30,19 +31,21 @@ final class SplitLayoutAppTests: XCTestCase {
         XCTAssertFalse(m.effectiveUndoManager.canUndo)
     }
 
-    func testGapVariantAndOverflowStatus() {
+    func testGapVariantAndOverflowStatus() async {
         let m = makeModel()
         AppMenu.perform(.splitLayout(.twoStack, true), model: m)
+        await m.splitLayoutTask?.value
         XCTAssertEqual(m.effectiveUndoManager.undoActionName, "画面分割：2分割（上下）（余白あり）")
         XCTAssertLessThan(m.clip("a")?.yOrDefault ?? 1, 0.5)
         XCTAssertGreaterThan(m.clip("b")?.yOrDefault ?? 0, 0.5)
     }
 
-    func testNothingSelectedOrAudioOnlyDoesNothing() {
+    func testNothingSelectedOrAudioOnlyDoesNothing() async {
         let m = makeModel()
         m.setSelection(ClipSelection(ids: ["s"], primary: "s"))
         let before = m.project
         AppMenu.perform(.splitLayout(.grid2x2, false), model: m)
+        await m.splitLayoutTask?.value
         XCTAssertEqual(m.project, before)
         XCTAssertFalse(m.effectiveUndoManager.canUndo)
     }

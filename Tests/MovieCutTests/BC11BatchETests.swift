@@ -180,6 +180,11 @@ final class BC11BatchETests: XCTestCase {
         return m
     }
 
+    /// 背景処理が始まって busy 表示が出るのを待つ(同期実行なら、出る前に終わって出ない)。
+    private func waitUntilBusy(_ m: ProjectModel) async {
+        for _ in 0..<2000 where m.busyMessage == nil { await Task.yield() }
+    }
+
     private func tmpDir() throws -> URL {
         let d = FileManager.default.temporaryDirectory.appendingPathComponent("bc11e-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
@@ -191,7 +196,7 @@ final class BC11BatchETests: XCTestCase {
         let m = textModel()
         let url = dir.appendingPathComponent("t.png")
         async let ok = m.exportThumbnail(to: url)
-        await Task.yield()
+        await waitUntilBusy(m)
         XCTAssertNotNil(m.busyMessage, "背景で実行中は、メインが空いていて busy 表示が見える(同期実行なら完了済みで nil)")
         let result = await ok
         XCTAssertTrue(result)
@@ -213,7 +218,7 @@ final class BC11BatchETests: XCTestCase {
         let m = textModel()
         let url = dir.appendingPathComponent("sb.png")
         async let ok = m.exportStoryboard(to: url)
-        await Task.yield()
+        await waitUntilBusy(m)
         XCTAssertNotNil(m.busyMessage, "背景で実行中はメインが空いている")
         let result = await ok
         XCTAssertTrue(result)
@@ -273,5 +278,66 @@ final class BC11BatchETests: XCTestCase {
         let second = gate.next()
         XCTAssertFalse(gate.isCurrent(first), "後から始まった読み直しがあれば、古い結果は反映しない")
         XCTAssertTrue(gate.isCurrent(second))
+    }
+
+    // MARK: BC11-21: 画面分割の縦横比は解決済みパスで、背景で取る
+
+    private func writePNG(_ url: URL, width: Int, height: Int) throws {
+        let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        ctx.setFillColor(CGColor(red: 0, green: 0, blue: 1, alpha: 1)); ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        try StillExporter.writeImage(ctx.makeImage()!, format: .png, to: url)
+    }
+
+    func testBC11_21_SourceAspectReadsImageOffMain() async throws {
+        let dir = try tmpDir(); defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("wide.png")
+        try writePNG(url, width: 200, height: 100)
+        let assets = RenderAssets()
+        let a = await Task.detached { await ProjectModel.sourceAspect(path: url.path, type: .image, assets: assets) }.value
+        XCTAssertEqual(try XCTUnwrap(a), 2.0, accuracy: 1e-9)
+        let none = await Task.detached { await ProjectModel.sourceAspect(path: dir.appendingPathComponent("nope.mov").path, type: .video, assets: assets) }.value
+        XCTAssertNil(none)
+    }
+
+    func testBC11_21_ProjectRelativeSourceUsesItsRealAspect() async throws {
+        let dir = try tmpDir(); defer { try? FileManager.default.removeItem(at: dir) }
+        try writePNG(dir.appendingPathComponent("tall.png"), width: 100, height: 200)   // 縦長(比 0.5)
+        var p = Project.new()
+        var c = Clip(); c.id = "r"; c.type = .image; c.src = "tall.png"; c.start = 0; c.duration = 3   // プロジェクト相対
+        p.tracks[0].clips = [c]
+        let m = ProjectModel(project: p)
+        m.notices = OneTimeNotices()
+        m.mirror.setFolder(dir.path)
+        m.setSelection(ClipSelection(ids: ["r"], primary: "r"))
+        let ok = await m.applySplitLayout(.twoSide, gap: false)
+        XCTAssertTrue(ok)
+        XCTAssertNil(m.busyMessage)
+        // 縦長素材は、キャンバスと同じ比として扱われたときと違う配置(切り抜き/拡大)になる
+        var q = p
+        let canvasOnly = try XCTUnwrap(SplitLayout.apply(.twoSide, to: q, clipIds: ["r"], sourceAspects: [:]))
+        q = canvasOnly.project
+        XCTAssertNotEqual(m.clip("r")?.scaleOrDefault, q.allClips.first { $0.id == "r" }?.scaleOrDefault, "実寸の縦横比が使われている")
+    }
+
+    func testBC11_21_ApplyWaitsForAspectsAndIsOneUndo() async throws {
+        let dir = try tmpDir(); defer { try? FileManager.default.removeItem(at: dir) }
+        let img = dir.appendingPathComponent("a.png")
+        try writePNG(img, width: 300, height: 100)
+        var p = Project.new()
+        var c = Clip(); c.id = "i"; c.type = .image; c.src = img.path; c.start = 0; c.duration = 3
+        p.tracks[0].clips = [c]
+        let m = ProjectModel(project: p)
+        m.notices = OneTimeNotices()
+        m.setSelection(ClipSelection(ids: ["i"], primary: "i"))
+        let before = m.project
+        m.applySplitLayoutSelected(.twoSide)
+        await waitUntilBusy(m)
+        XCTAssertNotNil(m.busyMessage, "調べている間はメインが空いていて、編集は止まっている")
+        XCTAssertEqual(m.project, before, "取得が終わるまで適用しない")
+        await m.splitLayoutTask?.value
+        XCTAssertNotEqual(m.project, before)
+        XCTAssertNil(m.splitLayoutTask)
+        m.effectiveUndoManager.undo()
+        XCTAssertEqual(m.project, before)
     }
 }
