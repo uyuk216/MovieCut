@@ -219,7 +219,16 @@ private final class AISettingsDialogController: NSObject {
         s.command = (slots[.command] ?? "").trimmingCharacters(in: .whitespaces)
         s.claudeCodePath = (slots[.claudeCode] ?? "").trimmingCharacters(in: .whitespaces)
         s.codexPath = (slots[.codex] ?? "").trimmingCharacters(in: .whitespaces)
-        s.timeoutSeconds = min(max(Int(timeoutField.stringValue) ?? 120, AISettings.timeoutRange.lowerBound), AISettings.timeoutRange.upperBound)
+        s.timeoutSeconds = TimeoutFieldValue.resolve(timeoutField.stringValue, current: s.timeoutSeconds, range: AISettings.timeoutRange)
         return s
+    }
+}
+
+
+/// 設定ダイアログの「待つ秒数」欄の読み取り。数字でない文字のときは、既存の設定値をそのまま残す(範囲外は範囲内へ丸める)。
+enum TimeoutFieldValue {
+    static func resolve(_ text: String, current: Int, range: ClosedRange<Int>) -> Int {
+        let v = Int(text.trimmingCharacters(in: .whitespaces)) ?? current
+        return min(max(v, range.lowerBound), range.upperBound)
     }
 }

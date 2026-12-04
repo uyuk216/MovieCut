@@ -41,7 +41,7 @@ enum TextGenerationDialogs {
         s.endpoint = endpoint.stringValue.trimmingCharacters(in: .whitespaces)
         s.model = model.stringValue.trimmingCharacters(in: .whitespaces)
         s.apiKey = key.stringValue
-        s.timeoutSeconds = min(max(Int(timeout.stringValue) ?? 120, TextGenerationSettings.timeoutRange.lowerBound), TextGenerationSettings.timeoutRange.upperBound)
+        s.timeoutSeconds = TimeoutFieldValue.resolve(timeout.stringValue, current: s.timeoutSeconds, range: TextGenerationSettings.timeoutRange)
         s.save()
     }
 }

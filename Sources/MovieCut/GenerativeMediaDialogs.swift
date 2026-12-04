@@ -79,7 +79,7 @@ enum GenerativeMediaDialogs {
         s.model = model.stringValue.trimmingCharacters(in: .whitespaces)
         s.apiKey = key.stringValue
         s.size = ImageGenerationSize.allCases[max(0, size.indexOfSelectedItem)].rawValue
-        s.timeoutSeconds = min(max(Int(timeout.stringValue) ?? 120, ImageGenerationSettings.timeoutRange.lowerBound), ImageGenerationSettings.timeoutRange.upperBound)
+        s.timeoutSeconds = TimeoutFieldValue.resolve(timeout.stringValue, current: s.timeoutSeconds, range: ImageGenerationSettings.timeoutRange)
         s.save()
         vs.endpoint = vEndpoint.stringValue.trimmingCharacters(in: .whitespaces)
         vs.model = vModel.stringValue.trimmingCharacters(in: .whitespaces)
