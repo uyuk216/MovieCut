@@ -9,6 +9,8 @@ struct MatchGuideSheet: View {
     @Environment(\.dismiss) private var dismiss
     /// 編集中のガイドの下書き（登録前は nil）。
     @State private var draft: MatchGuide?
+    /// 基準の登録に失敗したときの案内(BC11-27)。
+    @State private var registerError: String?
     /// 対象ペインに出す今のコマ。
     @State private var targetStill: CGImage?
     /// 基準ペインに出す登録済みの静止画（本体はガイドの中）。
@@ -49,6 +51,10 @@ struct MatchGuideSheet: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.vertical, 8)
+            }
+
+            if let registerError {
+                Text(registerError).font(.callout).foregroundStyle(.red)
             }
 
             Divider()
@@ -217,10 +223,15 @@ struct MatchGuideSheet: View {
     }
 
     private func register() {
-        if model.registerMatchGuideReference() {
-            draft = model.matchGuide
-            referenceStill = model.matchGuideReferenceImage()
-            refreshTargetStill()
+        Task { @MainActor in
+            if await model.registerMatchGuideReference() {
+                registerError = nil
+                draft = model.matchGuide
+                referenceStill = model.matchGuideReferenceImage()
+                refreshTargetStill()
+            } else {
+                registerError = "基準を登録できませんでした(コマを描画できないか、編集できない状態です)"
+            }
         }
     }
 
