@@ -122,22 +122,25 @@ extension ProjectModel {
     }
 
     /// フレームレート(メニューの定番・最近使ったカスタム・シート)。1〜240 の範囲外は断る。Undo は 1 回。
-    func setFps(_ fps: Double) {
-        guard !isLocked else { return }
+    /// 検証を通った値なら true(いまと同じ値で何も変えなかった場合も true)。弾かれた・ロック中は false。
+    @discardableResult
+    func setFps(_ fps: Double) -> Bool {
+        guard !isLocked else { return false }
         switch FrameRateInput.validated(fps) {
         case .failure(let e):
             errorTitle = "フレームレートを変えられません"; errorMessage = e.message
+            return false
         case .success(let v):
-            guard !FrameRate.same(v, project.fps) else { return }
+            guard !FrameRate.same(v, project.fps) else { return true }
             edit("FPS の変更") { $0.fps = v }
+            return true
         }
     }
 
     /// 「フレームレートを入力」シートの適用。定番でないレートは「最近使ったカスタム」に残す。
     func applyCustomFps(_ fps: Double) {
         guard !isLocked else { return }
-        setFps(fps)
-        rememberCustomFps(fps)
+        if setFps(fps) { rememberCustomFps(fps) }
     }
 
     func rememberCustomFps(_ fps: Double) {
