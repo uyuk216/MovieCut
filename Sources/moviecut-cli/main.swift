@@ -277,6 +277,7 @@ case "rig-frame" where args.count >= 2:
             // 開発用: スロットの全パーツを顔の拡大で並べた見本(番号つき)。--crop x,y,w,h(0〜1)
             let cr = (optValue("--crop") ?? "0.40,0.12,0.22,0.16").split(separator: ",").compactMap { Double($0) }
             guard cr.count == 4 else { fail("--crop x,y,w,h") }
+            guard cr.allSatisfy({ $0.isFinite }) else { fail("--crop は有限の数字で指定してください(nan・inf は使えません)") }
             let cache = RigFrameCache(); cache.frameLimit = 2
             let cols = 8, cell = 240
             let n = rig.slots[si].parts.count
