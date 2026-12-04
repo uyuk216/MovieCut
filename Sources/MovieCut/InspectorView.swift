@@ -1052,40 +1052,22 @@ struct ClipInspector: View {
         .accessibilityLabel(help)
     }
 
-    /// LUT のファイル名と状態(見つからない・読めないときは赤字)。
+    /// LUT のファイル名と状態(見つからない・読めないときは赤字)。状態の確認は背景で行う(`ReferenceFileStatusRow`)。
     @ViewBuilder private func lutFileRow(_ e: Effect, index: Int) -> some View {
-        let path = e.path ?? ""
-        let status: LUTCache.Status? = path.isEmpty ? nil : LUTCache.shared.status(atPath: path)
-        HStack(spacing: 6) {
-            Text(path.isEmpty ? "ファイル未選択" : (path as NSString).lastPathComponent)
-                .font(MCDesign.Font.subheadline).lineLimit(1).truncationMode(.middle)
-                .foregroundStyle(status == .ok ? Color.secondary : Color.red)
-                .help(path)
-            Spacer(minLength: 4)
-            Button(L10n.t("選ぶ…")) { model.chooseAndLoadLUT(clipId: clipId, effectIndex: index) }
-                .controlSize(.small).disabled(model.isLocked)
-                .help(L10n.t("LUT の .cube ファイルを選ぶ"))
-        }
-        if status == .missing { Text(L10n.t("ファイルが見つかりません（何もかかりません）")).font(.system(size: 10)).foregroundStyle(.red) }
-        if status == .invalid { Text(L10n.t(".cube として読めません（何もかかりません）")).font(.system(size: 10)).foregroundStyle(.red) }
+        ReferenceFileStatusRow(
+            path: e.path ?? "", emptyLabel: "ファイル未選択", chooseHelp: "LUT の .cube ファイルを選ぶ",
+            invalidText: ".cube として読めません（何もかかりません）", isLocked: model.isLocked,
+            resolve: { await ReferenceFileStatus.lut($0) },
+            choose: { model.chooseAndLoadLUT(clipId: clipId, effectIndex: index) })
     }
 
     /// 色調転写の参照画像の名前と状態(見つからない・読めないときは赤字)。
     @ViewBuilder private func colorTransferFileRow(_ e: Effect, index: Int) -> some View {
-        let path = e.path ?? ""
-        let status: ReferenceColorCache.Status? = path.isEmpty ? nil : ReferenceColorCache.shared.status(atPath: path)
-        HStack(spacing: 6) {
-            Text(path.isEmpty ? "参照画像未選択" : (path as NSString).lastPathComponent)
-                .font(MCDesign.Font.subheadline).lineLimit(1).truncationMode(.middle)
-                .foregroundStyle(status == .ok ? Color.secondary : Color.red)
-                .help(path)
-            Spacer(minLength: 4)
-            Button(L10n.t("選ぶ…")) { model.chooseColorTransferReference(clipId: clipId, effectIndex: index) }
-                .controlSize(.small).disabled(model.isLocked)
-                .help(L10n.t("色調の手本にする画像を選ぶ"))
-        }
-        if status == .missing { Text(L10n.t("ファイルが見つかりません（何もかかりません）")).font(.system(size: 10)).foregroundStyle(.red) }
-        if status == .invalid { Text(L10n.t("画像として読めません（何もかかりません）")).font(.system(size: 10)).foregroundStyle(.red) }
+        ReferenceFileStatusRow(
+            path: e.path ?? "", emptyLabel: "参照画像未選択", chooseHelp: "色調の手本にする画像を選ぶ",
+            invalidText: "画像として読めません（何もかかりません）", isLocked: model.isLocked,
+            resolve: { await ReferenceFileStatus.colorTransfer($0) },
+            choose: { model.chooseColorTransferReference(clipId: clipId, effectIndex: index) })
     }
 
     @ViewBuilder private func effectCard(_ c: Clip, _ i: Int) -> some View {
@@ -1726,5 +1708,55 @@ struct NameField: View {
             .onChange(of: focused) { _, now in if !now { onCommit(text) } }
             .onAppear { text = value }
             .onChange(of: value) { _, v in if !focused { text = v } }
+    }
+}
+
+/// LUT・色調転写の参照ファイルの状態確認(ファイルの有無・読み込み・解析)を背景で行う。body からは呼ばない。
+enum ReferenceFileStatus {
+    typealias Status = LUTCache.Status
+    static func lut(_ path: String) async -> Status {
+        await Task.detached(priority: .utility) { LUTCache.shared.status(atPath: path) }.value
+    }
+    static func colorTransfer(_ path: String) async -> Status {
+        await Task.detached(priority: .utility) {
+            switch ReferenceColorCache.shared.status(atPath: path) {
+            case .ok: return Status.ok
+            case .missing: return .missing
+            case .invalid: return .invalid
+            }
+        }.value
+    }
+}
+
+/// 参照ファイル行。状態は参照パスが変わったときだけ背景で確定し、確定するまでは赤字にしない。
+private struct ReferenceFileStatusRow: View {
+    let path: String
+    let emptyLabel: String
+    let chooseHelp: String
+    let invalidText: String
+    let isLocked: Bool
+    let resolve: (String) async -> ReferenceFileStatus.Status
+    let choose: () -> Void
+    @State private var status: ReferenceFileStatus.Status?
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text(path.isEmpty ? emptyLabel : (path as NSString).lastPathComponent)
+                .font(MCDesign.Font.subheadline).lineLimit(1).truncationMode(.middle)
+                .foregroundStyle(path.isEmpty || status == .ok || status == nil ? Color.secondary : Color.red)
+                .help(path)
+            Spacer(minLength: 4)
+            Button(L10n.t("選ぶ…"), action: choose)
+                .controlSize(.small).disabled(isLocked)
+                .help(L10n.t(chooseHelp))
+        }
+        if status == .missing { Text(L10n.t("ファイルが見つかりません（何もかかりません）")).font(.system(size: 10)).foregroundStyle(.red) }
+        if status == .invalid { Text(L10n.t(invalidText)).font(.system(size: 10)).foregroundStyle(.red) }
+        Color.clear.frame(height: 0).task(id: path) {
+            status = nil
+            guard !path.isEmpty else { return }
+            let r = await resolve(path)
+            if !Task.isCancelled { status = r }
+        }
     }
 }
