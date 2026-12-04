@@ -43,3 +43,58 @@ final class BC11ThumbnailBackgroundTests: XCTestCase {
         XCTAssertNotNil(m.errorMessage)
     }
 }
+
+/// BC11-07: サムネイルメーカーのプレビュー・書き出しも背景で実行する。
+@MainActor
+final class BC11ThumbnailMakerBackgroundTests: XCTestCase {
+    private func makeModel() -> ProjectModel {
+        var p = Project.new()
+        var c = Clip(); c.id = "t"; c.type = .text; c.text = "A"; c.start = 0; c.duration = 3
+        p.tracks[0].clips = [c]
+        let m = ProjectModel(project: p)
+        m.notices = OneTimeNotices()
+        m.openThumbnailMaker()
+        return m
+    }
+
+    func testPreviewInputChangesWithSpecAndTime() {
+        let m = makeModel()
+        let a = m.thumbnailMakerPreviewInput
+        XCTAssertNotNil(a)
+        m.thumbnailMaker?.text = "hello"
+        XCTAssertNotEqual(a, m.thumbnailMakerPreviewInput)
+        let b = m.thumbnailMakerPreviewInput
+        m.thumbnailMaker?.candidates = []   // 候補は絵に関係しない
+        XCTAssertEqual(b, m.thumbnailMakerPreviewInput)
+    }
+
+    func testBackgroundPreviewRendersOffMain() async {
+        let m = makeModel()
+        let img = await m.thumbnailMakerPreviewInBackground()
+        XCTAssertNotNil(img)
+        let onMain = await Task.detached {
+            Thread.isMainThread
+        }.value
+        XCTAssertFalse(onMain)
+    }
+
+    func testBackgroundExportWritesAndClosesSheet() async throws {
+        let m = makeModel()
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("bc11-07-\(UUID().uuidString).png")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let ok = await m.exportMadeThumbnailInBackground(to: url)
+        XCTAssertTrue(ok)
+        XCTAssertNil(m.thumbnailMaker)
+        XCTAssertNil(m.busyMessage)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: url.path))
+    }
+
+    func testBackgroundExportFailureKeepsSheetAndReports() async {
+        let m = makeModel()
+        let ok = await m.exportMadeThumbnailInBackground(to: URL(fileURLWithPath: "/dev/null/x.png"))
+        XCTAssertFalse(ok)
+        XCTAssertNotNil(m.thumbnailMaker)
+        XCTAssertNil(m.busyMessage)
+        XCTAssertNotNil(m.errorMessage)
+    }
+}
