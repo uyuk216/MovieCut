@@ -84,6 +84,7 @@ extension ProjectModel {
                 if let l = ClipEditing.locate(id, in: p) { p.tracks[l.track].clips[l.index] = c }
             }
             _ = applyVoiceRipple(&p, changed: Set(voiceIds))
+            p.scriptText = newScript   // Undo 1 回で字幕・台本が一緒に戻るよう、project 側にも書く
         }
         // 台本の正規の保持先はモデルの scriptText(→ mirror)。ここへ書かないと画面にも保存にも届かない。
         if scriptText != newScript { self.scriptText = newScript }
