@@ -46,7 +46,7 @@ extension ProjectModel {
         // 欠けている素材があれば、保存パネルを出す前に止める
         if reportMissingMediaForExport() { return }
         let initial: ExportChoice = spec.map { .custom($0) } ?? preset.map { .builtin($0) } ?? .current
-        let customs = CustomExportPresetStore.load(from: CustomExportPresetStore.defaultURL()).map(\.spec)
+        let customs = CustomExportPresetCache.presets.map(\.spec)
         let options = ExportPanelOptions(documentName: documentName, initial: initial, custom: customs, projectCodec: project.codec, projectContainer: project.container)
         let panel = NSSavePanel()
         panel.allowedContentTypes = [options.contentType(for: initial)]
@@ -111,6 +111,7 @@ extension ProjectModel {
             errorTitle = "プリセットを保存できません"; errorMessage = "保存できるプリセットは \(CustomExportPreset.maxCount) 件までです。"
             return
         }
+        defer { CustomExportPresetCache.invalidate() }   // 保存の成否にかかわらず、次に見るときは読み直す
         do { try CustomExportPresetStore.save(merged, to: url) } catch {
             errorTitle = "プリセットを保存できません"; errorMessage = error.localizedDescription
         }
@@ -211,4 +212,22 @@ extension ProjectModel {
         errorTitle = "ゆっくり音声について"
         errorMessage = Self.kyokoWarning
     }
+}
+
+/// メニューと設定に出す「書き出しプリセット(自分で保存したもの)」。ファイルを読むのは最初の 1 回と、保存・取り込みで変わったあとだけ
+/// (メニュー構築や画面の再描画のたびにファイルを読まない)。
+enum CustomExportPresetCache {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var cached: [CustomExportPreset]?
+    /// 読み込み口(テストで差し替える。通常は保存ファイルを読む)。
+    nonisolated(unsafe) static var loader: () -> [CustomExportPreset] = { CustomExportPresetStore.load(from: CustomExportPresetStore.defaultURL()) }
+    /// どのスレッドからでも読める(メニューの組み立ては MainActor の外でも走る)。
+    static var presets: [CustomExportPreset] {
+        lock.lock(); defer { lock.unlock() }
+        if let cached { return cached }
+        let list = loader()
+        cached = list
+        return list
+    }
+    static func invalidate() { lock.lock(); cached = nil; lock.unlock() }
 }

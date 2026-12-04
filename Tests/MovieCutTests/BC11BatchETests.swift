@@ -349,4 +349,23 @@ final class BC11BatchETests: XCTestCase {
         let bg = await Task.detached { ExternalToolLookup.scan() }.value   // nonisolated: メインの外から呼べる
         XCTAssertEqual(bg, direct)
     }
+
+    // MARK: BC11-35: プリセット一覧はキャッシュし、変更時だけ読み直す
+
+    func testBC11_35_PresetListIsCachedUntilInvalidated() {
+        let saved = CustomExportPresetCache.loader
+        defer { CustomExportPresetCache.loader = saved; CustomExportPresetCache.invalidate() }
+        var reads = 0
+        CustomExportPresetCache.loader = { reads += 1; return [CustomExportPreset(name: "縦", width: 1080, height: 1920, codec: "h264", fps: nil)] }
+        CustomExportPresetCache.invalidate()
+        for _ in 0..<5 { XCTAssertEqual(CustomExportPresetCache.presets.map(\.name), ["縦"]) }
+        XCTAssertEqual(reads, 1, "body やメニュー構築のたびには読まない")
+        // メニューの組み立ても、キャッシュだけを見る
+        var s = MenuState(); s.hasDocument = true
+        for _ in 0..<3 { _ = AppMenuSpec.all(s) }
+        XCTAssertEqual(reads, 1)
+        CustomExportPresetCache.invalidate()
+        XCTAssertEqual(CustomExportPresetCache.presets.count, 1)
+        XCTAssertEqual(reads, 2, "保存・取り込みのあとは読み直す")
+    }
 }

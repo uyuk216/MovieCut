@@ -280,7 +280,7 @@ struct AppCommands: Commands {
                 Divider()
                 MenuItemView(spec: AppMenuSpec.exportCurrent(s), perform: run)
                 Menu(L10n.t("書き出しプリセット")) {
-                    items(AppMenuSpec.exportPresets(s, custom: CustomExportPresetStore.load(from: CustomExportPresetStore.defaultURL())), run)
+                    items(AppMenuSpec.exportPresets(s, custom: CustomExportPresetCache.presets), run)
                     Divider()
                     MenuItemView(spec: AppMenuSpec.saveCustomPreset(s), perform: run)
                 }
