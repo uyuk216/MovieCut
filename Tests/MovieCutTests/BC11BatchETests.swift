@@ -168,4 +168,87 @@ final class BC11BatchETests: XCTestCase {
         for _ in 0..<100 where m.isMotionTracking { try await Task.sleep(nanoseconds: 50_000_000) }
         XCTAssertFalse(m.isMotionTracking, "終わったら再び実行できる")
     }
+
+    // MARK: BC11-22 / 23: 書き出しはメインを塞がず、結果は状態へ反映する
+
+    private func textModel() -> ProjectModel {
+        var p = Project.new()
+        var c = Clip(); c.id = "t"; c.type = .text; c.text = "A"; c.start = 0; c.duration = 3
+        p.tracks[0].clips = [c]
+        let m = ProjectModel(project: p)
+        m.notices = OneTimeNotices()
+        return m
+    }
+
+    private func tmpDir() throws -> URL {
+        let d = FileManager.default.temporaryDirectory.appendingPathComponent("bc11e-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+        return d
+    }
+
+    func testBC11_23_ThumbnailExportRunsInBackgroundAndWrites() async throws {
+        let dir = try tmpDir(); defer { try? FileManager.default.removeItem(at: dir) }
+        let m = textModel()
+        let url = dir.appendingPathComponent("t.png")
+        async let ok = m.exportThumbnail(to: url)
+        await Task.yield()
+        XCTAssertNotNil(m.busyMessage, "背景で実行中は、メインが空いていて busy 表示が見える(同期実行なら完了済みで nil)")
+        let result = await ok
+        XCTAssertTrue(result)
+        XCTAssertNil(m.busyMessage)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: url.path))
+        XCTAssertTrue(m.statusText.contains("書き出しました"))
+    }
+
+    func testBC11_23_ThumbnailExportReportsFailure() async {
+        let m = textModel()
+        let ok = await m.exportThumbnail(to: URL(fileURLWithPath: "/dev/null/x.png"))
+        XCTAssertFalse(ok)
+        XCTAssertNil(m.busyMessage)
+        XCTAssertEqual(m.errorTitle, "書き出せませんでした")
+    }
+
+    func testBC11_22_StoryboardExportRunsInBackgroundAndWrites() async throws {
+        let dir = try tmpDir(); defer { try? FileManager.default.removeItem(at: dir) }
+        let m = textModel()
+        let url = dir.appendingPathComponent("sb.png")
+        async let ok = m.exportStoryboard(to: url)
+        await Task.yield()
+        XCTAssertNotNil(m.busyMessage, "背景で実行中はメインが空いている")
+        let result = await ok
+        XCTAssertTrue(result)
+        XCTAssertNil(m.busyMessage)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: url.path))
+        XCTAssertTrue(m.statusText.contains("絵コンテを"))
+    }
+
+    func testBC11_22_StoryboardExportReportsFailure() async {
+        let m = textModel()
+        let ok = await m.exportStoryboard(to: URL(fileURLWithPath: "/dev/null/x.png"))
+        XCTAssertFalse(ok)
+        XCTAssertNil(m.busyMessage)
+        XCTAssertEqual(m.statusText, "絵コンテの書き出しに失敗しました")
+        XCTAssertNotNil(m.errorMessage)
+    }
+
+    // MARK: BC11-29: 画像サムネイルのデコードは背景で、縮めて返す
+
+    func testBC11_29_DecodeImageDownsamplesOffMain() async throws {
+        let dir = try tmpDir(); defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("big.png")
+        let ctx = CGContext(data: nil, width: 800, height: 400, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        ctx.setFillColor(CGColor(red: 1, green: 0, blue: 0, alpha: 1)); ctx.fill(CGRect(x: 0, y: 0, width: 800, height: 400))
+        try StillExporter.writeImage(ctx.makeImage()!, format: .png, to: url)
+        // nonisolated なので、メインアクターの外(detached)からそのまま呼べる
+        let img = await Task.detached { MediaThumbnail.decodeImage(at: url, maxSide: 50) }.value
+        let cg = try XCTUnwrap(img)
+        XCTAssertEqual(cg.width, 100, "長辺は maxSide×2 に縮む")
+        XCTAssertEqual(cg.height, 50)
+        let none = await Task.detached { MediaThumbnail.decodeImage(at: dir.appendingPathComponent("nope.png"), maxSide: 50) }.value
+        XCTAssertNil(none)
+        // load 経由でも画像が返る
+        let item = MediaBrowser.Item(url: url, name: "big.png", kind: .image)
+        let loaded = await MediaThumbnail.load(item, maxSide: 50)
+        XCTAssertNotNil(loaded)
+    }
 }
