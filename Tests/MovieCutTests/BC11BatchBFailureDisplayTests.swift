@@ -155,6 +155,27 @@ final class BC11BatchBFailureDisplayTests: XCTestCase {
         XCTAssertEqual(m.lastSubclipFailure, "範囲の指定がありません")
     }
 
+    func testSubclipEditRefusedUsesFixedReasonNotStaleStatus() async throws {
+        var p = Project.new()
+        p.mediaPool = ["/x/a.mov"]
+        var a = Clip(); a.id = "a"; a.type = .image; a.src = "/x/a.png"; a.start = 0; a.duration = 2
+        var b = a; b.id = "b"; b.start = 1
+        p.tracks[0].clips = [a]; p.tracks[1].clips = [b]
+        let m = ProjectModel(project: p)
+        m.notices = OneTimeNotices()
+        m.candidateProbe = { _, _ in 30 }
+        m.selectedClipIDs = ["a", "b"]; m.selectedClipId = "a"
+        XCTAssertTrue(m.groupSelectedCompound())
+        let cid = try XCTUnwrap(m.selectedClipId)
+        XCTAssertTrue(m.edit("ロック") { p in p.tracks[p.tracks.firstIndex { $0.clips.contains { $0.id == cid } }!].locked = true })
+        XCTAssertTrue(m.enterCompound(cid))
+        m.statusText = "3 個のサブクリップを作りました"   // 古い成功文言
+        let n = await m.createSubclips(from: "a.mov 0:05-0:12")
+        XCTAssertEqual(n, 0)
+        XCTAssertEqual(m.lastSubclipFailure, "サブクリップを作成できませんでした")
+        XCTAssertNotEqual(m.lastSubclipFailure, "3 個のサブクリップを作りました")
+    }
+
     // MARK: BC11-38
 
     func testDialogueImportOfNothingReturnsZeroAndHasNotice() {

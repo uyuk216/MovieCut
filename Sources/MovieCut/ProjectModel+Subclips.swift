@@ -45,7 +45,7 @@ extension ProjectModel {
         }
         flushCoalesced()
         guard edit("サブクリップを一括作成", { $0 = r.project }) else {
-            lastSubclipFailure = statusText.isEmpty ? "サブクリップを作成できませんでした" : statusText
+            lastSubclipFailure = "サブクリップを作成できませんでした"   // 古い statusText(直前の成功文言など)を理由に使わない
             return 0
         }
         setSelection(ClipSelection(ids: Set(r.newIds), primary: r.newIds.first))
