@@ -103,14 +103,13 @@ struct ScriptTableSheet: View {
     }
 
     private func save() {
-        // セリフを空にした行は当てられない。開いたまま知らせる(ほかの行は反映済み)
-        let empty = rows.filter { $0.spoken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.count
-        let applied = model.commitScriptTable(rows.map(\.voiceLine))
-        if model.isLocked {
+        // 空のセリフ行は反映前に数え、「反映した行」と「取り込めなかった行」を正確に伝える(反映済みなのに未保存風の案内は出さない)
+        let r = model.saveScriptTableRows(rows.map(\.voiceLine))
+        if r.blocked {
             notice = "ロック中のため保存できませんでした"; return
         }
-        if empty > 0 {
-            notice = "セリフが空の \(empty) 行は反映されませんでした(反映できた行: \(applied))。セリフを入れるか、キャンセルで閉じてください。"
+        if r.emptyCount > 0 {
+            notice = ProjectModel.scriptTableEmptyNotice(r)
             return
         }
         model.showScriptTableSheet = false
