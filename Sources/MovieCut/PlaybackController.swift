@@ -250,23 +250,43 @@ final class PlaybackController {
         isPreparing = true
         preparation = Task { [weak self] in
             guard let self else { return }
-            // 計算中に編集が入っていないことが確認できた鍵で判定する(古い版の鍵で始めない)
-            guard let (p, key) = await self.freshKey() else { self.isPreparing = false; self.preparation = nil; return }
-            if key == self.cacheKey || key == self.failedKey {
-                self.isPreparing = false
-                self.preparation = nil
-                self.begin()
-                return
+            // 準備中に編集が入ったら、最新の状態で準備をやり直して再生を始める(再生を押した意図を消さない)。
+            // 編集が続いて収束しない場合だけ諦める(armed を下ろし、状態欄で知らせる)。
+            for _ in 0..<Self.maxPreparationAttempts {
+                // 計算中に編集が入っていないことが確認できた鍵で判定する(古い版の鍵で始めない)
+                guard let (p, key) = await self.freshKey() else { self.isPreparing = false; self.preparation = nil; return }
+                if key == self.cacheKey || key == self.failedKey {
+                    self.isPreparing = false
+                    self.preparation = nil
+                    self.begin()
+                    return
+                }
+                self.model?.statusText = "音声を準備しています…"
+                await self.rebuild(project: p, key: key)
+                if Task.isCancelled { break }
+                // 待っている間に編集されていたら、その版の音で始める(鍵が合わなければ作り直す)
+                if let (_, nowKey) = await self.freshKey(), nowKey == self.cacheKey || nowKey == self.failedKey {
+                    self.isPreparing = false
+                    self.preparation = nil
+                    if self.model?.statusText == "音声を準備しています…" { self.model?.statusText = "" }
+                    self.begin()
+                    return
+                }
             }
-            self.model?.statusText = "音声を準備しています…"
-            await self.rebuild(project: p, key: key)
+            // 収束しなかった(編集が続いている)。黙って終わらず、押し直してもらえるよう知らせる
             self.isPreparing = false
             self.preparation = nil
-            if self.model?.statusText == "音声を準備しています…" { self.model?.statusText = "" }
-            // 待っている間に編集されていたら、その版の音で始める(鍵が合わなければ無音で始めるより作り直す)
-            if let (_, nowKey) = await self.freshKey(), nowKey == self.cacheKey || nowKey == self.failedKey { self.begin() }
+            self.armed = false
+            if Task.isCancelled {
+                if self.model?.statusText == "音声を準備しています…" { self.model?.statusText = "" }
+            } else {
+                self.model?.statusText = "編集が続いたため再生を開始できませんでした。もう一度再生してください"
+            }
         }
     }
+
+    /// 再生前の準備を、編集に追従してやり直す最大回数。
+    static let maxPreparationAttempts = 5
 
     func pause() {
         guard isPlaying else { return }

@@ -369,6 +369,31 @@ final class PlaybackTests: XCTestCase {
         }
     }
 
+    /// ミックスの作成を最初の1回だけ止める門。
+    private final class MixGate: @unchecked Sendable {
+        let semaphore = DispatchSemaphore(value: 0)
+        private let lock = NSLock()
+        private var calls = 0
+        func run() { lock.lock(); calls += 1; let n = calls; lock.unlock(); if n == 1 { semaphore.wait() } }
+    }
+
+    /// BC11-13: 再生の準備(ミックス作成)中に編集が入っても、準備が終われば最新の音で再生が始まる。
+    func testPlayStillBeginsWhenEditedWhilePreparingMix() async {
+        let m = ProjectModel(project: voiceProject())
+        let b = FakeBackend(), k = FakeClock()
+        let gate = MixGate()
+        let c = PlaybackController(model: m, backend: b, clock: k, debounce: 0, mixer: { _, _ in gate.run(); return 5 })
+        c.timerFallback = false
+        m.playback = c
+        c.play()
+        try? await Task.sleep(nanoseconds: 150_000_000)   // 最初のミックスが止まっている間に
+        m.edit("消音") { $0.tracks[0].muted = true }       // 編集する
+        gate.semaphore.signal()
+        await c.preparation?.value
+        XCTAssertTrue(c.isPlaying, "準備中に編集が入っても再生は始まる")
+        XCTAssertFalse(c.isPreparing)
+    }
+
     // MARK: キー操作
 
     func testKeyRouterIgnoresTextInputs() {
