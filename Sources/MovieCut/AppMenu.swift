@@ -7,7 +7,7 @@ enum MenuCommand: Hashable {
     case checkForUpdates
     // ヘルプ ▸ システムレポートを書き出す…(診断情報の zip。ショートカットは持たない)
     case systemReport
-    case addMedia, screenRecord, captureRecord, importPSD, importSVG, importMIDI, importImageSequence, importRigFolder, importRigPSD, export, exportPreset(ExportPreset), exportCustomPreset(String), saveCustomPreset, importFcpXml, importPrproj, importOtio, importYmmp
+    case addMedia, screenRecord, captureRecord, importPSD, importSVG, importMIDI, importImageSequence, importRigFolder, importRigPSD, export, exportPreset(ExportPreset), exportCustomPreset(String), saveCustomPreset, importFcpXml, importPrproj, importOtio, importYmmp, importEdl, importExo
     // 字幕(B3)とチャプター
     case importSubtitles, exportSubtitles, generateSubtitles, copyChapters, copyChaptersColor(MarkerColor)
     // 字幕を AI で翻訳して SRT に書き出す(ショートカットは持たない)
@@ -987,6 +987,14 @@ enum AppMenuSpec {
         MenuItemSpec(command: .importYmmp, title: "YMM4プロジェクト(.ymmp)を読み込む…", shortcut: nil, enabled: s.canEdit, checked: nil, hint: "ゆっくりMovieMaker4 のプロジェクトを取り込む")
     }
 
+    static func edlImport(_ s: MenuState) -> MenuItemSpec {
+        MenuItemSpec(command: .importEdl, title: "EDLを読み込む…", shortcut: nil, enabled: s.canEdit, checked: nil, hint: "CMX 3600(.edl)のカットリストを取り込む")
+    }
+
+    static func exoImport(_ s: MenuState) -> MenuItemSpec {
+        MenuItemSpec(command: .importExo, title: "AviUtl プロジェクト(.exo)を読み込む…", shortcut: nil, enabled: s.canEdit, checked: nil, hint: "AviUtl 拡張編集(.exo)のタイムラインを取り込む")
+    }
+
     static func otioExport(_ s: MenuState) -> MenuItemSpec {
         MenuItemSpec(command: .exportOtio, title: "OTIO で書き出す…", shortcut: nil, enabled: s.canEdit && s.canExport, checked: nil, hint: "OpenTimelineIO(.otio)。Resolve 等とやり取り")
     }
@@ -1836,7 +1844,7 @@ enum AppMenuSpec {
 
     /// 私たちが足す項目すべて(重複するショートカットが無いかの確認用)。
     static func all(_ s: MenuState) -> [MenuItemSpec] {
-        [about, checkForUpdates, settings(s), videoSettings(s)] + file(s) + recentItems(s) + [recentClear(s), welcomeToggle(s)] + mediaSubtitleItems(s) + chapterColorItems(s) + [ aiScript(s), aiSettings(s), textGenerationSettingsItem(s), imageGenerationSettingsItem(s), aiChapters(s), aiTitles(s), exportCurrent(s)] + rangeItems(s) + imageExportItems(s) + [gifExport(s), apngExport(s), ymmpExport(s), webVideoExport(s), pngWavExport(s), stemExport(s), exoExport(s), fcpXmlExport(s), edlExport(s), otioExport(s), otioImport(s), ymmpImport(s)] + pluginExportItems(s) + exportPresets(s, custom: CustomExportPresetCache.presets) + exportQueueItems(s) + [loudnessItem(s), trackMixerItem(s), clipListItem(s), noteListItem(s)] + scriptStoryboardItems(s) + scriptCSVItems(s) + [makeProxies(s), manageProxiesItem(s)] + [] + clipMenu(s).flatMap { $0 } + multicamItems(s) + keyframeItems(s) + animationItems(s) + beatKeyframeItems(s) + beatCutItems(s) + transitionKindItems(s, edge: .in) + transitionKindItems(s, edge: .out) + transitionActions(s) + transitionQuick(s) + effectKindItems(s) + pluginEffectItems(s) + effectPresetItems(s) + effectActions(s) + faceBlurItems(s) + textStyleItems(s) + textStyleAllItems(s) + textAnimItems(s) + [textVerticalItem(s), textPerCharItem(s), textCounterItem(s), dictionaryItem(s), scriptTableItem(s), dialogueSuggestionsItem(s), aiRoughCutItem(s), saveItemTemplateItem(s)] + itemTemplateApplyItems(s) + itemTemplateCreateItems(s) + pipItems(s) + splitLayoutItems(s) + speedItems(s) + [freezeFrameItem(s)] + audioItems(s) + [sceneSplitItem(s), silenceCutItem(s)] + rangeDeleteItems(s) + [audioAutoSyncItem(s), beatMarkersItem(s), remixItem(s), scaleDuplicateItem(s), beatPlaceItem(s), intervalPlaceItem(s), sequencePlaceItem(s), imageCropItem(s), videoCropItem(s), fillerCutItem(s), transcriptEditItem(s), speakerDiarizationItem(s), lutLoadItem(s), colorTransferItem(s), autoWhiteBalanceItem(s), autoColorItem(s)] + editAdd(s) + clipboardItems(s) + [findReplace(s)] + layerItems(s) + [layerDeleteItem(s)] + layerHeightItems(s) + playback(s) + trimLoopWidthItems(s)
+        [about, checkForUpdates, settings(s), videoSettings(s)] + file(s) + recentItems(s) + [recentClear(s), welcomeToggle(s)] + mediaSubtitleItems(s) + chapterColorItems(s) + [ aiScript(s), aiSettings(s), textGenerationSettingsItem(s), imageGenerationSettingsItem(s), aiChapters(s), aiTitles(s), exportCurrent(s)] + rangeItems(s) + imageExportItems(s) + [gifExport(s), apngExport(s), ymmpExport(s), webVideoExport(s), pngWavExport(s), stemExport(s), exoExport(s), fcpXmlExport(s), edlExport(s), otioExport(s), otioImport(s), ymmpImport(s), edlImport(s), exoImport(s)] + pluginExportItems(s) + exportPresets(s, custom: CustomExportPresetCache.presets) + exportQueueItems(s) + [loudnessItem(s), trackMixerItem(s), clipListItem(s), noteListItem(s)] + scriptStoryboardItems(s) + scriptCSVItems(s) + [makeProxies(s), manageProxiesItem(s)] + [] + clipMenu(s).flatMap { $0 } + multicamItems(s) + keyframeItems(s) + animationItems(s) + beatKeyframeItems(s) + beatCutItems(s) + transitionKindItems(s, edge: .in) + transitionKindItems(s, edge: .out) + transitionActions(s) + transitionQuick(s) + effectKindItems(s) + pluginEffectItems(s) + effectPresetItems(s) + effectActions(s) + faceBlurItems(s) + textStyleItems(s) + textStyleAllItems(s) + textAnimItems(s) + [textVerticalItem(s), textPerCharItem(s), textCounterItem(s), dictionaryItem(s), scriptTableItem(s), dialogueSuggestionsItem(s), aiRoughCutItem(s), saveItemTemplateItem(s)] + itemTemplateApplyItems(s) + itemTemplateCreateItems(s) + pipItems(s) + splitLayoutItems(s) + speedItems(s) + [freezeFrameItem(s)] + audioItems(s) + [sceneSplitItem(s), silenceCutItem(s)] + rangeDeleteItems(s) + [audioAutoSyncItem(s), beatMarkersItem(s), remixItem(s), scaleDuplicateItem(s), beatPlaceItem(s), intervalPlaceItem(s), sequencePlaceItem(s), imageCropItem(s), videoCropItem(s), fillerCutItem(s), transcriptEditItem(s), speakerDiarizationItem(s), lutLoadItem(s), colorTransferItem(s), autoWhiteBalanceItem(s), autoColorItem(s)] + editAdd(s) + clipboardItems(s) + [findReplace(s)] + layerItems(s) + [layerDeleteItem(s)] + layerHeightItems(s) + playback(s) + trimLoopWidthItems(s)
             + gotoEnds(s) + gotoNeighbours(s) + [gotoTime(s)] + markerItems(s) + markerColorItems(s) + markerList(s) + reviewCommentItems(s) + reviewCommentList(s)
             + zoom(s) + resolutions(s) + recentResolutions(s) + [customResolution(s), swapResolution(s)] + fpsItems(s) + recentFpsItems(s) + [customFps(s)] + codecItems(s) + backgroundItems(s)
             + dockPanels(s) + dockLayouts(s) + previewBackgroundItems(s) + previewTierItems(s) + [previewGuidesVisibilityItem(s)] + guideItems(s) + [previewSnapItem(s), previewProxy(s), proxyAutoCreateItem(s), fullScreen(s)] + help.flatMap { $0 }
@@ -1899,6 +1907,8 @@ enum AppMenu {
             case .importPrproj: m.chooseAndImportPrproj()
             case .importOtio: m.chooseAndImportOtio()
             case .importYmmp: m.chooseAndImportYmmp()
+            case .importEdl: m.chooseAndImportEdl()
+            case .importExo: m.chooseAndImportExo()
             case .importSVG: m.chooseAndImportSVG()
             case .importMIDI: m.chooseAndImportMIDI()
             case .importImageSequence: m.chooseAndImportImageSequence()

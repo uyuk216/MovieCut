@@ -186,6 +186,61 @@ extension ProjectModel {
         showInterchangeReport(title: report.title, lines: report.lines, hasLoss: report.hasLoss)
     }
 
+    // MARK: EDL 読み込み
+
+    /// 開くパネルで .edl を選び、今のプロジェクトを置き換える(1 回の Undo で戻せる)。
+    /// fps は EDL に記録されていないため、読み込み側の自動決定(ドロップフレームの証拠があれば 29.97、無ければ 30)に従う。
+    func chooseAndImportEdl() {
+        guard !isLocked else { return }
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [UTType(filenameExtension: "edl") ?? .data]
+        panel.canChooseDirectories = false
+        panel.canChooseFiles = true
+        panel.allowsMultipleSelection = false
+        panel.title = L10n.t("EDLを読み込む")
+        panel.message = L10n.t("EDL(CMX 3600)を読み込み、今のプロジェクトをその内容に置き換えます(取り消しで戻せます)。フレームレートは EDL に記録されていないため、内容から推定します。対応できない要素は、読み込み後に一覧でお知らせします。")
+
+        let run: (NSApplication.ModalResponse) -> Void = { [weak self] resp in
+            guard resp == .OK, let url = panel.url, let self else { return }
+            do {
+                let out = try EdlImporter.read(from: url)
+                self.applyRoot(out.project, name: "EDLを読み込む")
+                self.showInterchangeReport(title: "EDLを読み込みました", lines: out.report.summaryLines, hasLoss: out.report.hasLoss)
+            } catch {
+                let alert = NSAlert(error: error)
+                if let w = self.window { alert.beginSheetModal(for: w) } else { alert.runModal() }
+            }
+        }
+        FilePanelPresenter.shared.present(panel, window: window, completion: run)
+    }
+
+    // MARK: AviUtl プロジェクト(.exo)読み込み
+
+    /// 開くパネルで .exo を選び、今のプロジェクトを置き換える(1 回の Undo で戻せる)。
+    func chooseAndImportExo() {
+        guard !isLocked else { return }
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [UTType(filenameExtension: "exo") ?? .data]
+        panel.canChooseDirectories = false
+        panel.canChooseFiles = true
+        panel.allowsMultipleSelection = false
+        panel.title = L10n.t("AviUtl プロジェクト(.exo)を読み込む")
+        panel.message = L10n.t("AviUtl 拡張編集のプロジェクト(.exo)を読み込み、今のプロジェクトをその内容に置き換えます(取り消しで戻せます)。対応できない要素は、読み込み後に一覧でお知らせします。")
+
+        let run: (NSApplication.ModalResponse) -> Void = { [weak self] resp in
+            guard resp == .OK, let url = panel.url, let self else { return }
+            do {
+                let out = try ExoImporter.read(from: url)
+                self.applyRoot(out.project, name: "AviUtl プロジェクト(.exo)を読み込む")
+                self.showInterchangeReport(title: "AviUtl プロジェクトを読み込みました", lines: out.report.summaryLines, hasLoss: out.report.hasLoss)
+            } catch {
+                let alert = NSAlert(error: error)
+                if let w = self.window { alert.beginSheetModal(for: w) } else { alert.runModal() }
+            }
+        }
+        FilePanelPresenter.shared.present(panel, window: window, completion: run)
+    }
+
     // MARK: レポート表示(共通)
 
     private func showInterchangeReport(title: String, lines: [String], hasLoss: Bool) {
