@@ -141,6 +141,57 @@ final class ForeignProjectImportTests: XCTestCase {
         }
     }
 
+    func testImportFileEdlAndExo() throws {
+        let edl = """
+        TITLE: 経由テスト
+        FCM: NON-DROP FRAME
+
+        001  REEL1    V     C        00:00:01:00 00:00:03:00 00:00:00:00 00:00:02:00
+        * SOURCE FILE: /media/first.mp4
+        """
+        try withTempFile("a.edl", Data(edl.utf8)) { url in
+            let out = try ForeignProjectImporter.importFile(at: url)
+            XCTAssertEqual(out.format, .edl)
+            XCTAssertEqual(out.project.allClips.count, 1)
+            XCTAssertFalse(out.summaryLines.isEmpty)
+        }
+        let exo = """
+        [exedit]
+        width=640
+        height=360
+        rate=30
+        scale=1
+        length=30
+        audio_rate=44100
+        audio_ch=2
+        [0]
+        start=1
+        end=30
+        layer=1
+        overlay=1
+        camera=0
+        [0.0]
+        _name=画像ファイル
+        file=C:\\素材\\bg.png
+        [0.1]
+        _name=標準描画
+        X=0
+        Y=0
+        Z=0
+        拡大率=100
+        透明度=0
+        回転=0
+        blend=0
+        """
+        let exoData = try XCTUnwrap(exo.data(using: .shiftJIS))
+        try withTempFile("a.exo", exoData) { url in
+            let out = try ForeignProjectImporter.importFile(at: url)
+            XCTAssertEqual(out.format, .exo)
+            XCTAssertEqual(out.project.allClips.count, 1)
+            XCTAssertFalse(out.summaryLines.isEmpty)
+        }
+    }
+
     // MARK: 異常系
 
     func testNonXmemlXmlThrows() {

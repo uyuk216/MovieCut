@@ -29,6 +29,58 @@ final class ForeignFormatDocumentTests: XCTestCase {
         XCTAssertFalse(report.lines.isEmpty)
     }
 
+    func testOpeningEdlConvertsAndQueuesReport() throws {
+        let text = """
+        TITLE: 経由テスト
+        FCM: NON-DROP FRAME
+
+        001  REEL1    V     C        00:00:01:00 00:00:03:00 00:00:00:00 00:00:02:00
+        * SOURCE FILE: /media/first.mp4
+        """
+        let doc = try ProjectDocument(contentType: .edl, data: Data(text.utf8))
+        XCTAssertEqual(doc.model.project.allClips.count, 1)
+        let report = try XCTUnwrap(doc.model.pendingImportReport)
+        XCTAssertEqual(report.title, "EDLを読み込みました")
+        XCTAssertFalse(report.lines.isEmpty)
+    }
+
+    func testOpeningExoConvertsAndQueuesReport() throws {
+        let text = """
+        [exedit]
+        width=640
+        height=360
+        rate=30
+        scale=1
+        length=30
+        audio_rate=44100
+        audio_ch=2
+        [0]
+        start=1
+        end=30
+        layer=1
+        overlay=1
+        camera=0
+        [0.0]
+        _name=画像ファイル
+        file=C:\\素材\\bg.png
+        [0.1]
+        _name=標準描画
+        X=0
+        Y=0
+        Z=0
+        拡大率=100
+        透明度=0
+        回転=0
+        blend=0
+        """
+        let data = try XCTUnwrap(text.data(using: .shiftJIS))
+        let doc = try ProjectDocument(contentType: .exo, data: data)
+        XCTAssertEqual(doc.model.project.allClips.count, 1)
+        let report = try XCTUnwrap(doc.model.pendingImportReport)
+        XCTAssertEqual(report.title, "AviUtl プロジェクトを読み込みました")
+        XCTAssertFalse(report.lines.isEmpty)
+    }
+
     func testSnapshotRefusesForeignFormats() throws {
         let data = try prprojData()
         let doc = try ProjectDocument(contentType: .prproj, data: data)
