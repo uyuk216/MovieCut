@@ -169,6 +169,18 @@ ${SPARKLE_PLIST}
       <key>LSItemContentTypes</key><array><string>jp.local.moviecut.import.ymmp</string></array>
     </dict>
     <dict>
+      <key>CFBundleTypeName</key><string>EDL (.edl)</string>
+      <key>CFBundleTypeRole</key><string>Viewer</string>
+      <key>LSHandlerRank</key><string>Alternate</string>
+      <key>LSItemContentTypes</key><array><string>jp.local.moviecut.import.edl</string></array>
+    </dict>
+    <dict>
+      <key>CFBundleTypeName</key><string>AviUtl プロジェクト (.exo)</string>
+      <key>CFBundleTypeRole</key><string>Viewer</string>
+      <key>LSHandlerRank</key><string>Alternate</string>
+      <key>LSItemContentTypes</key><array><string>jp.local.moviecut.import.exo</string></array>
+    </dict>
+    <dict>
       <key>CFBundleTypeName</key><string>FCP XML (.xml)</string>
       <key>CFBundleTypeRole</key><string>Viewer</string>
       <key>LSHandlerRank</key><string>Alternate</string>
@@ -228,6 +240,24 @@ ${SPARKLE_PLIST}
       <key>UTTypeTagSpecification</key>
       <dict>
         <key>public.filename-extension</key><array><string>ymmp</string></array>
+      </dict>
+    </dict>
+    <dict>
+      <key>UTTypeIdentifier</key><string>jp.local.moviecut.import.edl</string>
+      <key>UTTypeDescription</key><string>EDL (.edl)</string>
+      <key>UTTypeConformsTo</key><array><string>public.data</string></array>
+      <key>UTTypeTagSpecification</key>
+      <dict>
+        <key>public.filename-extension</key><array><string>edl</string></array>
+      </dict>
+    </dict>
+    <dict>
+      <key>UTTypeIdentifier</key><string>jp.local.moviecut.import.exo</string>
+      <key>UTTypeDescription</key><string>AviUtl プロジェクト (.exo)</string>
+      <key>UTTypeConformsTo</key><array><string>public.data</string></array>
+      <key>UTTypeTagSpecification</key>
+      <dict>
+        <key>public.filename-extension</key><array><string>exo</string></array>
       </dict>
     </dict>
   </array>

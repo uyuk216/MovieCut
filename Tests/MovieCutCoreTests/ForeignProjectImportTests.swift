@@ -46,6 +46,8 @@ final class ForeignProjectImportTests: XCTestCase {
         XCTAssertEqual(ForeignProjectFormat.detect(fileExtension: "prproj"), .premiere)
         XCTAssertEqual(ForeignProjectFormat.detect(fileExtension: "otio"), .otio)
         XCTAssertEqual(ForeignProjectFormat.detect(fileExtension: "ymmp"), .ymmp)
+        XCTAssertEqual(ForeignProjectFormat.detect(fileExtension: "edl"), .edl)
+        XCTAssertEqual(ForeignProjectFormat.detect(fileExtension: "exo"), .exo)
     }
 
     func testDetectIgnoresCase() {
@@ -86,6 +88,31 @@ final class ForeignProjectImportTests: XCTestCase {
     func testImportDataOtio() throws {
         let out = try ForeignProjectImporter.importData(Data(otioText.utf8), format: .otio)
         XCTAssertEqual(out.format, .otio)
+        XCTAssertEqual(out.project.allClips.count, 1)
+        XCTAssertFalse(out.summaryLines.isEmpty)
+    }
+
+    func testImportDataEdl() throws {
+        let text = """
+        TITLE: 経由テスト
+        FCM: NON-DROP FRAME
+
+        001  REEL1    V     C        00:00:01:00 00:00:03:00 00:00:00:00 00:00:02:00
+        * SOURCE FILE: /media/first.mp4
+        """
+        let out = try ForeignProjectImporter.importData(Data(text.utf8), format: .edl)
+        XCTAssertEqual(out.format, .edl)
+        XCTAssertEqual(out.project.allClips.count, 1)
+        XCTAssertFalse(out.summaryLines.isEmpty)
+    }
+
+    func testImportDataExo() throws {
+        var p = Project.new()
+        var img = Clip(); img.type = .image; img.src = "/素材/背景.png"; img.start = 0; img.duration = 2
+        p.tracks[0].clips = [img]
+        let exported = ExoExporter.export(project: p)
+        let out = try ForeignProjectImporter.importData(exported.data, format: .exo)
+        XCTAssertEqual(out.format, .exo)
         XCTAssertEqual(out.project.allClips.count, 1)
         XCTAssertFalse(out.summaryLines.isEmpty)
     }

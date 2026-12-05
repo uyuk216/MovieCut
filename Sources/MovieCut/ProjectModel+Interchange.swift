@@ -261,6 +261,8 @@ extension ForeignProjectFormat {
         case .premiere: return "Premiere Pro プロジェクトを読み込みました"
         case .otio: return "OTIO を読み込みました"
         case .ymmp: return "YMM4プロジェクトを読み込みました"
+        case .edl: return "EDLを読み込みました"
+        case .exo: return "AviUtl プロジェクトを読み込みました"
         }
     }
     /// 取り消しメニューに出る操作名。
@@ -270,6 +272,8 @@ extension ForeignProjectFormat {
         case .premiere: return "Premiere Pro プロジェクト(.prproj)を読み込む"
         case .otio: return "OTIO を読み込む"
         case .ymmp: return "YMM4プロジェクト(.ymmp)を読み込む"
+        case .edl: return "EDLを読み込む"
+        case .exo: return "AviUtl プロジェクト(.exo)を読み込む"
         }
     }
 }

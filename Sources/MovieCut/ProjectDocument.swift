@@ -14,6 +14,10 @@ extension UTType {
     static let otio = UTType(importedAs: "jp.local.moviecut.import.otio", conformingTo: .data)
     /// YMM4プロジェクト(.ymmp)。読み込み専用。
     static let ymmp = UTType(importedAs: "jp.local.moviecut.import.ymmp", conformingTo: .data)
+    /// EDL(.edl)。読み込み専用。
+    static let edl = UTType(importedAs: "jp.local.moviecut.import.edl", conformingTo: .data)
+    /// AviUtl プロジェクト(.exo)。読み込み専用。
+    static let exo = UTType(importedAs: "jp.local.moviecut.import.exo", conformingTo: .data)
 }
 
 extension ForeignProjectFormat {
@@ -23,6 +27,8 @@ extension ForeignProjectFormat {
         else if contentType == .prproj { self = .premiere }
         else if contentType == .otio { self = .otio }
         else if contentType == .ymmp { self = .ymmp }
+        else if contentType == .edl { self = .edl }
+        else if contentType == .exo { self = .exo }
         else { return nil }
     }
 }
@@ -34,7 +40,7 @@ extension ForeignProjectFormat {
 final class ProjectDocument: ReferenceFileDocument {
     typealias Snapshot = Data
 
-    static var readableContentTypes: [UTType] { [.mcpjc, .ymproj, .xml, .prproj, .otio, .ymmp] }
+    static var readableContentTypes: [UTType] { [.mcpjc, .ymproj, .xml, .prproj, .otio, .ymmp, .edl, .exo] }
     static var writableContentTypes: [UTType] { [.mcpjc] }
 
     let model: ProjectModel

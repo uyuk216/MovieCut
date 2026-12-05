@@ -32,7 +32,7 @@ final class ForeignFormatDocumentTests: XCTestCase {
     func testSnapshotRefusesForeignFormats() throws {
         let data = try prprojData()
         let doc = try ProjectDocument(contentType: .prproj, data: data)
-        for t in [UTType.prproj, .otio, .ymmp, .xml] {
+        for t in [UTType.prproj, .otio, .ymmp, .xml, .edl, .exo] {
             XCTAssertThrowsError(try doc.snapshot(contentType: t), "\(t.identifier) へは保存しない")
         }
         XCTAssertNoThrow(try doc.snapshot(contentType: .mcpjc))

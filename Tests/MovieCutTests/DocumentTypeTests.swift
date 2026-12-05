@@ -13,13 +13,15 @@ final class DocumentTypeTests: XCTestCase {
         XCTAssertEqual(UTType.prproj.identifier, "jp.local.moviecut.import.prproj")
         XCTAssertEqual(UTType.otio.identifier, "jp.local.moviecut.import.otio")
         XCTAssertEqual(UTType.ymmp.identifier, "jp.local.moviecut.import.ymmp")
+        XCTAssertEqual(UTType.edl.identifier, "jp.local.moviecut.import.edl")
+        XCTAssertEqual(UTType.exo.identifier, "jp.local.moviecut.import.exo")
     }
 
     func testReadsForeignFormatsButWritesOnlyTheNewType() {
-        XCTAssertEqual(ProjectDocument.readableContentTypes, [.mcpjc, .ymproj, .xml, .prproj, .otio, .ymmp])
+        XCTAssertEqual(ProjectDocument.readableContentTypes, [.mcpjc, .ymproj, .xml, .prproj, .otio, .ymmp, .edl, .exo])
         XCTAssertEqual(ProjectDocument.writableContentTypes, [.mcpjc])
         XCTAssertFalse(ProjectDocument.writableContentTypes.contains(.ymproj), "旧形式には書き戻さない")
-        for t in [UTType.xml, .prproj, .otio, .ymmp] {
+        for t in [UTType.xml, .prproj, .otio, .ymmp, .edl, .exo] {
             XCTAssertFalse(ProjectDocument.writableContentTypes.contains(t), "他社形式には書き戻さない")
         }
     }

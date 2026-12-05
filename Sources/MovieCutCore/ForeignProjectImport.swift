@@ -6,6 +6,8 @@ public enum ForeignProjectFormat: Equatable, Sendable {
     case premiere
     case otio
     case ymmp
+    case edl
+    case exo
 
     /// 拡張子(大文字小文字は区別しない)から形式を引く。対応しない拡張子は nil(素材など別の扱いに回す)。
     public static func detect(fileExtension ext: String) -> ForeignProjectFormat? {
@@ -14,6 +16,8 @@ public enum ForeignProjectFormat: Equatable, Sendable {
         case "prproj": return .premiere
         case "otio": return .otio
         case "ymmp": return .ymmp
+        case "edl": return .edl
+        case "exo": return .exo
         default: return nil
         }
     }
@@ -64,6 +68,12 @@ public enum ForeignProjectImporter {
         case .ymmp:
             let o = try YmmpImporter.load(fileAt: url)
             return Output(project: o.project, summaryLines: o.report.summaryLines, hasLoss: o.report.hasLoss, format: format)
+        case .edl:
+            let o = try EdlImporter.read(from: url)
+            return Output(project: o.project, summaryLines: o.report.summaryLines, hasLoss: o.report.hasLoss, format: format)
+        case .exo:
+            let o = try ExoImporter.read(from: url)
+            return Output(project: o.project, summaryLines: o.report.summaryLines, hasLoss: o.report.hasLoss, format: format)
         }
     }
 
@@ -81,6 +91,13 @@ public enum ForeignProjectImporter {
             return Output(project: o.project, summaryLines: o.report.summaryLines, hasLoss: o.report.hasLoss, format: format)
         case .ymmp:
             let o = try YmmpImporter.convert(data: data)
+            return Output(project: o.project, summaryLines: o.report.summaryLines, hasLoss: o.report.hasLoss, format: format)
+        case .edl:
+            let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1) ?? String(decoding: data, as: UTF8.self)
+            let o = try EdlImporter.parse(text: text)
+            return Output(project: o.project, summaryLines: o.report.summaryLines, hasLoss: o.report.hasLoss, format: format)
+        case .exo:
+            let o = try ExoImporter.parse(data: data)
             return Output(project: o.project, summaryLines: o.report.summaryLines, hasLoss: o.report.hasLoss, format: format)
         }
     }
