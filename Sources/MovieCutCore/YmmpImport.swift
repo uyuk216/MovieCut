@@ -62,6 +62,27 @@ public enum YmmpImporter {
         public init() {}
         /// 変換できたアイテムの総数。
         public var convertedCount: Int { convertedCounts.values.reduce(0, +) }
+
+        /// 読み込めなかったもの・落ちたものがあるか(あれば読み込み後の案内を警告にする)。
+        public var hasLoss: Bool { !skipped.isEmpty || droppedEffectCount > 0 || droppedKeyframeItemCount > 0 }
+
+        /// 読み込み後に見せる要約(他の形式のインポータと同じ並び)。
+        public var summaryLines: [String] {
+            var lines = [String(format: L10n.t("読み込み: %d 件"), convertedCount)]
+            for s in skipped {
+                lines.append(String(format: L10n.t("読み込めませんでした [%@] %@: %@"), s.typeName, s.label, L10n.t(s.reason)))
+            }
+            if droppedEffectCount > 0 {
+                lines.append(String(format: L10n.t("注記: 対応できないエフェクト %d 件を読み飛ばしました"), droppedEffectCount))
+            }
+            if droppedKeyframeItemCount > 0 {
+                lines.append(String(format: L10n.t("注記: キーフレームのあるアイテム %d 件のアニメーションを読み飛ばしました"), droppedKeyframeItemCount))
+            }
+            for n in notes {
+                lines.append(String(format: L10n.t("注記: %@"), L10n.t(n)))
+            }
+            return lines
+        }
     }
 
     /// 変換結果。

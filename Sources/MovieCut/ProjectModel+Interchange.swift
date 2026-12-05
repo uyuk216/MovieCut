@@ -77,14 +77,7 @@ extension ProjectModel {
 
         let run: (NSApplication.ModalResponse) -> Void = { [weak self] resp in
             guard resp == .OK, let url = panel.url, let self else { return }
-            do {
-                let out = try FcpXmlImporter.read(from: url)
-                self.applyRoot(out.project, name: "FCP XMLを読み込む")
-                self.showInterchangeReport(title: "FCP XMLを読み込みました", lines: out.report.summaryLines, hasLoss: out.report.hasLoss)
-            } catch {
-                let alert = NSAlert(error: error)
-                if let w = self.window { alert.beginSheetModal(for: w) } else { alert.runModal() }
-            }
+            self.importForeignProject(at: url)
         }
         FilePanelPresenter.shared.present(panel, window: window, completion: run)
     }
@@ -104,14 +97,7 @@ extension ProjectModel {
 
         let run: (NSApplication.ModalResponse) -> Void = { [weak self] resp in
             guard resp == .OK, let url = panel.url, let self else { return }
-            do {
-                let out = try PrprojImporter.read(from: url)
-                self.applyRoot(out.project, name: "Premiere Pro プロジェクト(.prproj)を読み込む")
-                self.showInterchangeReport(title: "Premiere Pro プロジェクトを読み込みました", lines: out.report.summaryLines, hasLoss: out.report.hasLoss)
-            } catch {
-                let alert = NSAlert(error: error)
-                if let w = self.window { alert.beginSheetModal(for: w) } else { alert.runModal() }
-            }
+            self.importForeignProject(at: url)
         }
         FilePanelPresenter.shared.present(panel, window: window, completion: run)
     }
@@ -155,16 +141,49 @@ extension ProjectModel {
 
         let run: (NSApplication.ModalResponse) -> Void = { [weak self] resp in
             guard resp == .OK, let url = panel.url, let self else { return }
-            do {
-                let out = try OtioImporter.read(from: url)
-                self.applyRoot(out.project, name: "OTIO を読み込む")
-                self.showInterchangeReport(title: "OTIO を読み込みました", lines: out.report.summaryLines, hasLoss: out.report.hasLoss)
-            } catch {
-                let alert = NSAlert(error: error)
-                if let w = self.window { alert.beginSheetModal(for: w) } else { alert.runModal() }
-            }
+            self.importForeignProject(at: url)
         }
         FilePanelPresenter.shared.present(panel, window: window, completion: run)
+    }
+
+    // MARK: 他社形式の取り込み(パネル・ドロップ・「開く」共通)
+
+    /// パネル・ドロップ共通: 他社形式ファイルを読み込み、今のプロジェクトを置き換える(1 回の Undo で戻せる)。
+    func importForeignProject(at url: URL) {
+        guard !isLocked else { return }
+        do {
+            let out = try ForeignProjectImporter.importFile(at: url)
+            applyRoot(out.project, name: out.format.importActionName)
+            showInterchangeReport(title: out.format.importReportTitle, lines: out.summaryLines, hasLoss: out.hasLoss)
+        } catch {
+            let alert = NSAlert(error: error)
+            if let w = window { alert.beginSheetModal(for: w) } else { alert.runModal() }
+        }
+    }
+
+    /// 開くパネルで .ymmp を選び、今のプロジェクトを置き換える(1 回の Undo で戻せる)。
+    func chooseAndImportYmmp() {
+        guard !isLocked else { return }
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [UTType(filenameExtension: "ymmp") ?? .data]
+        panel.canChooseDirectories = false
+        panel.canChooseFiles = true
+        panel.allowsMultipleSelection = false
+        panel.title = L10n.t("YMM4プロジェクト(.ymmp)を読み込む")
+        panel.message = L10n.t("YMM4(ゆっくりMovieMaker4)のプロジェクト(.ymmp)を読み込み、今のプロジェクトをその内容に置き換えます(取り消しで戻せます)。対応できない要素は、読み込み後に一覧でお知らせします。")
+
+        let run: (NSApplication.ModalResponse) -> Void = { [weak self] resp in
+            guard resp == .OK, let url = panel.url, let self else { return }
+            self.importForeignProject(at: url)
+        }
+        FilePanelPresenter.shared.present(panel, window: window, completion: run)
+    }
+
+    /// 「開く」で他社形式を取り込んだ書類が、画面に出たときに 1 度だけレポートを見せる。
+    func presentPendingImportReportIfNeeded() {
+        guard let report = pendingImportReport else { return }
+        pendingImportReport = nil
+        showInterchangeReport(title: report.title, lines: report.lines, hasLoss: report.hasLoss)
     }
 
     // MARK: レポート表示(共通)
@@ -176,5 +195,26 @@ extension ProjectModel {
         alert.informativeText = lines.joined(separator: "\n")
         alert.addButton(withTitle: "OK")
         if let w = window { alert.beginSheetModal(for: w) } else { alert.runModal() }
+    }
+}
+
+extension ForeignProjectFormat {
+    /// 読み込み後のレポートのタイトル(showInterchangeReport が翻訳する)。
+    var importReportTitle: String {
+        switch self {
+        case .fcpXML: return "FCP XMLを読み込みました"
+        case .premiere: return "Premiere Pro プロジェクトを読み込みました"
+        case .otio: return "OTIO を読み込みました"
+        case .ymmp: return "YMM4プロジェクトを読み込みました"
+        }
+    }
+    /// 取り消しメニューに出る操作名。
+    var importActionName: String {
+        switch self {
+        case .fcpXML: return "FCP XMLを読み込む"
+        case .premiere: return "Premiere Pro プロジェクト(.prproj)を読み込む"
+        case .otio: return "OTIO を読み込む"
+        case .ymmp: return "YMM4プロジェクト(.ymmp)を読み込む"
+        }
     }
 }

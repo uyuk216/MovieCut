@@ -476,6 +476,8 @@ final class ProjectModel: ObservableObject {
     var offeredMissingMediaOnOpen = false
     /// 新しい版の形式のファイルを開いたときの、開いたままの中身(最初の保存の前に世代バックアップへ残す)。バックアップ済み・通常のファイルは nil。
     var newerFormatOriginal: Data?
+    /// 他社形式のファイルを「開く」で取り込んだ直後の変換レポート。開いた画面で 1 度だけ見せる(ProjectDocument が入れる)。
+    var pendingImportReport: (title: String, lines: [String], hasLoss: Bool)?
     /// 新しい版の警告を出したか(書類ごとに 1 回だけ)。
     var warnedNewerFormat = false
     weak var window: NSWindow?

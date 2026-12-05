@@ -150,6 +150,30 @@ ${SPARKLE_PLIST}
       <key>LSHandlerRank</key><string>Alternate</string>
       <key>LSItemContentTypes</key><array><string>jp.local.yukkuri-editor.project</string></array>
     </dict>
+    <dict>
+      <key>CFBundleTypeName</key><string>Premiere Pro プロジェクト (.prproj)</string>
+      <key>CFBundleTypeRole</key><string>Viewer</string>
+      <key>LSHandlerRank</key><string>Alternate</string>
+      <key>LSItemContentTypes</key><array><string>jp.local.moviecut.import.prproj</string></array>
+    </dict>
+    <dict>
+      <key>CFBundleTypeName</key><string>OpenTimelineIO (.otio)</string>
+      <key>CFBundleTypeRole</key><string>Viewer</string>
+      <key>LSHandlerRank</key><string>Alternate</string>
+      <key>LSItemContentTypes</key><array><string>jp.local.moviecut.import.otio</string></array>
+    </dict>
+    <dict>
+      <key>CFBundleTypeName</key><string>YMM4プロジェクト (.ymmp)</string>
+      <key>CFBundleTypeRole</key><string>Viewer</string>
+      <key>LSHandlerRank</key><string>Alternate</string>
+      <key>LSItemContentTypes</key><array><string>jp.local.moviecut.import.ymmp</string></array>
+    </dict>
+    <dict>
+      <key>CFBundleTypeName</key><string>FCP XML (.xml)</string>
+      <key>CFBundleTypeRole</key><string>Viewer</string>
+      <key>LSHandlerRank</key><string>Alternate</string>
+      <key>LSItemContentTypes</key><array><string>public.xml</string></array>
+    </dict>
   </array>
   <key>UTExportedTypeDeclarations</key>
   <array>
@@ -177,6 +201,33 @@ ${SPARKLE_PLIST}
       <key>UTTypeTagSpecification</key>
       <dict>
         <key>public.filename-extension</key><array><string>ymproj</string></array>
+      </dict>
+    </dict>
+    <dict>
+      <key>UTTypeIdentifier</key><string>jp.local.moviecut.import.prproj</string>
+      <key>UTTypeDescription</key><string>Premiere Pro プロジェクト (.prproj)</string>
+      <key>UTTypeConformsTo</key><array><string>public.data</string></array>
+      <key>UTTypeTagSpecification</key>
+      <dict>
+        <key>public.filename-extension</key><array><string>prproj</string></array>
+      </dict>
+    </dict>
+    <dict>
+      <key>UTTypeIdentifier</key><string>jp.local.moviecut.import.otio</string>
+      <key>UTTypeDescription</key><string>OpenTimelineIO (.otio)</string>
+      <key>UTTypeConformsTo</key><array><string>public.data</string></array>
+      <key>UTTypeTagSpecification</key>
+      <dict>
+        <key>public.filename-extension</key><array><string>otio</string></array>
+      </dict>
+    </dict>
+    <dict>
+      <key>UTTypeIdentifier</key><string>jp.local.moviecut.import.ymmp</string>
+      <key>UTTypeDescription</key><string>YMM4プロジェクト (.ymmp)</string>
+      <key>UTTypeConformsTo</key><array><string>public.data</string></array>
+      <key>UTTypeTagSpecification</key>
+      <dict>
+        <key>public.filename-extension</key><array><string>ymmp</string></array>
       </dict>
     </dict>
   </array>

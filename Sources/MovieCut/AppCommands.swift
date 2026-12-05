@@ -64,6 +64,7 @@ struct AppCommands: Commands {
             MenuSection { s, run in
                 items(AppMenuSpec.file(s), run)
                 MenuItemView(spec: AppMenuSpec.otioImport(s), perform: run)
+                MenuItemView(spec: AppMenuSpec.ymmpImport(s), perform: run)
                 MenuItemView(spec: AppMenuSpec.subtitleImport(s), perform: run)
                 MenuItemView(spec: AppMenuSpec.mediaRelink(s), perform: run)
                 MenuItemView(spec: AppMenuSpec.unusedMediaItem(s), perform: run)
