@@ -146,7 +146,7 @@ final class ReverseVideoFrames {
             if pts >= end { break }
             var img: CGImage?
             VTCreateCGImageFromCVPixelBuffer(pb, options: nil, imageOut: &img)
-            if let img { list.append((pts, img)) }
+            if let img { list.append((pts, FrameColorSpace.normalized(img, sourceTaggedBT601: FrameColorSpace.bufferTaggedBT601(pb)))) }   // M-1
             // 想定よりコマが細かい素材でも、メモリは上限のまま(古いほうを捨てる。必要なのは終わり側)
             if list.count > chunkFrames + 16 { list.removeFirst(16) }
         }

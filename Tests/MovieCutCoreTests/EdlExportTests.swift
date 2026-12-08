@@ -100,9 +100,22 @@ final class EdlExportTests: XCTestCase {
         XCTAssertEqual(EdlExporter.reelName(for: "/m/interview01.mp4", used: &used), "INTERVIE", "同じ素材は同じリール名")
         XCTAssertEqual(EdlExporter.reelName(for: nil, used: &used), "AX")
         XCTAssertEqual(EdlExporter.reelName(for: "/m/テスト.mp4", used: &used), "AX2", "AX が使われていれば連番で一意にする")
+
         var fresh: [String: String] = [:]
         XCTAssertEqual(EdlExporter.reelName(for: "/m/テスト.mp4", used: &fresh), "AX", "英数字にできない名前は AX")
         for (_, reel) in used { XCTAssertLessThanOrEqual(reel.count, 8) }
+    }
+
+    /// BC4-12 回帰: 先頭8文字が同一の素材が100本以上あっても、リール名は重複しない。
+    /// 旧実装は連番 2...99 で打ち切られ、100件目以降に衝突した名前をそのまま返した。
+    func testReelNamesStayUniqueBeyond100Collisions() {
+        var used: [String: String] = [:]
+        var names: [String] = []
+        for i in 1...150 {
+            names.append(EdlExporter.reelName(for: "/m/ABCDEFGH\(String(format: "%03d", i)).mp4", used: &used))
+        }
+        XCTAssertEqual(Set(names).count, names.count, "150本全て一意: \(names)")
+        XCTAssertTrue(names.allSatisfy { $0.count <= 8 }, "8文字以内: \(names)")
     }
 
     // MARK: タイムコード

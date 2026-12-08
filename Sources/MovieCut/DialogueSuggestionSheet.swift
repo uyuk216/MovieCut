@@ -14,6 +14,7 @@ struct DialogueSuggestionSheet: View {
     @State private var suggestions: [DialogueSuggestion]?
     @State private var selected: Set<Int> = []
     @State private var generating = false
+    @State private var importNotice: String?
 
     private var configured: Bool { model.textGenerationConfigured }
 
@@ -79,6 +80,10 @@ struct DialogueSuggestionSheet: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, minHeight: 120, alignment: .topLeading)
             }
+            if let importNotice {
+                Text(L10n.t(importNotice)).font(MCDesign.Font.subheadline).foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             HStack {
                 Spacer()
                 Button(L10n.t("キャンセル")) { dismiss() }.keyboardShortcut(.cancelAction)
@@ -105,7 +110,12 @@ struct DialogueSuggestionSheet: View {
     private func importSelected() {
         guard let list = suggestions else { return }
         let chosen = list.enumerated().filter { selected.contains($0.offset) }.map(\.element)
-        _ = model.importDialogueSuggestions(chosen)
+        // 0 行(何も起きなかった)のときは閉じず、その旨をシート内に出す
+        guard model.importDialogueSuggestions(chosen) > 0 else {
+            importNotice = ProjectModel.dialogueImportNothingNotice
+            return
+        }
+        importNotice = nil
         model.showDialogueSuggestionSheet = false
         dismiss()
     }

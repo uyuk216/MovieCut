@@ -129,6 +129,18 @@ final class TextGenerationTests: XCTestCase {
 
     // MARK: CLI 接続先(仕様08 §6)
 
+    func testCLIPathOverrideCapturedFromSameDefaults() {
+        // 読み込み元と同じ保存先に書かれた CLI パスを拾うこと(精査の要確認4)
+        let d = freshDefaults()
+        d.set("/bin/cat", forKey: AISettings.claudeCodePathKey)
+        d.set("claudeCode", forKey: "textgen.backend")
+        let s = TextGenerationSettings.load(from: d)
+        XCTAssertEqual(s.backend, .claudeCode)
+        XCTAssertEqual(s.pathOverride(for: .claudeCode), "/bin/cat")
+        XCTAssertTrue(s.isConfigured)
+        XCTAssertTrue(s.destinationDescription.contains("/bin/cat"))
+    }
+
     func testBackendRoundTrip() {
         let d = freshDefaults()
         XCTAssertEqual(TextGenerationSettings.load(from: d).backend, .http)

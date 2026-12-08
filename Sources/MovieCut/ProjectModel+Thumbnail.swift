@@ -15,26 +15,35 @@ extension ProjectModel {
         let run: (NSApplication.ModalResponse) -> Void = { [weak self] resp in
             guard resp == .OK, let url = panel.url, let self else { return }
             Task { @MainActor in
-                if self.exportThumbnail(to: url) { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+                if await self.exportThumbnail(to: url) { NSWorkspace.shared.activateFileViewerSelecting([url]) }
             }
         }
         FilePanelPresenter.shared.present(panel, window: window, completion: run)
     }
 
     /// 今の再生位置のコマを 1280×720 で `url` に書く(形式は拡張子。未知の拡張子は PNG)。
+    /// 描画と書き込みは重いので背景で実行し、結果の反映だけをメインで行う。
     @discardableResult
-    func exportThumbnail(to url: URL) -> Bool {
+    func exportThumbnail(to url: URL) async -> Bool {
         guard canExport else { return false }
+        busyMessage = "サムネイルを書き出しています…"
         let format = StillFormat(pathExtension: url.pathExtension) ?? .png
-        do {
-            try ThumbnailExporter.write(project: project, at: stillTime, format: format, to: url, pluginEffectProviders: AppServices.pluginEffectProviders)
-            statusText = "サムネイル（1280×720）を \(url.lastPathComponent) に書き出しました"
-            return true
-        } catch {
+        let project = self.project, time = stillTime
+        let providers = AppServices.pluginEffectProviders
+        let failure: Error? = await Task.detached(priority: .userInitiated) { () -> Error? in
+            do {
+                try ThumbnailExporter.write(project: project, at: time, format: format, to: url, pluginEffectProviders: providers)
+                return nil
+            } catch { return error }
+        }.value
+        busyMessage = nil
+        if let error = failure {
             statusText = "サムネイルの書き出しに失敗しました"
             errorTitle = "書き出せませんでした"
             errorMessage = error.localizedDescription
             return false
         }
+        statusText = "サムネイル（1280×720）を \(url.lastPathComponent) に書き出しました"
+        return true
     }
 }

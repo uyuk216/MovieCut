@@ -16,8 +16,8 @@ struct SharedPresetSection: View {
 
     private var names: [String] {
         switch kind {
-        case .exportPreset: return CustomExportPresetStore.load(from: CustomExportPresetStore.defaultURL()).map(\.name)
-        case .itemTemplate: return (ItemTemplateStore.standard()?.load() ?? []).map(\.name)
+        case .exportPreset: return CustomExportPresetCache.presets.map(\.name)
+        case .itemTemplate: return ItemTemplateLibraryCache.userTemplates.map(\.name)
         case .colorCorrection: return colorEffectChoices.map(\.0)
         default: return []
         }
@@ -55,9 +55,9 @@ struct SharedPresetSection: View {
     private func currentContent() -> SharedPresetContent? {
         switch kind {
         case .exportPreset:
-            return CustomExportPresetStore.load(from: CustomExportPresetStore.defaultURL()).first { $0.name == pick }.map { .exportPreset($0) }
+            return CustomExportPresetCache.presets.first { $0.name == pick }.map { .exportPreset($0) }
         case .itemTemplate:
-            return (ItemTemplateStore.standard()?.load() ?? []).first { $0.name == pick }.map { .itemTemplate($0) }
+            return ItemTemplateLibraryCache.userTemplates.first { $0.name == pick }.map { .itemTemplate($0) }
         case .colorCorrection:
             return (colorEffectChoices.first { $0.0 == pick } ?? colorEffectChoices.first).map { .colorCorrection($0.1) }
         case .gradeNodes:
@@ -101,14 +101,21 @@ struct SharedPresetSection: View {
         }
     }
 
+    /// 一覧が変わったあとの選択。今の選択が残っていればそのまま、無ければ先頭、一覧が空なら今のまま。
+    static func keepingSelection(_ current: String, in names: [String]) -> String {
+        names.contains(current) ? current : (names.first ?? current)
+    }
+
     private func apply(_ p: SharedPreset) throws -> String {
         switch p.content {
         case .exportPreset(let e):
             guard let url = CustomExportPresetStore.defaultURL(), SharedPresetLibrary.add(e, toExportPresetsAt: url) else { return L10n.t("書き出しプリセットを追加できませんでした(上限など)。") }
+            CustomExportPresetCache.invalidate()
+            pick = Self.keepingSelection(pick, in: names)
             return String(format: L10n.t("書き出しプリセット「%@」を読み込みました(同名があるときは名前を変えて追加します)。"), e.name)
         case .itemTemplate(let t):
             guard let store = ItemTemplateStore.standard(), SharedPresetLibrary.add(t, to: store) else { return L10n.t("アイテムテンプレートを追加できませんでした(上限など)。") }
-            Task { @MainActor in ItemTemplateLibraryCache.invalidate() }
+            ItemTemplateLibraryCache.invalidate()
             return String(format: L10n.t("アイテムテンプレート「%@」を読み込みました。"), t.name)
         case .colorCorrection(let e):
             guard let model, let ids = Optional(model.selectedClipIDs), !ids.isEmpty else { return L10n.t("色補正を入れるクリップを選んでください。") }

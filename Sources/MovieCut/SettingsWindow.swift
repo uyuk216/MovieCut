@@ -13,6 +13,8 @@ enum SettingsWindowController {
 
     /// true の間は実ウィンドウを作らない(単体テスト用。要求の回数だけ数える)。
     static var suppressWindow = false
+    /// 既存ウィンドウを再表示したとき(設定画面が外部ツールを探し直す合図)。
+    static let didReshowNotification = Notification.Name("MovieCut.SettingsWindowDidReshow")
 
     /// 設定ウィンドウを出す(あれば前面へ)。`present: false` は要求だけ数えて実ウィンドウを作らない(テスト・静かな検証用)。
     static func show(present: Bool = true) {
@@ -20,6 +22,7 @@ enum SettingsWindowController {
         guard present, !suppressWindow else { return }
         if let w = window {
             w.makeKeyAndOrderFront(nil)
+            NotificationCenter.default.post(name: didReshowNotification, object: nil)
             return
         }
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 720), styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)

@@ -104,15 +104,32 @@ extension ProjectModel {
     func saveCurrentTextStyle(named name: String, clipId: String? = nil) -> String? {
         guard let id = clipId ?? selectedClipId, let c = clip(id), c.type == .text else { return nil }
         let sid = textStyles.add(name: name, look: TextLook(of: c))
-        if sid != nil { statusText = "スタイルを保存しました: " + (TextStyleLibrary.sanitizedName(name) ?? name) }
+        if sid != nil {
+            if textStyles.lastPersistFailed { reportTextStylePersistFailure() }
+            else { statusText = "スタイルを保存しました: " + (TextStyleLibrary.sanitizedName(name) ?? name) }
+        }
         return sid
     }
 
     @discardableResult
-    func renameTextStyle(id: String, to name: String) -> Bool { textStyles.rename(id: id, to: name) }
+    func renameTextStyle(id: String, to name: String) -> Bool {
+        let ok = textStyles.rename(id: id, to: name)
+        if ok, textStyles.lastPersistFailed { reportTextStylePersistFailure() }
+        return ok
+    }
 
     @discardableResult
-    func deleteTextStyle(id: String) -> Bool { textStyles.delete(id: id) }
+    func deleteTextStyle(id: String) -> Bool {
+        let ok = textStyles.delete(id: id)
+        if ok, textStyles.lastPersistFailed { reportTextStylePersistFailure() }
+        return ok
+    }
+
+    /// 保存した文字スタイルを端末に書けなかったとき。画面上では変わって見えるが、アプリを閉じると消える。
+    private func reportTextStylePersistFailure() {
+        errorTitle = "文字スタイルを保存できませんでした"
+        errorMessage = "いまの画面には反映されていますが、アプリを終了すると消えます。スタイルの内容に壊れた数値がないか確認してください。"
+    }
 
     // MARK: 吹き出し(B-2)
 

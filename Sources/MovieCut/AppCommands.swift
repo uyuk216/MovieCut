@@ -64,6 +64,9 @@ struct AppCommands: Commands {
             MenuSection { s, run in
                 items(AppMenuSpec.file(s), run)
                 MenuItemView(spec: AppMenuSpec.otioImport(s), perform: run)
+                MenuItemView(spec: AppMenuSpec.ymmpImport(s), perform: run)
+                MenuItemView(spec: AppMenuSpec.edlImport(s), perform: run)
+                MenuItemView(spec: AppMenuSpec.exoImport(s), perform: run)
                 MenuItemView(spec: AppMenuSpec.subtitleImport(s), perform: run)
                 MenuItemView(spec: AppMenuSpec.mediaRelink(s), perform: run)
                 MenuItemView(spec: AppMenuSpec.unusedMediaItem(s), perform: run)
@@ -280,7 +283,7 @@ struct AppCommands: Commands {
                 Divider()
                 MenuItemView(spec: AppMenuSpec.exportCurrent(s), perform: run)
                 Menu(L10n.t("書き出しプリセット")) {
-                    items(AppMenuSpec.exportPresets(s, custom: CustomExportPresetStore.load(from: CustomExportPresetStore.defaultURL())), run)
+                    items(AppMenuSpec.exportPresets(s, custom: CustomExportPresetCache.presets), run)
                     Divider()
                     MenuItemView(spec: AppMenuSpec.saveCustomPreset(s), perform: run)
                 }

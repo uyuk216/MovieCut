@@ -62,6 +62,27 @@ public enum YmmpImporter {
         public init() {}
         /// 変換できたアイテムの総数。
         public var convertedCount: Int { convertedCounts.values.reduce(0, +) }
+
+        /// 読み込めなかったもの・落ちたものがあるか(あれば読み込み後の案内を警告にする)。
+        public var hasLoss: Bool { !skipped.isEmpty || droppedEffectCount > 0 || droppedKeyframeItemCount > 0 }
+
+        /// 読み込み後に見せる要約(他の形式のインポータと同じ並び)。
+        public var summaryLines: [String] {
+            var lines = [String(format: L10n.t("読み込み: %d 件"), convertedCount)]
+            for s in skipped {
+                lines.append(String(format: L10n.t("読み込めませんでした [%@] %@: %@"), s.typeName, s.label, L10n.t(s.reason)))
+            }
+            if droppedEffectCount > 0 {
+                lines.append(String(format: L10n.t("注記: 対応できないエフェクト %d 件を読み飛ばしました"), droppedEffectCount))
+            }
+            if droppedKeyframeItemCount > 0 {
+                lines.append(String(format: L10n.t("注記: キーフレームのあるアイテム %d 件のアニメーションを読み飛ばしました"), droppedKeyframeItemCount))
+            }
+            for n in notes {
+                lines.append(String(format: L10n.t("注記: %@"), L10n.t(n)))
+            }
+            return lines
+        }
     }
 
     /// 変換結果。
@@ -152,6 +173,9 @@ public enum YmmpImporter {
         }
         project.mediaPool = conv.mediaPool
         report.notes.append(contentsOf: conv.notes)
+        // 他の取り込み(FCPXML／Prproj／OTIO)と同様、読み込み直後の整えを通す(BC4-08)。
+        // 細工した .ymmp の巨大な長さ・速度や無制限のレイヤー数を素通ししないため。
+        try project.sanitizeLoaded()
         return Output(project: project, report: report)
     }
 

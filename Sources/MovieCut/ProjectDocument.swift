@@ -8,6 +8,29 @@ extension UTType {
     /// 旧形式 `.ymproj`(中身は同じ JSON)。読み込み専用の互換。Info.plist の UTImportedTypeDeclarations と同じ識別子。
     /// 新しい型に適合させてある(= 旧ファイルも「Movie Cut のプロジェクト」として開ける)。
     static let ymproj = UTType(importedAs: "jp.local.yukkuri-editor.project", conformingTo: .mcpjc)
+    /// Premiere Pro プロジェクト(.prproj)。読み込み専用(変換して開く。保存は .mcpjc のみ)。
+    static let prproj = UTType(importedAs: "jp.local.moviecut.import.prproj", conformingTo: .data)
+    /// OpenTimelineIO(.otio)。読み込み専用。
+    static let otio = UTType(importedAs: "jp.local.moviecut.import.otio", conformingTo: .data)
+    /// YMM4プロジェクト(.ymmp)。読み込み専用。
+    static let ymmp = UTType(importedAs: "jp.local.moviecut.import.ymmp", conformingTo: .data)
+    /// EDL(.edl)。読み込み専用。
+    static let edl = UTType(importedAs: "jp.local.moviecut.import.edl", conformingTo: .data)
+    /// AviUtl プロジェクト(.exo)。読み込み専用。
+    static let exo = UTType(importedAs: "jp.local.moviecut.import.exo", conformingTo: .data)
+}
+
+extension ForeignProjectFormat {
+    /// 「開く」で渡された読み取り型から他社形式を引く。自前形式(.mcpjc/.ymproj)は nil。
+    init?(contentType: UTType) {
+        if contentType == .xml { self = .fcpXML }
+        else if contentType == .prproj { self = .premiere }
+        else if contentType == .otio { self = .otio }
+        else if contentType == .ymmp { self = .ymmp }
+        else if contentType == .edl { self = .edl }
+        else if contentType == .exo { self = .exo }
+        else { return nil }
+    }
 }
 
 /// `.mcpjc` のドキュメント(旧 `.ymproj` も開ける)。開く/保存/別名/最近/未保存マークは DocumentGroup(NSDocument)が受け持つ。
@@ -17,7 +40,7 @@ extension UTType {
 final class ProjectDocument: ReferenceFileDocument {
     typealias Snapshot = Data
 
-    static var readableContentTypes: [UTType] { [.mcpjc, .ymproj] }
+    static var readableContentTypes: [UTType] { [.mcpjc, .ymproj, .xml, .prproj, .otio, .ymmp, .edl, .exo] }
     static var writableContentTypes: [UTType] { [.mcpjc] }
 
     let model: ProjectModel
@@ -31,9 +54,22 @@ final class ProjectDocument: ReferenceFileDocument {
         onMain { model.startAutosave(restored: restored != nil) }
     }
 
-    required init(configuration: ReadConfiguration) throws {
+    required convenience init(configuration: ReadConfiguration) throws {
         guard let data = configuration.file.regularFileContents else {
             throw CocoaError(.fileReadCorruptFile)
+        }
+        try self.init(contentType: configuration.contentType, data: data)
+    }
+
+    /// 読み込み本体(ReadConfiguration はテストから作れないので、型と中身を直接受ける口を分けてある)。
+    init(contentType: UTType, data: Data) throws {
+        if let format = ForeignProjectFormat(contentType: contentType) {
+            // 他社形式: 変換して開く。変換レポートは画面が出たときに見せる(pendingImportReport)。
+            let out = try ForeignProjectImporter.importData(data, format: format)
+            model = onMain { ProjectModel(project: out.project) }
+            onMain { model.pendingImportReport = (title: format.importReportTitle, lines: out.summaryLines, hasLoss: out.hasLoss) }
+            onMain { model.startAutosave() }
+            return
         }
         // 旧形式(キャラクターが立ち絵を持つ)は、立ち絵素材 + 立ち絵クリップへ移して開く(保存すると新形式)
         let p = try Project.decodeMigrating(from: data)
@@ -44,6 +80,10 @@ final class ProjectDocument: ReferenceFileDocument {
     }
 
     func snapshot(contentType: UTType) throws -> Data {
+        // 他社形式へは絶対に書き戻さない(書き出す中身は Movie Cut の JSON なので、書き戻すと元の他社ファイルを壊す)。
+        if ForeignProjectFormat(contentType: contentType) != nil {
+            throw CocoaError(.featureUnsupported, userInfo: [NSLocalizedDescriptionKey: "読み込んだ元のファイル(他社形式)へは保存できません。「別名で保存…」で Movie Cut 形式(.mcpjc)として保存してください。"])
+        }
         // 主スレッド以外から呼ばれる(保存中は主スレッドが待っている)ので、写しから作る。
         // 素材のフィンガープリントもここで最新にする(キャッシュで変わったものだけハッシュし直す)
         let data = try ProjectModel.encodeForSave(model.mirror.get(), folder: model.mirror.projectFolder, cache: model.fingerprintCache)

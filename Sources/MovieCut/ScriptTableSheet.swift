@@ -79,7 +79,7 @@ struct ScriptTableSheet: View {
             if let n = notice { Text(L10n.t(n)).font(MCDesign.Font.subheadline).foregroundStyle(.red) }
             HStack {
                 Text(String(format: L10n.t("%d 行"), rows.count)).font(MCDesign.Font.subheadline).foregroundStyle(MCDesign.Color.textSecondary)
-                Button(L10n.t("AIでセリフ案…")) { model.openDialogueSuggestionsFromScriptTable() }
+                Button(L10n.t("AIでセリフ案…")) { openSuggestions() }
                 Spacer()
                 Button(L10n.t("キャンセル")) { dismiss() }.keyboardShortcut(.cancelAction)
                 Button(L10n.t("保存")) { save() }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
@@ -95,15 +95,21 @@ struct ScriptTableSheet: View {
         }
     }
 
+    /// 編集中の行を書き戻してからセリフ案へ切り替える。書き戻せないときは切り替えず、理由を出す。
+    private func openSuggestions() {
+        let r = model.openDialogueSuggestionsFromScriptTable(committing: rows.map(\.voiceLine))
+        if r.blocked { notice = "ロック中などで保存できないため、セリフ案へは切り替えませんでした" }
+        else if r.emptyCount > 0 { notice = ProjectModel.scriptTableEmptyNotice(r) }
+    }
+
     private func save() {
-        // セリフを空にした行は当てられない。開いたまま知らせる(ほかの行は反映済み)
-        let empty = rows.filter { $0.spoken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.count
-        let applied = model.commitScriptTable(rows.map(\.voiceLine))
-        if model.isLocked {
+        // 空のセリフ行は反映前に数え、「反映した行」と「取り込めなかった行」を正確に伝える(反映済みなのに未保存風の案内は出さない)
+        let r = model.saveScriptTableRows(rows.map(\.voiceLine))
+        if r.blocked {
             notice = "ロック中のため保存できませんでした"; return
         }
-        if empty > 0 {
-            notice = "セリフが空の \(empty) 行は反映されませんでした(反映できた行: \(applied))。セリフを入れるか、キャンセルで閉じてください。"
+        if r.emptyCount > 0 {
+            notice = ProjectModel.scriptTableEmptyNotice(r)
             return
         }
         model.showScriptTableSheet = false

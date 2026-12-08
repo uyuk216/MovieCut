@@ -213,10 +213,12 @@ public extension Array where Element == AUParameterDescriptor {
         for p in self {
             if !seen.insert(p.id).inserted { issues.append("パラメータ ID \(p.id) が重複している") }
             if p.title.trimmingCharacters(in: .whitespaces).isEmpty { issues.append("パラメータ \(p.id) の名称が空") }
-            if !p.defaultValue.isFinite || !(p.minValue...p.maxValue).contains(p.defaultValue) {
+            // 範囲が潰れている・有限でない記述子では ClosedRange を作らない(生成自体が落ちるため)。
+            // その場合は既定値の範囲チェックをせず、「範囲が潰れている」として報告する(BC4-07)。
+            if !p.defaultValue.isFinite || (p.minValue <= p.maxValue && !(p.minValue...p.maxValue).contains(p.defaultValue)) {
                 issues.append("パラメータ \(p.id)「\(p.title)」の既定値が範囲外")
             }
-            if p.minValue >= p.maxValue { issues.append("パラメータ \(p.id)「\(p.title)」の範囲が潰れている") }
+            if p.minValue >= p.maxValue || !p.minValue.isFinite || !p.maxValue.isFinite { issues.append("パラメータ \(p.id)「\(p.title)」の範囲が潰れている") }
         }
         return issues
     }

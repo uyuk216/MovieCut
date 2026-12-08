@@ -1,6 +1,7 @@
 import SwiftUI
 import AppKit
 import AVFoundation
+import ImageIO
 import MovieCutCore
 
 /// 素材ブラウザのサムネイル。動画は先頭付近の 1 コマ、画像は読み込み、音声は絵を持たない(種類のアイコンを出す)。
@@ -15,7 +16,11 @@ enum MediaThumbnail {
         var image: NSImage?
         switch item.kind {
         case .image:
-            image = NSImage(contentsOf: item.url)
+            // 読み込みとデコードは背景で行い、メインへは出来上がった画像だけを渡す
+            let url = item.url, side = maxSide
+            if let cg = await Task.detached(priority: .utility, operation: { decodeImage(at: url, maxSide: side) }).value {
+                image = NSImage(cgImage: cg, size: .zero)
+            }
         case .video:
             let gen = AVAssetImageGenerator(asset: AVURLAsset(url: item.url))
             gen.appliesPreferredTrackTransform = true
@@ -33,6 +38,18 @@ enum MediaThumbnail {
         }
         if let image { cache.setObject(image, forKey: key) }
         return image
+    }
+
+    /// 画像ファイルを読み、サムネイルの大きさ(長辺 maxSide×2 ピクセル。Retina 用)へ縮めてデコードする。重いので背景から呼ぶ。
+    nonisolated static func decodeImage(at url: URL, maxSide: CGFloat) -> CGImage? {
+        guard let src = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        let opts: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: max(16, Int((maxSide * 2).rounded())),
+        ]
+        return CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary)
     }
 
     static func symbol(for kind: ClipType) -> String {

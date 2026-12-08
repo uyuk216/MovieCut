@@ -50,7 +50,7 @@ struct ImageCropSheet: View {
             }
         }
         .padding(20).frame(width: 460)
-        .onAppear { if let i = model.imageCropInitial { set(i) } }
+        .onAppear { set(Self.initialRect(initial: model.imageCropInitial, size: size)) }
     }
 
     private func field(_ label: String, _ value: Binding<Int>) -> some View {
@@ -58,6 +58,11 @@ struct ImageCropSheet: View {
             Text(L10n.t(label)).frame(width: 80, alignment: .trailing)
             TextField("", value: value, format: .number).textFieldStyle(.roundedBorder).frame(width: 90).multilineTextAlignment(.trailing)
         }
+    }
+
+    /// 開いたときの範囲。クリップに表示範囲があればそれ、無ければ画像全体(1×1 のまま確定されないように)。
+    static func initialRect(initial: ImageCrop.PixelRect?, size: (width: Int, height: Int)) -> ImageCrop.PixelRect {
+        initial ?? .init(x: 0, y: 0, width: max(1, size.width), height: max(1, size.height))
     }
 
     private func set(_ r: ImageCrop.PixelRect) { x = r.x; y = r.y; width = r.width; height = r.height }

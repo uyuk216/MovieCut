@@ -10,12 +10,20 @@ final class DocumentTypeTests: XCTestCase {
     func testTypeIdentifiers() {
         XCTAssertEqual(UTType.mcpjc.identifier, "jp.local.moviecut.project")
         XCTAssertEqual(UTType.ymproj.identifier, "jp.local.yukkuri-editor.project")
+        XCTAssertEqual(UTType.prproj.identifier, "jp.local.moviecut.import.prproj")
+        XCTAssertEqual(UTType.otio.identifier, "jp.local.moviecut.import.otio")
+        XCTAssertEqual(UTType.ymmp.identifier, "jp.local.moviecut.import.ymmp")
+        XCTAssertEqual(UTType.edl.identifier, "jp.local.moviecut.import.edl")
+        XCTAssertEqual(UTType.exo.identifier, "jp.local.moviecut.import.exo")
     }
 
-    func testReadsBothButWritesOnlyTheNewType() {
-        XCTAssertEqual(ProjectDocument.readableContentTypes, [.mcpjc, .ymproj])
+    func testReadsForeignFormatsButWritesOnlyTheNewType() {
+        XCTAssertEqual(ProjectDocument.readableContentTypes, [.mcpjc, .ymproj, .xml, .prproj, .otio, .ymmp, .edl, .exo])
         XCTAssertEqual(ProjectDocument.writableContentTypes, [.mcpjc])
         XCTAssertFalse(ProjectDocument.writableContentTypes.contains(.ymproj), "旧形式には書き戻さない")
+        for t in [UTType.xml, .prproj, .otio, .ymmp, .edl, .exo] {
+            XCTAssertFalse(ProjectDocument.writableContentTypes.contains(t), "他社形式には書き戻さない")
+        }
     }
 
     func testTabbingIsDisabled() {

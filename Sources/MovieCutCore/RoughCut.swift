@@ -339,9 +339,44 @@ public struct OpenAICompatibleRoughCutProvider: RoughCutProvider {
     }
 }
 
+/// ラフカット用: ローカルの CLI(Claude Code / Codex、仕様08)へ送るプロバイダ。
+/// プロンプトの組み立てと応答の解釈は HTTP 版と共通。認証情報は持たない。
+public struct CLIRoughCutProvider: RoughCutProvider {
+    public let tool: AICommandTool
+    public let pathOverride: String
+    public let timeout: TimeInterval
+
+    public init(tool: AICommandTool, pathOverride: String = "", timeout: TimeInterval = 120) {
+        self.tool = tool; self.pathOverride = pathOverride; self.timeout = timeout
+    }
+
+    public func generateRoughCut(_ request: RoughCutRequest) async throws -> RoughCutPlan {
+        guard !request.clips.isEmpty else { throw RoughCutError.noSources }
+        let prompt = RoughCutPrompt.build(request).prompt
+        let cli: CLIAIProvider
+        do { cli = try CLIAIProvider(tool: tool, pathOverride: pathOverride, timeout: timeout) }
+        catch let e as AIError { throw TextGenerationError.transport(e.errorDescription ?? "AI を呼べませんでした") }
+        let text: String
+        do { text = try await cli.complete(prompt) }
+        catch let e as AIError { throw TextGenerationError.transport(e.errorDescription ?? "AI を呼べませんでした") }
+        if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            throw TextGenerationError.transport("生成サービスの返事が空でした。")
+        }
+        return try RoughCutPlanning.plan(fromResponse: text, clips: request.clips)
+    }
+}
+
 extension TextGenerationSettings {
     /// AIテキスト生成の設定からラフカット用のプロバイダを作る。未設定・不正なら日本語のエラー。
+    /// 接続先が CLI のときは CLI 用のプロバイダを返す(仕様08。HTTP の検証はしない)。
     public func makeRoughCutProvider(transport: TextGenerationTransport = URLSessionTextTransport()) throws -> RoughCutProvider {
+        if let tool = backend.tool {
+            guard tool.resolvedPath(override: pathOverride(for: tool)) != nil else {
+                throw TextGenerationError.transport("\(tool.displayName) が見つかりません。インストールするか、AI の設定でパスを指定してください。")
+            }
+            return CLIRoughCutProvider(tool: tool, pathOverride: pathOverride(for: tool),
+                                       timeout: TimeInterval(timeoutSeconds))
+        }
         if let problem = Self.endpointProblem(endpoint) {
             if endpoint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { throw TextGenerationError.notConfigured }
             throw TextGenerationError.invalidEndpoint(problem)

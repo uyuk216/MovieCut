@@ -96,6 +96,33 @@ public struct PlanarTrack: Codable, Equatable, Sendable {
 
     public var hasValidSamples: Bool { samples.contains { $0.quad?.isValid == true } }
 
+    /// 分割(BC4-01): オブジェクト追跡と同じ規則。見失い時刻も振り分ける
+    /// (見失いが左側にあるなら、右側は追跡が成立していないので nil)。
+    public func split(at cut: Double) -> (left: PlanarTrack?, right: PlanarTrack?) {
+        var l = self
+        l.samples = samples.filter { $0.t <= cut }
+        var r = self
+        r.samples = samples.filter { $0.t >= cut }.map { PlanarTrackSample(t: $0.t - cut, quad: $0.quad) }
+        if let lost = lostAt {
+            if lost < cut { return (l.samples.isEmpty ? nil : l, nil) }
+            if lost > cut { l.lostAt = nil }
+            r.lostAt = lost - cut
+        }
+        return (l.samples.isEmpty ? nil : l, r.samples.isEmpty ? nil : r)
+    }
+
+    /// 頭トリム(頭が d 進む): サンプルと見失い時刻を -d する。頭より前は落とす。
+    /// 見失いが新しい頭より前なら、残りは全て見失い後なのでサンプルは空にする。
+    public func shiftedByHead(_ d: Double) -> PlanarTrack {
+        var o = self
+        o.samples = samples.map { PlanarTrackSample(t: $0.t - d, quad: $0.quad) }.filter { $0.t >= 0 }
+        if let lost = lostAt {
+            o.lostAt = max(0, lost - d)
+            o.samples = o.samples.filter { $0.t <= o.lostAt! }
+        }
+        return o
+    }
+
     /// 見失いで打ち切られた結果か。
     public var isLost: Bool { lostAt != nil }
 

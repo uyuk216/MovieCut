@@ -238,12 +238,25 @@ extension ProjectModel {
         if let dir = RecoveryFolder.url { removeRecoveryFile(in: dir) }
     }
 
+    /// 積んだ削除が済むのを、アプリ終了時に待つための印(閉じてすぐ終了しても写しが残らないように)。
+    nonisolated static let pendingRecoveryRemovals = DispatchGroup()
+
+    /// 終了時に呼ぶ: 積んである写しの削除が済むまで少し待つ。
+    nonisolated static func waitForPendingRecoveryRemovals(timeout: TimeInterval = 5) {
+        _ = pendingRecoveryRemovals.wait(timeout: .now() + timeout)
+    }
+
+    /// 写しの削除を、書き込みと同じ直列キューの後ろに積む(主スレッドは待たない)。
+    /// 同じキューなので、書き込み中のものが済んでから消える = 後着の書き込みで写しが残ることはない。結果は epoch で捨てる。
     private func removeRecoveryFile(in dir: URL) {
-        // 書き込み中のものがあれば、それが済んでから消す(同じ直列キューの後ろ。短く待つだけ。閉じてすぐ終了しても写しが残らない)。結果は epoch で捨てる
         recoveryEpoch &+= 1
         recoveryWrittenRevision = nil
         if let url = AutosaveRecovery.safeURL(sessionID: recoverySessionID, in: dir) {
-            recoveryQueue.sync { try? FileManager.default.removeItem(at: url) }
+            Self.pendingRecoveryRemovals.enter()
+            recoveryQueue.async {
+                try? FileManager.default.removeItem(at: url)
+                Self.pendingRecoveryRemovals.leave()
+            }
         }
     }
 }

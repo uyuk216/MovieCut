@@ -532,11 +532,13 @@ public enum EBUSTLExporter {
 
         var cues: [SubtitleCue] = []
         var pending: (start: Double, end: Double, text: [UInt8])? = nil
+        var pendingSN: Int? = nil
         func flush() {
             guard let p = pending else { return }
             let text = decodeText(p.text).trimmingCharacters(in: .whitespacesAndNewlines)
             if !text.isEmpty { cues.append(SubtitleCue(start: p.start, end: p.end, text: text)) }
             pending = nil
+            pendingSN = nil
         }
         var i = 1024
         while i + 128 <= bytes.count {
@@ -544,8 +546,14 @@ public enum EBUSTLExporter {
             i += 128
             if tti[15] == 1 { continue } // コメントブロック
             let ebn = tti[3]
+            let sn = Int(tti[1]) | Int(tti[2]) << 8
+            // 字幕番号(SN)が変わったら、EBN の終了印が無くても前の字幕を区切る(BC3-01)。
+            // 途中にコメントブロックが挟まると、その EBN=0xFF が読み飛ばされ、前後の字幕が
+            // 結合してしまうため。SN が常に同じ値のファイルでは従来どおりの動きになる。
+            if pending != nil, let ps = pendingSN, ps != sn { flush() }
             if pending == nil {
                 pending = (seconds(fromTC: tti[5...8], fps: fps), seconds(fromTC: tti[9...12], fps: fps), Array(tti[16...127]))
+                pendingSN = sn
             } else {
                 pending!.text += Array(tti[16...127])
             }

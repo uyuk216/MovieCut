@@ -24,6 +24,34 @@ extension ProjectModel {
         return ok ? applied : 0
     }
 
+    /// 台本一覧の保存の結果(シートの保存と「AIでセリフ案…」への切り替えで共通)。
+    struct ScriptTableSaveResult: Equatable {
+        /// 反映した行数。
+        var applied = 0
+        /// セリフが空で取り込めなかった行数(反映前に数える)。
+        var emptyCount = 0
+        /// ロック中などで書き戻せなかった。
+        var blocked = false
+    }
+
+    /// 台本一覧の行を書き戻す(保存と同じ経路)。空のセリフ行は反映前に数え、反映できなかった行として返す。
+    func saveScriptTableRows(_ lines: [VoiceLine]) -> ScriptTableSaveResult {
+        var r = ScriptTableSaveResult()
+        r.emptyCount = lines.filter { ExpressionTag.body($0.clipText).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.count
+        guard !isLocked else { r.blocked = true; return r }
+        var probe = project
+        let expected = ScriptTable.apply(lines, to: &probe)   // 反映されるはずの行数(0 のとき、編集が無いのは失敗ではない)
+        r.applied = commitScriptTable(lines)
+        if expected > 0 && r.applied == 0 { r.blocked = true }
+        return r
+    }
+
+    /// 反映後の案内。反映した行と、空で取り込めなかった行を正確に伝える(BC11-33)。
+    /// 反映済みの行はキャンセルでは戻らない(戻すのは Undo)ことも伝える。
+    static func scriptTableEmptyNotice(_ r: ScriptTableSaveResult) -> String {
+        "セリフが空の \(r.emptyCount) 行は取り込まれませんでした。ほかの \(r.applied) 行は反映済みです(キャンセルで閉じても反映済みの行は戻りません。戻すときは「取り消す」)。空の行にセリフを入れて保存し直してください。"
+    }
+
     // MARK: 台本 CSV の書き出し
 
     /// 出力 ▸ 台本をCSVで書き出す…: ボイスクリップを 5 列の CSV で保存する。

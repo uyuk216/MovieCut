@@ -97,8 +97,22 @@ struct SourceEditSheet: View {
             inPoint = max(0, req?.inPoint ?? 0)
             refresh(keepInPoint: true)
         }
-        .onChange(of: selected) { _, _ in inPoint = 0; refresh(keepInPoint: false) }
+        .onChange(of: selected) { _, _ in
+            // マッチフレーム経由(開始位置が与えられている)なら、素材を選び直しても開始位置を保つ(BC11-20)
+            let keep = Self.keepsInPointOnReselect(request: model.sourceEditRequest)
+            if !keep { inPoint = 0 }
+            refresh(keepInPoint: keep)
+        }
         .onChange(of: inPoint) { _, _ in refreshThumbnail() }
+    }
+
+    /// 素材の選び直しで開始位置を保つか。開始位置つきで開いた(マッチフレーム経由)ときだけ保つ。通常経由は従来どおり 0 から。
+    static func keepsInPointOnReselect(request: SourceEditRequest?) -> Bool { request?.inPoint != nil }
+
+    /// 素材の長さを超えない開始位置(素材の長さが分かるときだけ収める)。
+    static func clampedInPoint(_ inPoint: Double, duration: Double?) -> Double {
+        guard let d = duration else { return max(0, inPoint) }
+        return min(max(0, inPoint), max(0, d - 1.0 / 30))
     }
 
     private var canPlace: Bool { selected != nil && !busy && !model.isLocked && (!useLength || length > 0) }
@@ -160,7 +174,7 @@ struct SourceEditSheet: View {
             let d = await ClipEditing.probeDuration(url: URL(fileURLWithPath: path), kind: k)
             guard selected == path else { return }
             sourceDuration = d
-            if keepInPoint, ClipEditing.hasSourceTimeline(k) { inPoint = min(inPoint, max(0, d - 1.0 / 30)) }
+            if keepInPoint, ClipEditing.hasSourceTimeline(k) { inPoint = Self.clampedInPoint(inPoint, duration: d) }
             refreshThumbnail()
         }
     }

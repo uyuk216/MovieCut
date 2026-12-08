@@ -46,7 +46,7 @@ extension ProjectModel {
         // 欠けている素材があれば、保存パネルを出す前に止める
         if reportMissingMediaForExport() { return }
         let initial: ExportChoice = spec.map { .custom($0) } ?? preset.map { .builtin($0) } ?? .current
-        let customs = CustomExportPresetStore.load(from: CustomExportPresetStore.defaultURL()).map(\.spec)
+        let customs = CustomExportPresetCache.presets.map(\.spec)
         let options = ExportPanelOptions(documentName: documentName, initial: initial, custom: customs, projectCodec: project.codec, projectContainer: project.container)
         let panel = NSSavePanel()
         panel.allowedContentTypes = [options.contentType(for: initial)]
@@ -111,6 +111,7 @@ extension ProjectModel {
             errorTitle = "プリセットを保存できません"; errorMessage = "保存できるプリセットは \(CustomExportPreset.maxCount) 件までです。"
             return
         }
+        defer { CustomExportPresetCache.invalidate() }   // 保存の成否にかかわらず、次に見るときは読み直す
         do { try CustomExportPresetStore.save(merged, to: url) } catch {
             errorTitle = "プリセットを保存できません"; errorMessage = error.localizedDescription
         }
@@ -122,22 +123,25 @@ extension ProjectModel {
     }
 
     /// フレームレート(メニューの定番・最近使ったカスタム・シート)。1〜240 の範囲外は断る。Undo は 1 回。
-    func setFps(_ fps: Double) {
-        guard !isLocked else { return }
+    /// 検証を通った値なら true(いまと同じ値で何も変えなかった場合も true)。弾かれた・ロック中は false。
+    @discardableResult
+    func setFps(_ fps: Double) -> Bool {
+        guard !isLocked else { return false }
         switch FrameRateInput.validated(fps) {
         case .failure(let e):
             errorTitle = "フレームレートを変えられません"; errorMessage = e.message
+            return false
         case .success(let v):
-            guard !FrameRate.same(v, project.fps) else { return }
+            guard !FrameRate.same(v, project.fps) else { return true }
             edit("FPS の変更") { $0.fps = v }
+            return true
         }
     }
 
     /// 「フレームレートを入力」シートの適用。定番でないレートは「最近使ったカスタム」に残す。
     func applyCustomFps(_ fps: Double) {
         guard !isLocked else { return }
-        setFps(fps)
-        rememberCustomFps(fps)
+        if setFps(fps) { rememberCustomFps(fps) }
     }
 
     func rememberCustomFps(_ fps: Double) {
@@ -164,9 +168,31 @@ extension ProjectModel {
         pps = TimelineLayout.clampPps(pps * factor)
     }
 
+    /// ファイルの存在に依る写し(欠け素材・台本の表情画像・存在確認の短期記憶)を捨てる。
+    /// 外部での変更(ファイルを戻す・ドライブの接続・画像の追加)は編集を伴わないので、アプリが前面に戻ったときに呼ぶ(BC11-02/03)。
+    /// メニュー状態の作り直しは次回に委ねる。
+    func invalidateExistenceCaches() {
+        existsMemo.removeAll()
+        missingMediaCache = nil
+        scriptMissingCache = nil
+    }
+
     /// 台本で使われている表情タグのうち、表情の画像が無いもの(「キャラ名: 表情名」)。台本欄の下に赤く出す。
+    /// 画面の再評価のたびにファイルを確認しないよう、台本かプロジェクトが変わったときだけ計算し直す(BC11-03)。
     var scriptMissingExpressions: [String] {
-        CharacterPartCheck.missingInScript(scriptText, characters: project.characters) { FileManager.default.fileExists(atPath: $0) }
+        if let c = scriptMissingCache, c.project == projectRevision, c.script == scriptRevision { return c.value }
+        let v = CharacterPartCheck.missingInScript(scriptText, characters: project.characters) { [existsMemo] in existsMemo.exists($0) }
+        scriptMissingCache = (projectRevision, scriptRevision, v)
+        return v
+    }
+
+    /// 欠けた素材があるか。メニューの状態計算(再生中は毎 tick 走る)から読むので、
+    /// プロジェクトが変わったとき(`projectRevision` が進んだとき)だけ計算し直す(BC11-02)。
+    var hasMissingMedia: Bool {
+        if let c = missingMediaCache, c.revision == projectRevision { return c.value }
+        let v = !MissingMedia.find(in: project, exists: { [existsMemo] in existsMemo.exists($0) }).isEmpty
+        missingMediaCache = (projectRevision, v)
+        return v
     }
 
     /// 「台本から音声を作る」: 左の台本欄の文字から作る。空なら案内だけ出す。
@@ -186,4 +212,22 @@ extension ProjectModel {
         errorTitle = "ゆっくり音声について"
         errorMessage = Self.kyokoWarning
     }
+}
+
+/// メニューと設定に出す「書き出しプリセット(自分で保存したもの)」。ファイルを読むのは最初の 1 回と、保存・取り込みで変わったあとだけ
+/// (メニュー構築や画面の再描画のたびにファイルを読まない)。
+enum CustomExportPresetCache {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var cached: [CustomExportPreset]?
+    /// 読み込み口(テストで差し替える。通常は保存ファイルを読む)。
+    nonisolated(unsafe) static var loader: () -> [CustomExportPreset] = { CustomExportPresetStore.load(from: CustomExportPresetStore.defaultURL()) }
+    /// どのスレッドからでも読める(メニューの組み立ては MainActor の外でも走る)。
+    static var presets: [CustomExportPreset] {
+        lock.lock(); defer { lock.unlock() }
+        if let cached { return cached }
+        let list = loader()
+        cached = list
+        return list
+    }
+    static func invalidate() { lock.lock(); cached = nil; lock.unlock() }
 }

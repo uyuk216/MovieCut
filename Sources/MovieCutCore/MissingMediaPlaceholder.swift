@@ -56,6 +56,56 @@ public enum MissingMediaPlaceholder {
         return !exists(src)
     }
 
+    /// 区間 [start, end) にかかる、素材が見つからないクリップのファイル名一覧(ライン8 B-1)。
+    /// 書き出し前に検出して失敗させるために使う。対象はレンダラーが実際に描く条件に
+    /// そろえる: 隠しトラックは除く、無効化されたクリップは除く。compound／scene は
+    /// 中身の子クリップを再帰的に見る(プレビューでは中身にも札が出るため。子クリップの
+    /// 時刻は親の時間軸へ変換する)。循環・深さの上限はレンダラーと同じ。
+    /// 音声系(audio／voice)は対象外: 欠落しても映像は黒くならず、聞こえるかどうかは
+    /// ミックス側の可聴判定(ミュート・ソロ・ルーティング)で決まるため、ここで一律に
+    /// 失敗させると聞こえない素材で書き出しが止まる。重複は素材のパス単位で除く。
+    public static func missingFileNames(in project: Project, from start: Double, to end: Double,
+                                         exists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }) -> [String] {
+        var names: [String] = []
+        var seen: Set<String> = []
+        scan(project: project, tracks: project.tracks, from: start, to: end, stack: [], exists: exists) { src in
+            if seen.insert(src).inserted { names.append((src as NSString).lastPathComponent) }
+        }
+        return names
+    }
+
+    private static func scan(project: Project, tracks: [Track], from start: Double, to end: Double,
+                             stack: [String], exists: (String) -> Bool, add: (String) -> Void) {
+        for track in tracks where !track.isHidden {
+            for c in track.clips where !c.isDisabled && c.start < end && c.start + c.duration > start {
+                switch c.type {
+                case .audio, .voice:
+                    continue
+                case .compound:
+                    guard let kids = c.tracks, !kids.isEmpty,
+                          !stack.contains(c.id), stack.count < CompoundEditing.maxDepth else { continue }
+                    // 子は親クリップの区間の中でしか描かれないので、走査範囲を親の区間で切る
+                    let lo = max(start, c.start), hi = min(end, c.start + c.duration)
+                    guard lo < hi else { continue }
+                    scan(project: project, tracks: kids,
+                         from: lo - c.start + c.offset, to: hi - c.start + c.offset,
+                         stack: stack + [c.id], exists: exists, add: add)
+                case .scene:
+                    guard let sid = c.sceneId, let scene = project.scene(withId: sid), !scene.tracks.isEmpty else { continue }
+                    let key = "scene:\(sid)"
+                    guard !stack.contains(key), stack.count < SceneEditing.maxDepth else { continue }
+                    let lo = max(start, c.start), hi = min(end, c.start + c.duration)
+                    guard lo < hi else { continue }
+                    scan(project: project, tracks: scene.tracks,
+                         from: lo - c.start + c.offset, to: hi - c.start + c.offset,
+                         stack: stack + [key], exists: exists, add: add)
+                default:
+                    if isMissing(c, exists: exists), let src = c.src { add(src) }
+                }
+            }
+        }
+    }
+
     /// タイムラインのクリップの印。素材が無ければ赤い斜線と ⚠ とヘルプ文。細いクリップでは ⚠ を出さない。
     public struct TimelineMark: Equatable {
         public var hatch: Bool

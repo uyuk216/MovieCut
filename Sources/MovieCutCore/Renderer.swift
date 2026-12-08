@@ -107,6 +107,8 @@ public struct Renderer {
     /// プレビュー用。素材が見つからない画像・動画を、黙って飛ばさず「メディアが見つかりません」の札で描く。
     /// 既定 false(書き出しは従来どおり。書き出し前の確認で止める)。
     public var missingMediaPlaceholder = false
+    /// 停止中のプレビュー描画のときだけ true。コマ取得の失敗を再試行と直前の正常コマで受ける(RenderAssets.videoFrame へ渡す)。
+    let previewFrameFallback: Bool
     /// 除去モードのマスク(インペインティング)の作業解像度の上限(長辺)。プレビューも書き出し(動画・静止画・連番・PNG+WAV)も
     /// 同じ上限で埋める(4K でも計算量が上限で抑えられ、仕上がりの方針が揃う)。合成は元の解像度で行う。
     public static let inpaintMaxSide = Inpainting.workingMaxSide
@@ -114,13 +116,14 @@ public struct Renderer {
     var drawsBackground = true
     var drawsPortraits = true
 
-    public init(project: Project, assets: RenderAssets, onStabilized: (() -> Void)? = nil, missingMediaPlaceholder: Bool = false, backend: RenderBackend = .auto, pluginEffectProviders: [any VideoEffectProviding] = []) {
+    public init(project: Project, assets: RenderAssets, onStabilized: (() -> Void)? = nil, missingMediaPlaceholder: Bool = false, backend: RenderBackend = .auto, pluginEffectProviders: [any VideoEffectProviding] = [], previewFrameFallback: Bool = false) {
         self.project = project
         self.assets = assets
         self.onStabilized = onStabilized
         self.missingMediaPlaceholder = missingMediaPlaceholder
         self.backend = backend
         self.pluginEffectProviders = pluginEffectProviders
+        self.previewFrameFallback = previewFrameFallback
     }
 
     /// プラグインプロバイダが担当するエフェクト識別子の集合(小文字化済み)。プロバイダが空なら空集合。
@@ -616,9 +619,9 @@ public struct Renderer {
             let grid = project.fps
             let idx = ClipTiming.sourceTime(of: c, atClipTime: t - c.start) * grid
             let i0 = floor(idx), w = idx - i0
-            guard let a = assets.videoFrame(path: src, time: i0 / grid, reverse: false, exact: true) else { return nil }
+            guard let a = assets.videoFrame(path: src, time: i0 / grid, reverse: false, exact: true, fallbackToLastGood: previewFrameFallback) else { return nil }
             if w < 1e-6 { return a }
-            guard let b = assets.videoFrame(path: src, time: (i0 + 1) / grid, reverse: false, exact: true) else { return a }
+            guard let b = assets.videoFrame(path: src, time: (i0 + 1) / grid, reverse: false, exact: true, fallbackToLastGood: previewFrameFallback) else { return a }
             // オプティカルフロー補間: 動きに沿った中間のコマ。求められなければ従来のフレームブレンドへ戻す
             if c.opticalFlowOn,
                let f = OpticalFlowInterpolator.frame(a, b, weight: w, key: "\(src)|\(Int(i0))|\(grid)", cache: assets.flowCache) { return f }
@@ -626,7 +629,7 @@ public struct Renderer {
         }
         let remap = c.hasTimeRemap
         let st = remap ? ClipTiming.frameSourceTime(of: c, atClipTime: t - c.start, fps: project.fps) : t - c.start + c.offset
-        return assets.videoFrame(path: src, time: st, reverse: c.effectiveReverse, exact: remap)
+        return assets.videoFrame(path: src, time: st, reverse: c.effectiveReverse, exact: remap, fallbackToLastGood: previewFrameFallback)
     }
 
     /// モーフカット: 時刻 t でモーフが効いていれば、境界の相手のコマと raw を変形してつないだコマを返す。相手が無い・作れないときは raw のまま。
@@ -892,7 +895,7 @@ public struct Renderer {
             guard let src = c.src else { return nil }
             let size: CGSize?
             if c.type == .image { size = assets.image(at: src).map { CGSize(width: $0.width, height: $0.height) } }
-            else { size = assets.knownVideoSize(path: src) ?? videoFrame(c, src: src, at: t).map { CGSize(width: $0.width, height: $0.height) } }
+            else { size = assets.knownVideoSize(path: src) ?? assets.videoNaturalSize(path: src) }  // 大きさのためだけにコマをデコードしない(メインスレッドのレイアウト計算からも呼ばれる。コマ取得は固まることがあるため、取っ手・配置の計算はトラックの大きさで足りる)
             guard let s = size, s.width > 0, s.height > 0 else { return nil }
             let fit = min(W / s.width, H / s.height) * pose.scale
             let crop = c.cropOrDefault
@@ -1035,7 +1038,7 @@ public struct Renderer {
         // では子側のカメラがかからないため、同じ複合でも経路によって絵が変わっていた。
         // シーン等の子 Renderer を作る経路(sceneRenderer 等)も、必ずこの作法に従うこと。
         sub.camera = nil
-        var child = Renderer(project: sub, assets: assets, onStabilized: onStabilized, missingMediaPlaceholder: missingMediaPlaceholder, backend: backend, pluginEffectProviders: pluginEffectProviders)
+        var child = Renderer(project: sub, assets: assets, onStabilized: onStabilized, missingMediaPlaceholder: missingMediaPlaceholder, backend: backend, pluginEffectProviders: pluginEffectProviders, previewFrameFallback: previewFrameFallback)
         child.compoundStack = compoundStack + [c.id]
         child.drawsBackground = false
         child.drawsPortraits = false
@@ -1069,7 +1072,7 @@ public struct Renderer {
         // (t − start + offset)でキーフレームが評価されてしまう。高速経路(drawFrame 直接描画)
         // では子側のカメラがかからないため、同じシーンでも経路によって絵が変わっていた。
         sub.camera = nil
-        var child = Renderer(project: sub, assets: assets, onStabilized: onStabilized, missingMediaPlaceholder: missingMediaPlaceholder, backend: backend, pluginEffectProviders: pluginEffectProviders)
+        var child = Renderer(project: sub, assets: assets, onStabilized: onStabilized, missingMediaPlaceholder: missingMediaPlaceholder, backend: backend, pluginEffectProviders: pluginEffectProviders, previewFrameFallback: previewFrameFallback)
         child.compoundStack = compoundStack + [key]
         child.drawsBackground = false
         child.drawsPortraits = false

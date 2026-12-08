@@ -1,6 +1,22 @@
 import Foundation
 import CryptoKit
+import Darwin
 import MovieCutCore
+
+/// ファイルの更新日時を POSIX の stat で読む。
+/// FileManager.attributesOfItem は拡張属性(getxattr)まで読みに行くため、環境によっては
+/// 呼び出しが長く止まることがある(BC2-03: 起動時の復元でメインスレッドが止まった)。
+/// 更新日時だけなら stat で足り、拡張属性には触れない。返す日時は通常ファイルでは
+/// attributesOfItem の modificationDate と同じ値(シンボリックリンクではリンク先を辿る。
+/// リンク先の差し替えを検出できるので、その方が意図に合う)。
+enum FileStamp {
+    static func modificationDate(ofPath path: String) -> Date? {
+        var st = stat()
+        guard stat(path, &st) == 0 else { return nil }
+        let t = TimeInterval(st.st_mtimespec.tv_sec) + TimeInterval(st.st_mtimespec.tv_nsec) / 1_000_000_000
+        return Date(timeIntervalSince1970: t)
+    }
+}
 
 /// 再生用にミックスした音声(CAF)の「どのプロジェクトのものか」を表す鍵。
 /// 音に関係する項目(audio / voice / video クリップの src・開始・長さ・オフセット・音量・速度・逆再生、レイヤーの消音、
@@ -9,7 +25,7 @@ struct AudioCacheKey: Hashable {
     let value: String
 
     static func defaultFileDate(_ path: String) -> Date? {
-        (try? FileManager.default.attributesOfItem(atPath: path)[.modificationDate]) as? Date
+        FileStamp.modificationDate(ofPath: path)
     }
 
     static func make(for project: Project, fileDate: (String) -> Date? = AudioCacheKey.defaultFileDate) -> AudioCacheKey {

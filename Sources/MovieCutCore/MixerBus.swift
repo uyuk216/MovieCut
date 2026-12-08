@@ -47,13 +47,17 @@ public struct MixerBus: Codable, Equatable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let l = Lenient(c: try decoder.container(keyedBy: AnyKey.self), known: Self.knownKeys)
+        let idOK = l.string("id") != nil
+        let nameOK = l.string("name") != nil
         id = l.string("id") ?? id
         name = l.string("name") ?? name
         gain = l.double("gain")
         pan = l.double("pan")
         extra = l.extra()
-        // 型が違って読めなかった項目は、捨てずにそのまま書き戻す(Track と同じ作法)
-        for (key, ok) in [("gain", gain != nil), ("pan", pan != nil)] where !ok {
+        // 型が違って読めなかった項目は、捨てずにそのまま書き戻す(Track と同じ作法)。
+        // id も対象にする: 数値等の id を捨てて初期値の newId() を書くと、保存のたびに
+        // バス ID が変わり、outputBusId／busId と一致しなくなってルーティングが消える(BC4-09)
+        for (key, ok) in [("id", idOK), ("name", nameOK), ("gain", gain != nil), ("pan", pan != nil)] where !ok {
             if let raw: JSONValue = l.value(key) { extra[key] = raw }
         }
     }
@@ -66,8 +70,9 @@ public struct MixerBus: Codable, Equatable, Sendable {
             if k == "pan" && pan != nil { continue }
             try c.encode(v, forKey: AnyKey(k))
         }
-        try c.encode(id, forKey: AnyKey("id"))
-        try c.encode(name, forKey: AnyKey("name"))
+        // 型違いで退避した id／name は生値を書き戻したので、プロパティ値は重ねて書かない
+        if extra["id"] == nil { try c.encode(id, forKey: AnyKey("id")) }
+        if extra["name"] == nil { try c.encode(name, forKey: AnyKey("name")) }
         try c.encodeIfPresent(gain, forKey: AnyKey("gain"))
         try c.encodeIfPresent(pan, forKey: AnyKey("pan"))
     }
@@ -102,11 +107,12 @@ public struct BusSend: Codable, Equatable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let l = Lenient(c: try decoder.container(keyedBy: AnyKey.self), known: Self.knownKeys)
+        let busIdOK = l.string("busId") != nil
         busId = l.string("busId") ?? busId
         level = l.double("level")
         preFader = l.bool("preFader")
         extra = l.extra()
-        for (key, ok) in [("level", level != nil), ("preFader", preFader != nil)] where !ok {
+        for (key, ok) in [("busId", busIdOK), ("level", level != nil), ("preFader", preFader != nil)] where !ok {
             if let raw: JSONValue = l.value(key) { extra[key] = raw }
         }
     }
@@ -118,7 +124,7 @@ public struct BusSend: Codable, Equatable, Sendable {
             if k == "preFader" && preFader != nil { continue }
             try c.encode(v, forKey: AnyKey(k))
         }
-        try c.encode(busId, forKey: AnyKey("busId"))
+        if extra["busId"] == nil { try c.encode(busId, forKey: AnyKey("busId")) }
         try c.encodeIfPresent(level, forKey: AnyKey("level"))
         try c.encodeIfPresent(preFader, forKey: AnyKey("preFader"))
     }
@@ -177,6 +183,7 @@ public enum MixerRouting {
             || !resolvedSends(for: track, in: project).isEmpty
             || TrackAutomation.hasActiveFx(track.trackFx)
             || !(track.trackFx?.enabledAUSlots.isEmpty ?? true)
+            || !(track.trackFx?.enabledVST3Slots.isEmpty ?? true)
             || TrackAutomation.hasAutomation(track.trackAutomation)
     }
 
@@ -189,6 +196,7 @@ public enum MixerRouting {
             for x in resolvedSends(for: t, in: project) { s += "|send=\(x.bus.id),\(x.bus.busGainOrDefault),\(x.bus.busPanOrDefault),\(x.level),\(x.preFader ? 1 : 0)" }
             if let fx = t.trackFx, fx.isActive { s += "|fx=\(fx.cacheToken)" }
             if let fx = t.trackFx, !fx.auCacheToken.isEmpty { s += "|au=\(fx.auCacheToken)" }
+            if let fx = t.trackFx, !fx.vst3CacheToken.isEmpty { s += "|vst3=\(fx.vst3CacheToken)" }
             let ks = t.trackAutomation.filter { !$0.value.isEmpty }.sorted { $0.key < $1.key }
             for (k, v) in ks { s += "|auto.\(k)=" + v.map { "\($0.t):\($0.v):\($0.ease.token)" }.joined(separator: ",") }
             parts.append(s)

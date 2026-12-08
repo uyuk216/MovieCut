@@ -65,6 +65,9 @@ extension ClipEditing {
         if let om = c.objectMask { c.objectMask = om.shiftedByHead(cut) }
         if let tr = c.tracking { c.tracking = tr.shiftedByHead(cut) }
         if let pc = c.pseudoCamera { c.pseudoCamera = pc.shiftedByHead(cut) }
+        // 平面トラッキングと画面内文字も頭基準の時刻を持つので同じくずらす(BC4-01／02。精査で trimBefore の漏れを指摘)
+        if let pt = c.planarTrack { c.planarTrack = pt.shiftedByHead(cut) }
+        if let st = c.screenText { c.screenText = st.shiftedByHead(cut) }
         p.tracks[loc.track].clips[loc.index] = c
         return p
     }

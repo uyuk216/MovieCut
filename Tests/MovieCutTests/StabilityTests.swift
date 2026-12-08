@@ -118,6 +118,7 @@ final class AutosaveRecoveryAppTests: XCTestCase {
         XCTAssertEqual(try Project.decode(from: e.project), m.project)
 
         m.autosaveTick(directory: dir, edited: false, synchronous: true)
+        m.recoveryQueue.sync {}   // 削除は直列キューに積まれる(BC11-09)
         XCTAssertFalse(FileManager.default.fileExists(atPath: file.path), "保存済みになったら写しを消す")
     }
 
@@ -144,6 +145,7 @@ final class AutosaveRecoveryAppTests: XCTestCase {
         m.documentDidSave()
         XCTAssertFalse(m.restoredFromRecovery, "保存成功でフラグが下がる")
         m.autosaveTick(directory: dir, edited: m.restoredFromRecovery, synchronous: true)
+        m.recoveryQueue.sync {}   // 削除は直列キューに積まれる(BC11-09)
         XCTAssertFalse(FileManager.default.fileExists(atPath: file.path), "保存済みなので写しを消す")
     }
 

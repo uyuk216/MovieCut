@@ -7,15 +7,28 @@ import MovieCutCore
 final class RecentProjectsController: ObservableObject {
     static let shared = RecentProjectsController(store: DebugHooks.isQuiet ? MemoryRecentProjectsStore() : UserDefaultsRecentProjectsStore())
 
-    @Published private(set) var recents: RecentProjects
+    @Published private(set) var recents: RecentProjects {
+        didSet { missingCache.removeAll() }
+    }
     private let store: RecentProjectsStore
-    var fileExists: (String) -> Bool
+    var fileExists: (String) -> Bool {
+        didSet { missingCache.removeAll() }
+    }
+    /// 「見つかりません」の判定の写し(BC11-11)。メニューの状態計算は再生成のたびに全件を聞くので、
+    /// 最近の一覧が変わったとき・アプリが前面に戻ったときだけ読み直す。
+    private var missingCache: [String: Bool] = [:]
+    private var activationObserver: NSObjectProtocol?
 
     init(store: RecentProjectsStore, fileExists: @escaping (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }) {
         self.store = store
         self.fileExists = fileExists
         self.recents = RecentProjects.load(from: store)
+        activationObserver = NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.missingCache.removeAll() }
+        }
     }
+
+    deinit { if let o = activationObserver { NotificationCenter.default.removeObserver(o) } }
 
     /// 開いた / 保存した。ファイルの更新日も控える。
     func record(url: URL?, now: Date = Date()) {
@@ -38,7 +51,12 @@ final class RecentProjectsController: ObservableObject {
         ActiveDocument.shared.refresh()
     }
 
-    func isMissing(_ e: RecentProject) -> Bool { recents.isMissing(e, fileExists: fileExists) }
+    func isMissing(_ e: RecentProject) -> Bool {
+        if let v = missingCache[e.path] { return v }
+        let v = recents.isMissing(e, fileExists: fileExists)
+        missingCache[e.path] = v
+        return v
+    }
 }
 
 /// ファイル ▸ 最近使った項目 の 1 項目(メニューの状態に持たせる軽い写し)。

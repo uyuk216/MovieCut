@@ -8,6 +8,9 @@ struct MediaSearchSheet: View {
     @ObservedObject var model: ProjectModel
     @State private var query = ""
     @State private var index: MediaSearch.Index?
+    /// 再読み込みで走らせている構築。閉じたとき・次の再読み込みで取り消す。
+    @State private var reloadTask: Task<Void, Never>?
+    @State private var isBuilding = false
 
     private var hits: [MediaSearch.Hit] {
         guard let index else { return [] }
@@ -24,7 +27,9 @@ struct MediaSearchSheet: View {
                 TextField(L10n.t("話している内容で検索"), text: $query)
                     .textFieldStyle(.roundedBorder)
                     .accessibilityIdentifier("media-search-query")
-                Button(L10n.t("再読み込み")) { index = model.mediaSearchIndex() }
+                if isBuilding { ProgressView().controlSize(.small) }
+                Button(L10n.t("再読み込み")) { reload() }
+                    .disabled(isBuilding)
             }
             if let index {
                 if !index.hasSearchableMedia {
@@ -60,7 +65,20 @@ struct MediaSearchSheet: View {
         }
         .padding(20)
         .frame(width: 560)
-        .task { index = model.mediaSearchIndex() }
+        .task { await build() }
+        .onDisappear { reloadTask?.cancel() }
+    }
+
+    /// 索引は背景で組み立て、できたら反映する(素材ごとのファイル読みでメインスレッドを止めない)。
+    private func build() async {
+        isBuilding = true
+        defer { isBuilding = false }
+        if let built = await model.mediaSearchIndexInBackground() { index = built }
+    }
+
+    private func reload() {
+        reloadTask?.cancel()
+        reloadTask = Task { await build() }
     }
 
     private func hitRow(_ hit: MediaSearch.Hit) -> some View {

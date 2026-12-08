@@ -197,6 +197,13 @@ struct InspectorField<Content: View>: View {
     }
 }
 
+/// VOICEVOX の話者一覧を読み込み直す条件。接続先 URL だけでなく、キャラのエンジンが
+/// VOICEVOX に切り替わったときにも変わる(BC11-15: URL だけを見ていると、切り替えでは読み込まれない)。
+struct SpeakerLoadKey: Equatable {
+    var url: String
+    var isVoicevox: Bool
+}
+
 /// 数値の入力欄(Return・フォーカスが外れたときに確定、右のステッパーは連続編集)。
 /// ステッパーは長押しで連続ステップする共通部品(PressHoldStepper)を使う:
 /// 短押し 1 回、0.4 秒押し続けると 0.05 秒間隔で繰り返し、離すと即止まる。
@@ -211,6 +218,8 @@ struct NumField: View {
     let onStep: (Double) -> Void
 
     @State private var text = ""
+    /// 最後に表示した(丸めた)文字列。これと同じ間は、ユーザーが入力していないものとして確定しない。
+    @State private var shown = ""
     @FocusState private var focused: Bool
 
     static func format(_ v: Double, decimals: Int) -> String {
@@ -219,15 +228,33 @@ struct NumField: View {
         return s == "-0" ? "0" : s
     }
 
-    private func commit() {
+    /// 入力文字列の確定の判定(テスト可能な形に切り出し)。
+    /// 表示のために丸めた文字列のまま(触っていない)なら何もしない:
+    /// フォーカスを外しただけで、丸めた値をモデルへ書き戻さない・Return 後のフォーカス解除で二重に確定しない(BC11-14)。
+    enum CommitResolution: Equatable {
+        case unchanged
+        case invalid
+        case value(Double)
+    }
+
+    static func resolveCommit(text: String, shown: String, clamp: (Double) -> Double) -> CommitResolution {
         let t = text.trimmingCharacters(in: .whitespaces)
-        if let v = Double(t), v.isFinite {
-            // 受け渡すのは範囲に収めた値だけ(巨大値・NaN が変換先で落ちないように)
-            onCommit(clamp(v))
-            text = Self.format(clamp(v), decimals: decimals)
-        } else {
+        if t == shown { return .unchanged }
+        if let v = Double(t), v.isFinite { return .value(clamp(v)) }   // 受け渡すのは範囲に収めた値だけ(巨大値・NaN が変換先で落ちないように)
+        return .invalid
+    }
+
+    private func commit() {
+        switch Self.resolveCommit(text: text, shown: shown, clamp: clamp) {
+        case .unchanged:
+            return
+        case .invalid:
             text = Self.format(value, decimals: decimals)
+        case .value(let v):
+            onCommit(v)
+            text = Self.format(v, decimals: decimals)
         }
+        shown = text
     }
 
     var body: some View {
@@ -241,8 +268,8 @@ struct NumField: View {
                 .onChange(of: focused) { _, now in if !now { commit() } }
             PressHoldStepper(onIncrement: { onStep(value + step) }, onDecrement: { onStep(value - step) })
         }
-        .onAppear { text = Self.format(value, decimals: decimals) }
-        .onChange(of: value) { _, v in if !focused { text = Self.format(v, decimals: decimals) } }
+        .onAppear { text = Self.format(value, decimals: decimals); shown = text }
+        .onChange(of: value) { _, v in if !focused { text = Self.format(v, decimals: decimals); shown = text } }
     }
 }
 
@@ -1052,40 +1079,22 @@ struct ClipInspector: View {
         .accessibilityLabel(help)
     }
 
-    /// LUT のファイル名と状態(見つからない・読めないときは赤字)。
+    /// LUT のファイル名と状態(見つからない・読めないときは赤字)。状態の確認は背景で行う(`ReferenceFileStatusRow`)。
     @ViewBuilder private func lutFileRow(_ e: Effect, index: Int) -> some View {
-        let path = e.path ?? ""
-        let status: LUTCache.Status? = path.isEmpty ? nil : LUTCache.shared.status(atPath: path)
-        HStack(spacing: 6) {
-            Text(path.isEmpty ? "ファイル未選択" : (path as NSString).lastPathComponent)
-                .font(MCDesign.Font.subheadline).lineLimit(1).truncationMode(.middle)
-                .foregroundStyle(status == .ok ? Color.secondary : Color.red)
-                .help(path)
-            Spacer(minLength: 4)
-            Button(L10n.t("選ぶ…")) { model.chooseAndLoadLUT(clipId: clipId, effectIndex: index) }
-                .controlSize(.small).disabled(model.isLocked)
-                .help(L10n.t("LUT の .cube ファイルを選ぶ"))
-        }
-        if status == .missing { Text(L10n.t("ファイルが見つかりません（何もかかりません）")).font(.system(size: 10)).foregroundStyle(.red) }
-        if status == .invalid { Text(L10n.t(".cube として読めません（何もかかりません）")).font(.system(size: 10)).foregroundStyle(.red) }
+        ReferenceFileStatusRow(
+            path: e.path ?? "", emptyLabel: "ファイル未選択", chooseHelp: "LUT の .cube ファイルを選ぶ",
+            invalidText: ".cube として読めません（何もかかりません）", isLocked: model.isLocked,
+            resolve: { await ReferenceFileStatus.lut($0) },
+            choose: { model.chooseAndLoadLUT(clipId: clipId, effectIndex: index) })
     }
 
     /// 色調転写の参照画像の名前と状態(見つからない・読めないときは赤字)。
     @ViewBuilder private func colorTransferFileRow(_ e: Effect, index: Int) -> some View {
-        let path = e.path ?? ""
-        let status: ReferenceColorCache.Status? = path.isEmpty ? nil : ReferenceColorCache.shared.status(atPath: path)
-        HStack(spacing: 6) {
-            Text(path.isEmpty ? "参照画像未選択" : (path as NSString).lastPathComponent)
-                .font(MCDesign.Font.subheadline).lineLimit(1).truncationMode(.middle)
-                .foregroundStyle(status == .ok ? Color.secondary : Color.red)
-                .help(path)
-            Spacer(minLength: 4)
-            Button(L10n.t("選ぶ…")) { model.chooseColorTransferReference(clipId: clipId, effectIndex: index) }
-                .controlSize(.small).disabled(model.isLocked)
-                .help(L10n.t("色調の手本にする画像を選ぶ"))
-        }
-        if status == .missing { Text(L10n.t("ファイルが見つかりません（何もかかりません）")).font(.system(size: 10)).foregroundStyle(.red) }
-        if status == .invalid { Text(L10n.t("画像として読めません（何もかかりません）")).font(.system(size: 10)).foregroundStyle(.red) }
+        ReferenceFileStatusRow(
+            path: e.path ?? "", emptyLabel: "参照画像未選択", chooseHelp: "色調の手本にする画像を選ぶ",
+            invalidText: "画像として読めません（何もかかりません）", isLocked: model.isLocked,
+            resolve: { await ReferenceFileStatus.colorTransfer($0) },
+            choose: { model.chooseColorTransferReference(clipId: clipId, effectIndex: index) })
     }
 
     @ViewBuilder private func effectCard(_ c: Clip, _ i: Int) -> some View {
@@ -1637,7 +1646,7 @@ struct CharacterInspector: View {
             .controlSize(.regular)
             .sheet(isPresented: $showPresets) { VoicePresetSheet(model: model, charId: charId) }
             .onDisappear { model.flushCoalesced() }
-            .task(id: model.project.voicevoxUrl) {
+            .task(id: SpeakerLoadKey(url: model.project.voicevoxUrl, isVoicevox: c.engine == "voicevox")) {
                 if c.engine == "voicevox" { await speakers.load(baseURL: model.project.voicevoxUrl) }
             }
         }
@@ -1726,5 +1735,66 @@ struct NameField: View {
             .onChange(of: focused) { _, now in if !now { onCommit(text) } }
             .onAppear { text = value }
             .onChange(of: value) { _, v in if !focused { text = v } }
+    }
+}
+
+/// LUT・色調転写の参照ファイルの状態確認(ファイルの有無・読み込み・解析)を背景で行う。body からは呼ばない。
+enum ReferenceFileStatus {
+    typealias Status = LUTCache.Status
+    static func lut(_ path: String) async -> Status {
+        await Task.detached(priority: .utility) { LUTCache.shared.status(atPath: path) }.value
+    }
+    static func colorTransfer(_ path: String) async -> Status {
+        await Task.detached(priority: .utility) {
+            switch ReferenceColorCache.shared.status(atPath: path) {
+            case .ok: return Status.ok
+            case .missing: return .missing
+            case .invalid: return .invalid
+            }
+        }.value
+    }
+}
+
+/// 参照ファイル行。状態は参照パスが変わったとき・前面に戻ったときに背景で確定し、確定するまでは赤字にしない。
+/// (同じパスのまま中身が変わっても、キャッシュキーが mtime・サイズ込みなので再確定で拾える)
+private struct ReferenceFileStatusRow: View {
+    let path: String
+    let emptyLabel: String
+    let chooseHelp: String
+    let invalidText: String
+    let isLocked: Bool
+    let resolve: (String) async -> ReferenceFileStatus.Status
+    let choose: () -> Void
+    @State private var status: ReferenceFileStatus.Status?
+    @State private var resolvedPath: String?
+    /// 前面復帰のたびに増やして `.task` を取り直す。
+    @State private var refreshTick = 0
+    @Environment(\.scenePhase) private var scenePhase
+
+    private struct TaskKey: Equatable { var path: String; var tick: Int }
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text(path.isEmpty ? emptyLabel : (path as NSString).lastPathComponent)
+                .font(MCDesign.Font.subheadline).lineLimit(1).truncationMode(.middle)
+                .foregroundStyle(path.isEmpty || status == .ok || status == nil ? Color.secondary : Color.red)
+                .help(path)
+            Spacer(minLength: 4)
+            Button(L10n.t("選ぶ…"), action: choose)
+                .controlSize(.small).disabled(isLocked)
+                .help(L10n.t(chooseHelp))
+        }
+        .task(id: TaskKey(path: path, tick: refreshTick)) {
+            // パスが変わったときだけ「未確定」に戻す(前面復帰の再確定では今の表示を保ち、ちらつかせない)
+            if resolvedPath != path { status = nil; resolvedPath = path }
+            guard !path.isEmpty else { return }
+            let r = await resolve(path)
+            if !Task.isCancelled { status = r }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { refreshTick += 1 }
+        }
+        if status == .missing { Text(L10n.t("ファイルが見つかりません（何もかかりません）")).font(.system(size: 10)).foregroundStyle(.red) }
+        if status == .invalid { Text(L10n.t(invalidText)).font(.system(size: 10)).foregroundStyle(.red) }
     }
 }

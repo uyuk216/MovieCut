@@ -141,10 +141,15 @@ struct ContentView: View {
         .onDrop(of: [.fileURL], isTargeted: nil) { providers in
             // タイムライン以外にドロップされたとき: 再生ヘッドの位置に置く(タイムライン上は TimelineCanvas が受ける)
             DropLoader.loadFileURLs(providers) { urls in
+                // 他社プロジェクト形式は素材ではなくプロジェクトとして取り込む(今のプロジェクトを置き換える。取り消しで戻せる)
+                if let foreign = urls.first(where: { ForeignProjectFormat.detect(fileExtension: $0.pathExtension) != nil }) {
+                    model.importForeignProject(at: foreign)
+                }
+                let rest = urls.filter { ForeignProjectFormat.detect(fileExtension: $0.pathExtension) == nil }
                 // フォント(.ttf/.otf/.ttc)は取り込んで登録する。それ以外は素材として扱う
-                let fonts = urls.filter(FontLibrary.isFontFile)
+                let fonts = rest.filter(FontLibrary.isFontFile)
                 if !fonts.isEmpty { model.addFonts(urls: fonts) }
-                let media = urls.filter { !FontLibrary.isFontFile($0) }
+                let media = rest.filter { !FontLibrary.isFontFile($0) }
                 if !media.isEmpty { Task { @MainActor in _ = await model.addMedia(urls: media) } }
             }
         }
@@ -152,6 +157,7 @@ struct ContentView: View {
             model.undoManager = undoManager
             model.fileURL = fileURL
             RecentProjectsController.shared.record(url: fileURL)
+            model.presentPendingImportReportIfNeeded()
             model.warnNewerFormatOnOpen { model.offerMissingMediaOnOpen() }
             model.installKeyboard()
             model.installDock(store: dock, presents: presentsDockWindows)
@@ -319,8 +325,9 @@ struct LeftPanel: View {
                 }
             }
             .frame(maxHeight: .infinity)
-            if !model.scriptMissingExpressions.isEmpty {
-                Text(L10n.t("表情の画像が無い行: ") + model.scriptMissingExpressions.joined(separator: "、"))
+            let missingExpressions = model.scriptMissingExpressions
+            if !missingExpressions.isEmpty {
+                Text(L10n.t("表情の画像が無い行: ") + missingExpressions.joined(separator: "、"))
                     .font(.caption).foregroundStyle(.red)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, 6)

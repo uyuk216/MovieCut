@@ -465,6 +465,7 @@ public struct VideoGenerationSettings: Equatable, Sendable {
         d.set(size, forKey: Self.sizeKey)
         d.set(durationSeconds, forKey: Self.durationKey)
         d.set(outputFormat, forKey: Self.formatKey)
+        NotificationCenter.default.post(name: .generativeSettingsDidSave, object: nil)
     }
 
     public static func endpointProblem(_ raw: String) -> String? {
@@ -562,6 +563,7 @@ public struct AudioGenerationSettings: Equatable, Sendable {
         d.set(timeoutSeconds, forKey: Self.timeoutKey)
         d.set(durationSeconds, forKey: Self.durationKey)
         d.set(outputFormat, forKey: Self.formatKey)
+        NotificationCenter.default.post(name: .generativeSettingsDidSave, object: nil)
     }
 
     public static func endpointProblem(_ raw: String) -> String? {

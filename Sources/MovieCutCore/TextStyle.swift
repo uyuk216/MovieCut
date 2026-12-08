@@ -831,9 +831,12 @@ public enum TextStyleLibrary {
         return out
     }
 
-    public static func saveUser(_ list: [SavedTextStyle], to defaults: UserDefaults) {
-        guard let data = try? JSONEncoder().encode(list) else { return }
+    /// 保存する。JSON にできなかったとき(数値が壊れているなど)は書かずに false を返す。
+    @discardableResult
+    public static func saveUser(_ list: [SavedTextStyle], to defaults: UserDefaults) -> Bool {
+        guard let data = try? JSONEncoder().encode(list) else { return false }
         defaults.set(data, forKey: defaultsKey)
+        return true
     }
 
     /// 名前を整える(前後の空白を除く、改行は空白に、40 文字まで)。空なら nil。

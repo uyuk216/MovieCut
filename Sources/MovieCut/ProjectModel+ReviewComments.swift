@@ -103,19 +103,31 @@ extension ProjectModel {
         panel.title = L10n.t("レビューコメントを書き出す")
         let run: (NSApplication.ModalResponse) -> Void = { [weak self] resp in
             guard resp == .OK, let url = panel.url, let self else { return }
-            do {
-                if url.pathExtension.lowercased() == "csv" {
-                    try ReviewCommentExchange.csv(self.project.reviewComments).write(to: url, atomically: true, encoding: .utf8)
-                } else if let data = self.reviewCommentsJSONData() {
-                    try data.write(to: url)
-                }
-                self.statusText = "レビューコメントを書き出しました(\(self.project.reviewComments.count) 件)"
-            } catch {
-                self.errorTitle = "レビューコメントを書き出せませんでした"
-                self.errorMessage = error.localizedDescription
-            }
+            self.writeReviewComments(to: url)
         }
         FilePanelPresenter.shared.present(panel, window: window, completion: run)
+    }
+
+    /// レビューコメントを `url` へ書く。書けたときだけ成功文言を出す(JSON 化に失敗したら何も書かずエラー表示)。
+    @discardableResult
+    func writeReviewComments(to url: URL, jsonData: (() -> Data?)? = nil) -> Bool {
+        do {
+            if url.pathExtension.lowercased() == "csv" {
+                try ReviewCommentExchange.csv(project.reviewComments).write(to: url, atomically: true, encoding: .utf8)
+            } else if let data = (jsonData ?? { self.reviewCommentsJSONData() })() {
+                try data.write(to: url)
+            } else {
+                errorTitle = "レビューコメントを書き出せませんでした"
+                errorMessage = "コメントを JSON に変換できませんでした"
+                return false
+            }
+            statusText = "レビューコメントを書き出しました(\(project.reviewComments.count) 件)"
+            return true
+        } catch {
+            errorTitle = "レビューコメントを書き出せませんでした"
+            errorMessage = error.localizedDescription
+            return false
+        }
     }
 
     func chooseAndImportReviewComments() {

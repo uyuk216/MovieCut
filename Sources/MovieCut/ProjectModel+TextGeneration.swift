@@ -21,6 +21,15 @@ extension ProjectModel {
         showDialogueSuggestionSheet = true
     }
 
+    /// 台本編集シートの編集中の行を保存と同じ経路で書き戻してから、セリフ案のシートへ切り替える(BC11-28)。
+    /// 書き戻せない(ロック等)・空のセリフ行が残る場合は、編集中の行を捨てないよう切り替えない。
+    @discardableResult
+    func openDialogueSuggestionsFromScriptTable(committing lines: [VoiceLine]) -> ScriptTableSaveResult {
+        let r = saveScriptTableRows(lines)
+        if !r.blocked && r.emptyCount == 0 { openDialogueSuggestionsFromScriptTable() }
+        return r
+    }
+
     /// いまの設定で生成できるか(シートの有効・無効と案内に使う)。
     var textGenerationConfigured: Bool { TextGenerationSettings.load().isConfigured }
 
@@ -61,6 +70,8 @@ extension ProjectModel {
     }
 
     func cancelTextGeneration() { textGenCancel?() }
+
+    static let dialogueImportNothingNotice = "取り込める行がありませんでした(選んだ案が空か、台本欄にすでにある行です)"
 
     /// 選んだセリフ案を台本欄へ取り込む(Undo 1 回)。取り込んだ行数を返す。
     @discardableResult

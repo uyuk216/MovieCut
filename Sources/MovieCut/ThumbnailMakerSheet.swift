@@ -4,6 +4,8 @@ import MovieCutCore
 /// 出力 ▸ サムネイルを作成…: 元コマ → 大きさ → 文字 → 書き出し。
 struct ThumbnailMakerSheet: View {
     @ObservedObject var model: ProjectModel
+    /// 背景で描いたプレビュー。body では描かず、入力が変わったときだけ作り直す(BC11-07)。
+    @State private var preview: CGImage?
 
     private var s: ThumbnailMakerSession { model.thumbnailMaker ?? ThumbnailMakerSession(time: 0) }
     private func bind<T>(_ kp: WritableKeyPath<ThumbnailMakerSession, T>) -> Binding<T> {
@@ -72,7 +74,7 @@ struct ThumbnailMakerSheet: View {
             }
             .frame(width: 380)
             VStack {
-                if let img = model.thumbnailMakerPreview() {
+                if let img = preview {
                     Image(decorative: img, scale: 1).resizable().aspectRatio(contentMode: .fit)
                         .frame(width: 300, height: 340)
                         .border(Color.secondary.opacity(0.4))
@@ -83,5 +85,12 @@ struct ThumbnailMakerSheet: View {
             }
         }
         .padding(20)
+        .task(id: model.thumbnailMakerPreviewInput) {
+            // 連続変化では最後の入力だけ描く(待っている間に入力が変わると task が取り消される)
+            try? await Task.sleep(nanoseconds: 120_000_000)
+            guard !Task.isCancelled else { return }
+            let img = await model.thumbnailMakerPreviewInBackground()
+            if !Task.isCancelled { preview = img }
+        }
     }
 }

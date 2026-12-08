@@ -50,10 +50,27 @@ public enum StemExport {
             while usedNames.contains(name.lowercased()) { name = "\(base)-\(n)"; n += 1 }
             usedNames.insert(name.lowercased())
             let wav = folder.appendingPathComponent("\(name).wav")
-            try WavFileWriter.convertToWav16(input: caf, output: wav)
+            try convertAndPlace(input: caf, output: wav)
             stems.append(Stem(trackIndex: i, trackName: track.name, file: wav, duration: mix.duration))
         }
         return stems
+    }
+
+    /// 変換は同じフォルダの .part へ書いてから原子的に置く(BC4-10)。
+    /// 最終パスへ直接変換すると、変換の失敗で前回の正常なステムが消えてしまう
+    /// (convertToWav16 は書き始めに既存の output を消す)。PngWav 側の流儀に揃える。
+    /// 変換器は差し替え可能にしてある(テストで「書き始めてから失敗する変換」を再現するため)。
+    static func convertAndPlace(input: URL, output: URL,
+                                convert: (URL, URL) throws -> Void = { try WavFileWriter.convertToWav16(input: $0, output: $1) }) throws {
+        let part = output.deletingLastPathComponent()
+            .appendingPathComponent(".moviecut-\(UUID().uuidString).wav.part")
+        do {
+            try convert(input, part)
+            try AtomicReplace.place(part, at: output)
+        } catch {
+            try? FileManager.default.removeItem(at: part)
+            throw error
+        }
     }
 
     /// ファイル名に使える形へ整える(空・記号だけならレイヤー番号)。

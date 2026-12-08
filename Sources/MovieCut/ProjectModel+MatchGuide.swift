@@ -15,7 +15,9 @@ extension ProjectModel {
     var matchGuide: MatchGuide? { project.matchGuide }
 
     /// ガイドを変更する共通処理（1 操作 = 1 回の Undo）。整えた形で保存する。
-    func updateMatchGuide(_ name: String, _ change: (inout MatchGuide) -> Void) {
+    /// 編集が反映されたかを返す(ロック・複合スコープなどで断られたら false: BC11-27)。
+    @discardableResult
+    func updateMatchGuide(_ name: String, _ change: (inout MatchGuide) -> Void) -> Bool {
         edit(name) { p in
             var g = p.matchGuide ?? MatchGuide()
             change(&g)
@@ -31,19 +33,24 @@ extension ProjectModel {
 
     /// いま画面に出ているコマを基準として登録する（仕様 G-01）。
     /// 既にガイドがある場合は、線と被写体枠はそのままに基準画像と基準位置だけ差し替える。
-    /// 描画できない（素材が無い等）ときは false を返し、ガイドは変えない。
+    /// 描画は背景で行い(メインスレッドを止めない)、登録に失敗したとき(描画できない・編集が断られた)は
+    /// false を返してガイドは変えない。同じ基準の取り直しで中身が変わらないときは成功として true。
     @discardableResult
-    func registerMatchGuideReference() -> Bool {
-        guard let frame = Renderer(project: project, assets: assets).renderImage(t: currentTime),
-              let jpeg = Self.matchGuideJPEGBase64(frame) else { return false }
+    func registerMatchGuideReference() async -> Bool {
+        let snapshot = project, assets = self.assets, t = currentTime
         let clipId = selectedClip?.id
-        let t = currentTime
-        updateMatchGuide("基準フレームを登録") { g in
+        let jpeg: String? = await Task.detached(priority: .userInitiated) { () -> String? in
+            guard let frame = Renderer(project: snapshot, assets: assets).renderImage(t: t) else { return nil }
+            return Self.matchGuideJPEGBase64(frame)
+        }.value
+        guard let jpeg else { return false }
+        let applied = updateMatchGuide("基準フレームを登録") { g in
             g.imageBase64 = jpeg
             g.referenceClipId = clipId
             g.referenceTime = t
         }
-        return matchGuide != nil
+        // 変化が無くて edit が何もしなかった場合(同じ基準の取り直し)は、すでに同じ状態なので成功
+        return applied || (matchGuide?.imageBase64 == jpeg && matchGuide?.referenceClipId == clipId && matchGuide?.referenceTime == t)
     }
 
     /// 対象枠とガイドからのずれ（対象枠が置かれていて、ガイドに被写体枠があるときだけ）。
@@ -79,7 +86,7 @@ extension ProjectModel {
     }
 
     /// 静止画を最大幅まで縮めて JPEG の base64 文字列にする。
-    static func matchGuideJPEGBase64(_ image: CGImage) -> String? {
+    nonisolated static func matchGuideJPEGBase64(_ image: CGImage) -> String? {
         let scale = image.width > matchGuideMaxImageWidth ? Double(matchGuideMaxImageWidth) / Double(image.width) : 1
         let w = max(1, Int((Double(image.width) * scale).rounded()))
         let h = max(1, Int((Double(image.height) * scale).rounded()))

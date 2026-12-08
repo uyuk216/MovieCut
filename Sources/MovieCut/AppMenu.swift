@@ -7,7 +7,7 @@ enum MenuCommand: Hashable {
     case checkForUpdates
     // ヘルプ ▸ システムレポートを書き出す…(診断情報の zip。ショートカットは持たない)
     case systemReport
-    case addMedia, screenRecord, captureRecord, importPSD, importSVG, importMIDI, importImageSequence, importRigFolder, importRigPSD, export, exportPreset(ExportPreset), exportCustomPreset(String), saveCustomPreset, importFcpXml, importPrproj, importOtio
+    case addMedia, screenRecord, captureRecord, importPSD, importSVG, importMIDI, importImageSequence, importRigFolder, importRigPSD, export, exportPreset(ExportPreset), exportCustomPreset(String), saveCustomPreset, importFcpXml, importPrproj, importOtio, importYmmp, importEdl, importExo
     // 字幕(B3)とチャプター
     case importSubtitles, exportSubtitles, generateSubtitles, copyChapters, copyChaptersColor(MarkerColor)
     // 字幕を AI で翻訳して SRT に書き出す(ショートカットは持たない)
@@ -532,9 +532,10 @@ struct MenuState: Equatable {
         let rc = RecentProjectsController.shared
         recentItems = rc.recents.entries.map { RecentMenuItem(path: $0.path, name: $0.name, missing: rc.isMissing($0)) }
         welcomeAtLaunch = WelcomeSettings.showAtLaunch()
-        imageGenerationConfigured = ImageGenerationSettings.load().isConfigured
-        videoGenerationConfigured = VideoGenerationSettings.load().isConfigured
-        audioGenerationConfigured = AudioGenerationSettings.load().isConfigured
+        // キーチェーンの同期読みを含むので、保存時にだけ更新するキャッシュから読む(BC11-12)
+        imageGenerationConfigured = GenerativeConfigCache.shared.image
+        videoGenerationConfigured = GenerativeConfigCache.shared.video
+        audioGenerationConfigured = GenerativeConfigCache.shared.audio
         previewProxyEnabled = ProxySettings.enabled()
         proxyAutoCreateEnabled = ProxySettings.autoCreateEnabled()
         dockVisible = Set(DockPanel.allCases.filter { AppServices.panelDock.layout.isVisible($0) })
@@ -571,7 +572,7 @@ struct MenuState: Equatable {
         hasNotes = m.project.allClips.contains { $0.note != nil }
         canExportSubtitles = m.canExportSubtitles
         canGenerateSubtitles = SubtitleGeneration.hasTargets(m.project)
-        hasMissingMedia = !MissingMedia.find(in: m.project).isEmpty
+        hasMissingMedia = m.hasMissingMedia   // 素材構成が変わったときだけ計算するキャッシュ(BC11-02)
         hasUnusedMedia = !UnusedMedia.find(in: m.project).isEmpty
         hasMediaPool = m.project.mediaPool.contains { ClipEditing.isSupportedMedia(path: $0) }
         canMatchFrame = m.selectedClip.flatMap { InsertEditing.sourceTime(of: $0, at: m.currentTime) } != nil
@@ -980,6 +981,18 @@ enum AppMenuSpec {
 
     static func otioImport(_ s: MenuState) -> MenuItemSpec {
         MenuItemSpec(command: .importOtio, title: "OTIO を読み込む…", shortcut: nil, enabled: s.canEdit, checked: nil, hint: "OpenTimelineIO(.otio)のタイムラインを取り込む")
+    }
+
+    static func ymmpImport(_ s: MenuState) -> MenuItemSpec {
+        MenuItemSpec(command: .importYmmp, title: "YMM4プロジェクト(.ymmp)を読み込む…", shortcut: nil, enabled: s.canEdit, checked: nil, hint: "ゆっくりMovieMaker4 のプロジェクトを取り込む")
+    }
+
+    static func edlImport(_ s: MenuState) -> MenuItemSpec {
+        MenuItemSpec(command: .importEdl, title: "EDLを読み込む…", shortcut: nil, enabled: s.canEdit, checked: nil, hint: "CMX 3600(.edl)のカットリストを取り込む")
+    }
+
+    static func exoImport(_ s: MenuState) -> MenuItemSpec {
+        MenuItemSpec(command: .importExo, title: "AviUtl プロジェクト(.exo)を読み込む…", shortcut: nil, enabled: s.canEdit, checked: nil, hint: "AviUtl 拡張編集(.exo)のタイムラインを取り込む")
     }
 
     static func otioExport(_ s: MenuState) -> MenuItemSpec {
@@ -1831,7 +1844,7 @@ enum AppMenuSpec {
 
     /// 私たちが足す項目すべて(重複するショートカットが無いかの確認用)。
     static func all(_ s: MenuState) -> [MenuItemSpec] {
-        [about, checkForUpdates, settings(s), videoSettings(s)] + file(s) + recentItems(s) + [recentClear(s), welcomeToggle(s)] + mediaSubtitleItems(s) + chapterColorItems(s) + [ aiScript(s), aiSettings(s), textGenerationSettingsItem(s), imageGenerationSettingsItem(s), aiChapters(s), aiTitles(s), exportCurrent(s)] + rangeItems(s) + imageExportItems(s) + [gifExport(s), apngExport(s), ymmpExport(s), webVideoExport(s), pngWavExport(s), stemExport(s), exoExport(s), fcpXmlExport(s), edlExport(s), otioExport(s), otioImport(s)] + pluginExportItems(s) + exportPresets(s, custom: CustomExportPresetStore.load(from: CustomExportPresetStore.defaultURL())) + exportQueueItems(s) + [loudnessItem(s), trackMixerItem(s), clipListItem(s), noteListItem(s)] + scriptStoryboardItems(s) + scriptCSVItems(s) + [makeProxies(s), manageProxiesItem(s)] + [] + clipMenu(s).flatMap { $0 } + multicamItems(s) + keyframeItems(s) + animationItems(s) + beatKeyframeItems(s) + beatCutItems(s) + transitionKindItems(s, edge: .in) + transitionKindItems(s, edge: .out) + transitionActions(s) + transitionQuick(s) + effectKindItems(s) + pluginEffectItems(s) + effectPresetItems(s) + effectActions(s) + faceBlurItems(s) + textStyleItems(s) + textStyleAllItems(s) + textAnimItems(s) + [textVerticalItem(s), textPerCharItem(s), textCounterItem(s), dictionaryItem(s), scriptTableItem(s), dialogueSuggestionsItem(s), aiRoughCutItem(s), saveItemTemplateItem(s)] + itemTemplateApplyItems(s) + itemTemplateCreateItems(s) + pipItems(s) + splitLayoutItems(s) + speedItems(s) + [freezeFrameItem(s)] + audioItems(s) + [sceneSplitItem(s), silenceCutItem(s)] + rangeDeleteItems(s) + [audioAutoSyncItem(s), beatMarkersItem(s), remixItem(s), scaleDuplicateItem(s), beatPlaceItem(s), intervalPlaceItem(s), sequencePlaceItem(s), imageCropItem(s), videoCropItem(s), fillerCutItem(s), transcriptEditItem(s), speakerDiarizationItem(s), lutLoadItem(s), colorTransferItem(s), autoWhiteBalanceItem(s), autoColorItem(s)] + editAdd(s) + clipboardItems(s) + [findReplace(s)] + layerItems(s) + [layerDeleteItem(s)] + layerHeightItems(s) + playback(s) + trimLoopWidthItems(s)
+        [about, checkForUpdates, settings(s), videoSettings(s)] + file(s) + recentItems(s) + [recentClear(s), welcomeToggle(s)] + mediaSubtitleItems(s) + chapterColorItems(s) + [ aiScript(s), aiSettings(s), textGenerationSettingsItem(s), imageGenerationSettingsItem(s), aiChapters(s), aiTitles(s), exportCurrent(s)] + rangeItems(s) + imageExportItems(s) + [gifExport(s), apngExport(s), ymmpExport(s), webVideoExport(s), pngWavExport(s), stemExport(s), exoExport(s), fcpXmlExport(s), edlExport(s), otioExport(s), otioImport(s), ymmpImport(s), edlImport(s), exoImport(s)] + pluginExportItems(s) + exportPresets(s, custom: CustomExportPresetCache.presets) + exportQueueItems(s) + [loudnessItem(s), trackMixerItem(s), clipListItem(s), noteListItem(s)] + scriptStoryboardItems(s) + scriptCSVItems(s) + [makeProxies(s), manageProxiesItem(s)] + [] + clipMenu(s).flatMap { $0 } + multicamItems(s) + keyframeItems(s) + animationItems(s) + beatKeyframeItems(s) + beatCutItems(s) + transitionKindItems(s, edge: .in) + transitionKindItems(s, edge: .out) + transitionActions(s) + transitionQuick(s) + effectKindItems(s) + pluginEffectItems(s) + effectPresetItems(s) + effectActions(s) + faceBlurItems(s) + textStyleItems(s) + textStyleAllItems(s) + textAnimItems(s) + [textVerticalItem(s), textPerCharItem(s), textCounterItem(s), dictionaryItem(s), scriptTableItem(s), dialogueSuggestionsItem(s), aiRoughCutItem(s), saveItemTemplateItem(s)] + itemTemplateApplyItems(s) + itemTemplateCreateItems(s) + pipItems(s) + splitLayoutItems(s) + speedItems(s) + [freezeFrameItem(s)] + audioItems(s) + [sceneSplitItem(s), silenceCutItem(s)] + rangeDeleteItems(s) + [audioAutoSyncItem(s), beatMarkersItem(s), remixItem(s), scaleDuplicateItem(s), beatPlaceItem(s), intervalPlaceItem(s), sequencePlaceItem(s), imageCropItem(s), videoCropItem(s), fillerCutItem(s), transcriptEditItem(s), speakerDiarizationItem(s), lutLoadItem(s), colorTransferItem(s), autoWhiteBalanceItem(s), autoColorItem(s)] + editAdd(s) + clipboardItems(s) + [findReplace(s)] + layerItems(s) + [layerDeleteItem(s)] + layerHeightItems(s) + playback(s) + trimLoopWidthItems(s)
             + gotoEnds(s) + gotoNeighbours(s) + [gotoTime(s)] + markerItems(s) + markerColorItems(s) + markerList(s) + reviewCommentItems(s) + reviewCommentList(s)
             + zoom(s) + resolutions(s) + recentResolutions(s) + [customResolution(s), swapResolution(s)] + fpsItems(s) + recentFpsItems(s) + [customFps(s)] + codecItems(s) + backgroundItems(s)
             + dockPanels(s) + dockLayouts(s) + previewBackgroundItems(s) + previewTierItems(s) + [previewGuidesVisibilityItem(s)] + guideItems(s) + [previewSnapItem(s), previewProxy(s), proxyAutoCreateItem(s), fullScreen(s)] + help.flatMap { $0 }
@@ -1893,6 +1906,9 @@ enum AppMenu {
             case .importFcpXml: m.chooseAndImportFcpXml()
             case .importPrproj: m.chooseAndImportPrproj()
             case .importOtio: m.chooseAndImportOtio()
+            case .importYmmp: m.chooseAndImportYmmp()
+            case .importEdl: m.chooseAndImportEdl()
+            case .importExo: m.chooseAndImportExo()
             case .importSVG: m.chooseAndImportSVG()
             case .importMIDI: m.chooseAndImportMIDI()
             case .importImageSequence: m.chooseAndImportImageSequence()
@@ -1901,7 +1917,7 @@ enum AppMenu {
             case .export: m.chooseAndExport()
             case .exportPreset(let p): m.chooseAndExport(preset: p)
             case .exportCustomPreset(let name):
-                if let c = CustomExportPresetStore.load(from: CustomExportPresetStore.defaultURL()).first(where: { $0.name == name }) { m.chooseAndExport(spec: c.spec) }
+                if let c = CustomExportPresetCache.presets.first(where: { $0.name == name }) { m.chooseAndExport(spec: c.spec) }
             case .saveCustomPreset: m.saveCurrentAsCustomPreset()
             case .importSubtitles: m.chooseAndImportSubtitles()
             case .exportSubtitles: m.chooseAndExportSubtitles()
@@ -2094,7 +2110,7 @@ enum AppMenu {
             case .toggleVertical: m.toggleVerticalSelected()
             case .togglePerChar: m.togglePerCharSelected()
             case .pip(let k): m.setPipCorner(k)
-            case .splitLayout(let k, let gap): m.applySplitLayout(k, gap: gap)
+            case .splitLayout(let k, let gap): m.applySplitLayoutSelected(k, gap: gap)
             case .speed(let v): m.setSpeedSelected(v)
             case .toggleReverse: m.toggleReverseSelected()
             case .freezeFrame: m.freezeFrameSelected()

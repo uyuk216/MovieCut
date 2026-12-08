@@ -163,6 +163,22 @@ final class RoughCutTests: XCTestCase {
         } catch { XCTFail("\(error)") }
     }
 
+    func testCLIRoughCutProviderWithFakeCLI() async throws {
+        // 仕様08: ラフカットも CLI 接続先で動くこと(精査 B1 の回帰)
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("mc-roughcut-cli-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let script = dir.appendingPathComponent("fakecli")
+        try "#!/bin/sh\ncat > /dev/null\necho '{\"segments\":[{\"clip\":\"c1\",\"start\":20,\"end\":40}]}'\n"
+            .write(to: script, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+        let provider = CLIRoughCutProvider(tool: .claudeCode, pathOverride: script.path)
+        let plan = try await provider.generateRoughCut(RoughCutRequest(instruction: "短く", clips: [sourceClip()]))
+        XCTAssertEqual(plan.segments.count, 1)
+        XCTAssertEqual(plan.segments.first?.clipId, "c1")
+        XCTAssertEqual(plan.segments.first?.start, 20)
+    }
+
     func testUnconfiguredSettingsThrowNotConfigured() {
         let s = TextGenerationSettings()
         XCTAssertThrowsError(try s.makeRoughCutProvider()) {

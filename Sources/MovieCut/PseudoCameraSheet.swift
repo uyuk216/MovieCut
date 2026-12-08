@@ -185,7 +185,7 @@ struct PseudoCameraSheet: View {
         VStack(alignment: .leading, spacing: 6) {
             paramRow("寄り（被写体の大きさ）", value: $pTarget, range: 0.1...1, text: String(format: "画面の高さの %.0f%%", pTarget * 100))
             paramRow("滑らかさ", value: $pSmooth, range: 0...1, text: String(format: "%.0f%%", pSmooth * 100))
-            paramRow("遅れ", value: $pLag, range: 0...1, text: String(format: "%.2f 秒", pLag))
+            paramRow("遅れ", value: $pLag, range: 0...2, text: String(format: "%.2f 秒", pLag))
             paramRow("手ブレ感", value: $pHand, range: 0...1, text: String(format: "%.0f%%", pHand * 100))
         }
     }

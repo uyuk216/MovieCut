@@ -6,6 +6,7 @@ struct VideoCropSheet: View {
     @ObservedObject var model: ProjectModel
     @State private var start = 0.0
     @State private var end = 1.0
+    @State private var cropping = false
 
     private var total: Double { model.videoCropSourceDuration }
     private var resolved: Result<(start: Double, end: Double, clamped: Bool), VideoCrop.CropError> {
@@ -38,12 +39,15 @@ struct VideoCropSheet: View {
                 }
             }.font(.callout)
             Text(L10n.t("再エンコードなしで切り出しても、アプリ内では開始位置が保たれます。編集リストを無視するプレーヤーでは、頭に数コマ余分に見えることがあります。")).font(.caption).foregroundStyle(.secondary)
+            if let why = model.videoCropFailure {
+                Text(why).font(.callout).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+            }
             HStack {
                 Spacer()
                 Button(L10n.t("キャンセル")) { model.showVideoCropSheet = false }.keyboardShortcut(.cancelAction)
                 Button(L10n.t("切り出して取り込む")) { commit() }
                     .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
-                    .disabled({ if case .failure = resolved { return true } else { return false } }())
+                    .disabled(cropping || { if case .failure = resolved { return true } else { return false } }())
             }
         }
         .padding(20).frame(width: 480)
@@ -60,9 +64,12 @@ struct VideoCropSheet: View {
     private func set(_ s: Double, _ e: Double) { start = s; end = e }
 
     private func commit() {
-        guard let src = model.videoCropSource else { return }
+        // 実行中は再入させない(二度押しで切り出しが並行して 2 回走り、素材と Undo が二重になる)
+        guard !cropping, let src = model.videoCropSource else { return }
+        cropping = true
         let s = start, e = end
         Task { @MainActor in
+            defer { cropping = false }
             if await model.applyVideoCrop(source: src, start: s, end: e) { model.showVideoCropSheet = false }
         }
     }

@@ -53,6 +53,23 @@ public struct ScreenTextResult: Codable, Equatable, Sendable {
     /// 行があるか。
     public var hasLines: Bool { !lines.isEmpty }
 
+    /// 分割(BC4-02): 行の時刻はクリップ頭基準なので、追跡系と同じ規則で振り分ける。
+    /// 境目の行は両側に残す。行が無い側は nil。
+    public func split(at cut: Double) -> (left: ScreenTextResult?, right: ScreenTextResult?) {
+        var l = self
+        l.lines = lines.filter { $0.t <= cut }
+        var r = self
+        r.lines = lines.filter { $0.t >= cut }.map { var line = $0; line.t = $0.t - cut; return line }
+        return (l.lines.isEmpty ? nil : l, r.lines.isEmpty ? nil : r)
+    }
+
+    /// 頭トリム(頭が d 進む): 行の時刻を -d し、頭より前の行は落とす。
+    public func shiftedByHead(_ d: Double) -> ScreenTextResult {
+        var o = self
+        o.lines = lines.map { var line = $0; line.t = $0.t - d; return line }.filter { $0.t >= 0 }
+        return o
+    }
+
     /// 保存された生の値が「何も入っていない結果」か(行が空・無し、キーは lines と language だけ)。
     /// 行が読めなかった・未知のキーがあるものは false(読み込み側が退避して書き戻す)。
     static func isTrivialEmpty(_ raw: JSONValue) -> Bool {

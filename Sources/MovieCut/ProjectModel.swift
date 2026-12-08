@@ -199,6 +199,12 @@ final class ProjectModel: ObservableObject {
     /// メディアインテリジェンス検索(第 1 段)の元になる文字起こしの保存庫(再構築可能なキャッシュ)。
     nonisolated let mediaTranscriptStore = MediaTranscriptStore.standard
     private(set) var projectRevision = 0
+    /// 欠け素材・台本の表情画像の確認で使う、ファイルの存在確認の写し(BC11-02/03)。
+    let existsMemo = ExistsMemo()
+    /// 欠け素材の有無の写しと、それを計算したときの `projectRevision`(BC11-02)。
+    var missingMediaCache: (revision: Int, value: Bool)?
+    /// 台本の表情画像が無い行の写しと、計算したときの版(BC11-03)。
+    var scriptMissingCache: (project: Int, script: Int, value: [String])?
     /// 自動保存(復元の写し)の持ち主の番号と、最後に写したときの版・タイマー。
     let recoverySessionID = UUID().uuidString
     var recoveryWrittenRevision: Int?
@@ -262,6 +268,10 @@ final class ProjectModel: ObservableObject {
     @Published var exportProgress: Double = 0
     /// オブジェクトトラッキング(W3-03)実行中の進捗(0〜1。nil なら実行していない)。
     @Published var objectTrackingProgress: Double? = nil
+    /// 「動きに追従」の処理中(二重起動のガード)。
+    var isMotionTracking = false
+    /// 画面分割の適用待ち(素材の縦横比を背景で調べている間。再入のガードと、テストが完了を待つための入れ物)。
+    var splitLayoutTask: Task<Void, Never>?
     /// 実行中の追跡セッション(キャンセル用。保存しない)。
     var objectTrackingSession: ObjectTrackingSession? = nil
     /// オブジェクトマスク作成中の進捗(0〜1。nil なら実行していない)。
@@ -356,6 +366,12 @@ final class ProjectModel: ObservableObject {
     /// 「動画を切り出して素材にする…」(X2)のシートと、その対象(元の動画・長さ・初期の範囲(素材の秒))。
     @Published var showVideoCropSheet = false
     var videoCropSource: URL?
+    /// 直近の切り出しが失敗した理由(シート内に出す)。成功・開始時は nil。
+    @Published var videoCropFailure: String?
+    /// 切り出しの実行中(再入して並行に走らせない)。
+    var videoCropInFlight = false
+    /// 直近のサブクリップ一括作成が 0 件だった理由(シート内に出す)。成功・開始時は nil。
+    var lastSubclipFailure: String?
     var videoCropSourceDuration: Double = 0
     var videoCropInitial: (start: Double, end: Double)?
     var sequencePlaceClipIds: Set<String> = []
@@ -460,6 +476,8 @@ final class ProjectModel: ObservableObject {
     var offeredMissingMediaOnOpen = false
     /// 新しい版の形式のファイルを開いたときの、開いたままの中身(最初の保存の前に世代バックアップへ残す)。バックアップ済み・通常のファイルは nil。
     var newerFormatOriginal: Data?
+    /// 他社形式のファイルを「開く」で取り込んだ直後の変換レポート。開いた画面で 1 度だけ見せる(ProjectDocument が入れる)。
+    var pendingImportReport: (title: String, lines: [String], hasLoss: Bool)?
     /// 新しい版の警告を出したか(書類ごとに 1 回だけ)。
     var warnedNewerFormat = false
     weak var window: NSWindow?
@@ -474,6 +492,8 @@ final class ProjectModel: ObservableObject {
     let assets = RenderAssets()
     /// プレビュー画質の設定変更の購読(deinit で外す)。
     private var previewTierObserver: NSObjectProtocol?
+    /// アプリが前面に戻ったときに、ファイルの存在の写しを捨てる購読(BC11-02/03。deinit で外す)。
+    private var activationObserver: NSObjectProtocol?
     /// 立ち絵パーツの先読み(`ProjectModel+Prewarm`): 先読み済みの指紋と、主スレッドでの予約の有無
     var prewarmSignature: Int?
     var prewarmScheduled = false
@@ -525,6 +545,10 @@ final class ProjectModel: ObservableObject {
     var dockOverride: DockProgressController?
     /// 書き出しキューの差し替え(テスト用。通常は `AppServices.exportQueue`)。
     var exportQueueOverride: ExportQueueController?
+    /// PSD 取り込みの「レイヤー分け/統合」を聞くシートの差し替え(テスト用。nil なら NSAlert)。
+    /// PSD の画像キャッシュ置き場の差し替え(テスト用。nil なら既定の場所)。
+    var psdCacheRootOverride: URL?
+    var psdModeOverride: ((URL, PSDDocument) -> PSDImportMode?)?
     let keyRouter = KeyRouter()
 
     private var exportTask: Task<Void, Error>?
@@ -565,10 +589,15 @@ final class ProjectModel: ObservableObject {
         previewTierObserver = NotificationCenter.default.addObserver(forName: PreviewTierStore.didChange, object: nil, queue: .main) { _ in
             tierAssets?.setPreviewVideoScale(PreviewTierStore.effectiveTier().resolutionScale)
         }
+        // Finder でファイルを戻した・外付けドライブをつないだ等の外部変更は、前面に戻ったときに読み直す(BC11-11 と同じ扱い)
+        activationObserver = NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { model?.invalidateExistenceCaches() }
+        }
     }
 
     deinit {
         if let previewTierObserver { NotificationCenter.default.removeObserver(previewTierObserver) }
+        if let activationObserver { NotificationCenter.default.removeObserver(activationObserver) }
     }
 
     var documentName: String {
@@ -821,6 +850,7 @@ final class ProjectModel: ObservableObject {
 
     /// 設定シートの「適用」。1 回の Undo にまとめる。
     func applySettings(_ d: VideoSettingsDraft, original: VideoSettingsDraft) {
+        let sizeBefore = (project.width, project.height)
         edit("動画設定", enforcesLock: false) { p in
             let w = max(16, d.width), h = max(16, d.height)
             if w != p.width || h != p.height, OutputPlan.hevcSupports(width: w, height: h) {
@@ -834,7 +864,8 @@ final class ProjectModel: ObservableObject {
             p.voicevoxUrl = d.voicevoxUrl
             p.aquestalkCommand = d.aquestalkCommand
         }
-        if d.width != original.width || d.height != original.height { rememberCustomResolution(width: d.width, height: d.height) }
+        // 「最近使った大きさ」には、実際に project へ反映された大きさだけを残す(HEVC 非対応で捨てられた入力値や、変化なしは残さない)
+        if (project.width, project.height) != sizeBefore { rememberCustomResolution(width: project.width, height: project.height) }
         if !FrameRate.same(d.fps, original.fps) { rememberCustomFps(d.fps) }
     }
 

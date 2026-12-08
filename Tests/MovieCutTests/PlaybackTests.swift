@@ -13,11 +13,13 @@ final class FakeBackend: AudioBackend {
     var shuttleStarts: [(time: Double, rate: Double, keepPitch: Bool)] = []
     var pauses = 0
     var time: Double?
+    /// load と start の呼ばれる順序(競合テストで「読み込みが先・再生開始が後」を確かめるため)
+    var events: [String] = []
     var onConfigurationChange: (() -> Void)?
     var isRunning: Bool { running }
-    func load(url: URL) throws -> Double { loaded.append(url); return 10 }
+    func load(url: URL) throws -> Double { loaded.append(url); events.append("load"); return 10 }
     func unload() {}
-    func start(at t: Double) throws { starts.append(t); running = true }
+    func start(at t: Double) throws { starts.append(t); events.append("start"); running = true }
     func startShuttle(at t: Double, rate: Double, keepPitch: Bool) throws { shuttleStarts.append((t, rate, keepPitch)); running = true }
     func pause() { pauses += 1; running = false }
     func currentTime() -> Double? { time }
@@ -279,6 +281,197 @@ final class PlaybackTests: XCTestCase {
         XCTAssertTrue(c.isPlaying)
         XCTAssertTrue(b.loaded.isEmpty)
         XCTAssertNotNil(c.lastMixError)
+    }
+
+    // MARK: BC2-03: 鍵の計算(素材ファイルの更新日時を読む)をメインスレッドで行わない
+
+    /// 鍵の計算がどのスレッドで走ったかを記録する箱。
+    private final class KeyThreadRecorder: @unchecked Sendable {
+        private let lock = NSLock()
+        private(set) var wasMainThread: Bool?
+        func record() {
+            lock.lock(); defer { lock.unlock() }
+            wasMainThread = Thread.isMainThread
+        }
+    }
+
+    func testWarmUpComputesKeyOffMainThread() async {
+        let (m, c, _, _) = make()
+        _ = m   // モデルはコントローラから弱参照なので、テストの間は保持する
+        let recorder = KeyThreadRecorder()
+        c.keyMaker = { p in recorder.record(); return AudioCacheKey.make(for: p, fileDate: { _ in nil }) }
+        c.warmUp()
+        for _ in 0..<100 where c.rebuildCount < 1 { try? await Task.sleep(nanoseconds: 20_000_000) }
+        XCTAssertGreaterThanOrEqual(c.rebuildCount, 1, "warmUp でミックスが作られる")
+        XCTAssertEqual(recorder.wasMainThread, false, "鍵の計算はメインスレッドで行わない(BC2-03)")
+    }
+
+    func testWarmUpReturnsImmediatelyWhileKeyComputationIsSlow() async {
+        let (m, c, _, _) = make()
+        _ = m   // モデルはコントローラから弱参照なので、テストの間は保持する
+        c.keyMaker = { p in Thread.sleep(forTimeInterval: 1.0); return AudioCacheKey.make(for: p, fileDate: { _ in nil }) }
+        let start = Date()
+        c.warmUp()
+        let elapsed = Date().timeIntervalSince(start)
+        XCTAssertLessThan(elapsed, 0.5, "鍵の計算が遅くても warmUp は待たない(BC2-03)")
+        for _ in 0..<150 where c.rebuildCount < 1 { try? await Task.sleep(nanoseconds: 20_000_000) }
+        XCTAssertGreaterThanOrEqual(c.rebuildCount, 1, "背景の鍵計算の後にミックスが作られる")
+    }
+
+    func testPlayComputesKeyOffMainThread() async {
+        let (m, c, _, _) = make()
+        _ = m   // モデルはコントローラから弱参照なので、テストの間は保持する
+        let recorder = KeyThreadRecorder()
+        c.keyMaker = { p in recorder.record(); return AudioCacheKey.make(for: p, fileDate: { _ in nil }) }
+        await startPlaying(c)
+        XCTAssertTrue(c.isPlaying)
+        XCTAssertEqual(recorder.wasMainThread, false, "再生開始時の鍵の計算もメインスレッドで行わない(BC2-03)")
+    }
+
+    /// 鍵の計算を最初の1回だけ止める門(精査で見つかった競合の再現用)。
+    private final class KeyGate: @unchecked Sendable {
+        let semaphore = DispatchSemaphore(value: 0)
+        private let lock = NSLock()
+        private var calls = 0
+        func run(_ p: Project) -> AudioCacheKey {
+            lock.lock(); calls += 1; let n = calls; lock.unlock()
+            if n == 1 { semaphore.wait() }
+            return AudioCacheKey.make(for: p, fileDate: { _ in nil })
+        }
+    }
+
+    /// 再生開始の鍵の計算中に編集が入ったら、編集前のミックスでは始めず、
+    /// 編集後のミックスができてから始める(精査の確定バグの回帰テスト)。
+    func testPlayDoesNotBeginWithStaleMixWhenEditedDuringKeyComputation() async {
+        let (m, c, b, _) = make()
+        // まずキャッシュ(編集前のミックス)を作る
+        c.warmUp()
+        for _ in 0..<100 where c.rebuildCount < 1 { try? await Task.sleep(nanoseconds: 20_000_000) }
+        XCTAssertEqual(b.loaded.count, 1)
+        // 鍵の計算を最初の1回だけ止められるようにしてから再生を押す
+        let gate = KeyGate()
+        c.keyMaker = { gate.run($0) }
+        c.play()
+        // 鍵の計算が止まっている間に編集する
+        try? await Task.sleep(nanoseconds: 100_000_000)
+        m.edit("消音") { $0.tracks[0].muted = true }
+        gate.semaphore.signal()
+        await c.preparation?.value
+        // 編集後のミックス(2つ目)ができてから再生が始まっている
+        XCTAssertTrue(c.isPlaying)
+        XCTAssertEqual(b.loaded.count, 2, "編集後のミックスで始める(編集前のミックスで始めない)")
+        // 順序も見る: 2つ目の読み込みが、再生開始より前に起きている
+        let loadIndices = b.events.indices.filter { b.events[$0] == "load" }
+        if let firstStart = b.events.firstIndex(of: "start"), loadIndices.count >= 2 {
+            XCTAssertLessThan(loadIndices[1], firstStart, "編集後のミックスが読み込まれてから再生が始まる")
+        } else {
+            XCTFail("読み込み2回と再生開始が記録されているはず: \(b.events)")
+        }
+    }
+
+    /// 呼び出しを番号順に止める門。blockFrom 番目以降の呼び出しは、allow(through:) で許されるまで待つ。
+    private final class CallGate: @unchecked Sendable {
+        private let lock = NSLock()
+        private var calls = 0
+        private var allowed = 0
+        private let blockFrom: Int
+        init(blockFrom: Int) { self.blockFrom = blockFrom }
+        var callCount: Int { lock.lock(); defer { lock.unlock() }; return calls }
+        func allow(through n: Int) { lock.lock(); allowed = max(allowed, n); lock.unlock() }
+        func run() {
+            lock.lock(); calls += 1; let n = calls; lock.unlock()
+            guard n >= blockFrom else { return }
+            while true {
+                lock.lock(); let ok = allowed >= n; lock.unlock()
+                if ok { return }
+                usleep(2_000)
+            }
+        }
+    }
+
+    private func waitUntil(_ cond: () -> Bool) async {
+        for _ in 0..<250 where !cond() { try? await Task.sleep(nanoseconds: 20_000_000) }
+    }
+
+    private func makeGated(mixGate: CallGate) -> (ProjectModel, PlaybackController, FakeBackend) {
+        let m = ProjectModel(project: voiceProject())
+        let b = FakeBackend(), k = FakeClock()
+        let c = PlaybackController(model: m, backend: b, clock: k, debounce: 0, mixer: { _, _ in mixGate.run(); return 5 })
+        c.timerFallback = false
+        m.playback = c
+        return (m, c, b)
+    }
+
+    /// BC11-13: 再生の準備(ミックス作成)中に編集が入っても、準備をやり直して最新の音で再生が始まる。
+    /// ミックス作成を全呼び出しで止め、編集側(debounce)の作成が先にキャッシュを作れない形にしてある
+    /// (修正前は末尾の判定が外れて begin() されず、再生が始まらないまま armed が残った)。
+    func testPlayStillBeginsWhenEditedWhilePreparingMix() async {
+        let mix = CallGate(blockFrom: 1)
+        let (m, c, b) = makeGated(mixGate: mix)
+        c.play()
+        await waitUntil { mix.callCount >= 1 }
+        m.edit("消音") { $0.tracks[0].muted = true }          // 1回目のミックスが止まっている間に編集する
+        await waitUntil { mix.callCount >= 2 }                 // 編集側の作成(2回目)も止まっている
+        mix.allow(through: 1)                                  // 1回目だけ解放: 古い版なので捨てられる
+        await waitUntil { mix.callCount >= 3 }                 // 準備のやり直し(2周目)が3回目の作成を始める
+        XCTAssertGreaterThanOrEqual(mix.callCount, 3, "準備が編集に追従してやり直される")
+        XCTAssertFalse(c.isPlaying, "最新の音ができるまでは始めない")
+        XCTAssertTrue(c.isPreparing)
+        mix.allow(through: 99)
+        await c.preparation?.value
+        XCTAssertTrue(c.isPlaying, "準備中に編集が入っても再生は始まる")
+        XCTAssertFalse(c.isPreparing)
+        XCTAssertEqual(b.loaded.count, 1, "読み込まれるのは最新の版のミックスだけ")
+        XCTAssertEqual(b.starts.count, 1)
+    }
+
+    /// BC11-13: 2周目の先頭で、編集側の作成がすでに終わっていて begin() するときも、状態欄の「音声を準備しています…」を消す。
+    func testPreparingStatusClearedWhenSecondLapBeginsAtTheHead() async {
+        let mix = CallGate(blockFrom: 1)
+        let keys = CallGate(blockFrom: 4)   // 鍵の計算: 再生の先頭(1)・編集側(2)・1周目の末尾(3)・2周目の先頭(4)
+        let (m, c, b) = makeGated(mixGate: mix)
+        c.keyMaker = { p in keys.run(); return AudioCacheKey.make(for: p, fileDate: { _ in nil }) }
+        c.play()
+        await waitUntil { mix.callCount >= 1 }
+        m.edit("消音") { $0.tracks[0].muted = true }
+        await waitUntil { mix.callCount >= 2 }
+        mix.allow(through: 1)                                  // 1周目が終わる(古い版なので捨てられる)
+        await waitUntil { keys.callCount >= 4 }                // 2周目の先頭の鍵の計算で止まる
+        XCTAssertEqual(m.statusText, "音声を準備しています…")
+        mix.allow(through: 2)                                  // その間に編集側の作成が終わりキャッシュができる
+        await waitUntil { b.loaded.count >= 1 }
+        try? await Task.sleep(nanoseconds: 100_000_000)
+        keys.allow(through: 4)                                 // 2周目の先頭が「できている」と判定して begin() する
+        await c.preparation?.value
+        XCTAssertTrue(c.isPlaying)
+        XCTAssertEqual(mix.callCount, 2, "2周目の先頭で始めるので、準備のやり直しの作成は起きない")
+        XCTAssertEqual(m.statusText, "", "再生が始まったら「音声を準備しています…」は残さない")
+    }
+
+    /// BC11-13: 編集が収束せず5回で諦めたら、状態欄で知らせ、再生は始めず、armed を下ろす(以後の編集で作り直さない)。
+    func testPreparationGivesUpAfterMaxAttemptsAndDisarms() async {
+        let m = ProjectModel(project: voiceProject())
+        let b = FakeBackend(), k = FakeClock()
+        let c = PlaybackController(model: m, backend: b, clock: k, debounce: 0, mixer: { _, _ in 5 })
+        c.timerFallback = false
+        m.playback = c
+        // 鍵が毎回変わる(=作ったミックスの鍵と二度と一致しない)ので、準備は収束しない
+        let counter = NSLock(); nonisolated(unsafe) var n = 0
+        c.keyMaker = { p in
+            counter.lock(); n += 1; let v = n; counter.unlock()
+            return AudioCacheKey.make(for: p, fileDate: { _ in Date(timeIntervalSince1970: Double(v)) })
+        }
+        c.play()
+        await c.preparation?.value
+        XCTAssertFalse(c.isPlaying)
+        XCTAssertFalse(c.isPreparing)
+        XCTAssertEqual(c.rebuildCount, PlaybackController.maxPreparationAttempts, "試行は上限の回数で止まる")
+        XCTAssertEqual(m.statusText, "編集が続いたため再生を開始できませんでした。もう一度再生してください")
+        // armed が下りている: 以後の編集で再構築は走らない
+        let before = c.rebuildCount
+        m.edit("消音") { $0.tracks[0].muted = true }
+        try? await Task.sleep(nanoseconds: 200_000_000)
+        XCTAssertEqual(c.rebuildCount, before, "諦めたあとは armed が下りていて、編集しても作り直さない")
     }
 
     // MARK: キー操作

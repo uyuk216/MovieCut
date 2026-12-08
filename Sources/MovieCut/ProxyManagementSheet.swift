@@ -3,17 +3,77 @@ import AppKit
 import UniformTypeIdentifiers
 import MovieCutCore
 
+/// プロキシ管理シートが描くための、素材ごとの状態の写し(BC11-08)。
+/// 生成済みプロキシの所在確認・ファイルサイズ読み・古い記録の調べは素材数ぶんのファイル I/O になるので、
+/// body の評価のたびには走らせず、シートを開いたときと状態が変わる操作の直後にだけ作り直す。
+struct ProxySheetSnapshot {
+    struct Row {
+        var status: ProxyStatus
+        var linked: Bool
+        var generated: URL?
+        var statusLabel: String
+        var isStale: Bool
+    }
+    var items: [ProxySourceInfo] = []
+    var rows: [String: Row] = [:]
+    var staleCount = 0
+    var generatedCount = 0
+    var legacyCount = 0
+
+    @MainActor
+    static func make(model: ProjectModel, fileSize: (String) -> Int64 = { path in
+        ((try? FileManager.default.attributesOfItem(atPath: path))?[.size] as? NSNumber)?.int64Value ?? 0
+    }) -> ProxySheetSnapshot {
+        var snap = ProxySheetSnapshot()
+        snap.items = ProxySources.collect(in: model.rootProject)
+        let stale = Set(model.staleProxySources)
+        snap.staleCount = stale.count
+        var generatedCount = stale.count
+        for item in snap.items {
+            let status = model.proxyStatus(for: item.path)
+            let info = model.generatedProxy(for: item.path)
+            if info != nil { generatedCount += 1 }
+            if info?.location == .app { snap.legacyCount += 1 }
+            let isStale = stale.contains(item.path)
+            snap.rows[item.path] = Row(status: status,
+                                       linked: model.rootProject.proxyLinks[item.path] != nil,
+                                       generated: info?.url,
+                                       statusLabel: label(status, generated: info, isStale: isStale, fileSize: fileSize),
+                                       isStale: isStale)
+        }
+        snap.generatedCount = generatedCount
+        return snap
+    }
+
+    /// 状態の文字: 外部を使っているならその名前、無ければ生成済み(サイズ付き)か未作成。
+    private static func label(_ status: ProxyStatus, generated: GeneratedProxy?, isStale: Bool, fileSize: (String) -> Int64) -> String {
+        switch status {
+        case .external(let path):
+            return L10n.t("外部プロキシを使用中") + ": " + URL(fileURLWithPath: path).lastPathComponent
+        case .generated, .none:
+            guard let g = generated else {
+                return isStale ? L10n.t("古いプロキシ(元の素材が変わりました。作り直してください)") : L10n.t("未作成")
+            }
+            let u = g.url
+            let place = g.location == .project ? L10n.t("プロジェクト内") : L10n.t("アプリ側")
+            return L10n.t("生成済み") + "（" + ByteCountFormatter.string(fromByteCount: fileSize(u.path), countStyle: .file) + "・" + place + ": " + u.path + "）"
+        }
+    }
+}
+
 /// 出力 ▸ プロキシを管理…: 素材ごとのプロキシ(作成・外部の関連付け・削除)と、取り込み時の自動作成の設定。
 /// プロキシはプレビュー専用で、書き出しは常に原本。外部のファイルは「削除」の対象にしない(生成したものだけを消す)。
 struct ProxyManagementSheet: View {
     @ObservedObject var model: ProjectModel
     @State private var autoCreate = ProxySettings.autoCreateEnabled()
+    /// 描画用の写し。開いたときと、状態が変わる操作・変化の直後にだけ作り直す(進捗表示の更新では作り直さない)。
+    @State private var snapshot: ProxySheetSnapshot?
 
     var body: some View {
-        let items = ProxySources.collect(in: model.rootProject)
-        let staleCount = model.staleProxySources.count
-        let generatedCount = items.filter { hasGenerated($0.path) }.count + staleCount
-        let legacyCount = items.filter { model.generatedProxy(for: $0.path)?.location == .app }.count
+        let snap = snapshot ?? ProxySheetSnapshot()
+        let items = snap.items
+        let generatedCount = snap.generatedCount
+        let legacyCount = snap.legacyCount
         VStack(alignment: .leading, spacing: MCDesign.Spacing.m) {
             HStack {
                 Text(L10n.t("プロキシの管理")).font(MCDesign.Font.title3.bold())
@@ -31,17 +91,17 @@ struct ProxyManagementSheet: View {
                                    message: L10n.t("映像を取り込むと、ここで管理できます。"))
                     .frame(maxWidth: .infinity, minHeight: 160)
             } else {
-                List(items, id: \.path) { item in row(item) }
+                List(items, id: \.path) { item in row(item, snap) }
                     .frame(minHeight: 240)
             }
             Toggle(L10n.t("取り込み時にプロキシを自動作成"), isOn: $autoCreate)
                 .help(L10n.t("既定はオフです。オンにすると、大きい映像を取り込んだときに背景でプロキシを作ります。"))
                 .onChange(of: autoCreate) { _, on in ProxySettings.setAutoCreate(on) }
             HStack {
-                Button(L10n.t("アプリ側のプロキシを取り込む")) { _ = model.adoptGeneratedProxies() }
+                Button(L10n.t("アプリ側のプロキシを取り込む")) { _ = model.adoptGeneratedProxies(); refresh() }
                     .disabled(model.isLocked || model.projectFolderURL == nil || legacyCount == 0)
                     .help(L10n.t("アプリ側にある生成済みプロキシを、プロジェクトフォルダの proxies/ へコピーして記録します。元のファイルは残ります。"))
-                Button(L10n.t("すべて削除")) { _ = model.deleteGeneratedProxiesForProject() }
+                Button(L10n.t("すべて削除")) { _ = model.deleteGeneratedProxiesForProject(); refresh() }
                     .disabled(model.isLocked || generatedCount == 0)
                     .help(L10n.t("この書類の生成済みプロキシを消します。元の素材と外部のプロキシのファイルは消えません。"))
                 Spacer()
@@ -50,13 +110,20 @@ struct ProxyManagementSheet: View {
         }
         .padding(MCDesign.Spacing.l)
         .frame(width: 640)
+        .onAppear { refresh() }
+        // 作成の終わり(忙しい表示が消える)・ロックの変化・書類のプロキシの記録/関連付けが変わったときに作り直す
+        .onChange(of: model.busyMessage == nil) { _, _ in refresh() }
+        .onChange(of: model.project.proxyAssets) { _, _ in refresh() }
+        .onChange(of: model.project.proxyLinks) { _, _ in refresh() }
     }
 
-    private func row(_ item: ProxySourceInfo) -> some View {
-        let status = model.proxyStatus(for: item.path)
-        let linked = model.rootProject.proxyLinks[item.path] != nil
-        let generatedInfo = model.generatedProxy(for: item.path)
-        let generated = generatedInfo?.url
+    private func refresh() { snapshot = ProxySheetSnapshot.make(model: model) }
+
+    private func row(_ item: ProxySourceInfo, _ snap: ProxySheetSnapshot) -> some View {
+        let r = snap.rows[item.path]
+        let status = r?.status ?? .none
+        let linked = r?.linked ?? false
+        let generated = r?.generated
         return HStack(alignment: .center, spacing: MCDesign.Spacing.m) {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: MCDesign.Spacing.xs) {
@@ -69,20 +136,20 @@ struct ProxyManagementSheet: View {
                 }
                 Text(item.path).font(MCDesign.Font.caption).foregroundStyle(MCDesign.Color.secondaryLabel)
                     .lineLimit(1).truncationMode(.middle)
-                Text(statusLabel(status, source: item.path, generated: generated, location: generatedInfo?.location))
+                Text(r?.statusLabel ?? "")
                     .font(MCDesign.Font.caption).foregroundStyle(MCDesign.Color.secondaryLabel)
             }
             Spacer()
             if case .none = status {
-                Button(L10n.t("作成")) { model.makeProxy(source: item.path) }.disabled(model.isLocked)
+                Button(L10n.t("作成")) { model.makeProxy(source: item.path); refresh() }.disabled(model.isLocked)
             }
             Button(linked ? L10n.t("変更…") : L10n.t("関連付ける…")) { chooseProxy(for: item.path) }
                 .disabled(model.isLocked)
             if linked {
-                Button(L10n.t("解除")) { _ = model.detachProxyLink(source: item.path) }.disabled(model.isLocked)
+                Button(L10n.t("解除")) { _ = model.detachProxyLink(source: item.path); refresh() }.disabled(model.isLocked)
             }
-            if generated != nil || model.staleProxySources.contains(item.path) {
-                Button(L10n.t("削除")) { _ = model.deleteGeneratedProxy(source: item.path) }
+            if generated != nil || (r?.isStale ?? false) {
+                Button(L10n.t("削除")) { _ = model.deleteGeneratedProxy(source: item.path); refresh() }
                     .disabled(model.isLocked)
                     .help(L10n.t("生成したプロキシだけを消します。元の素材と外部のプロキシのファイルは消えません。"))
             }
@@ -98,23 +165,6 @@ struct ProxyManagementSheet: View {
         return out
     }
 
-    private func hasGenerated(_ source: String) -> Bool { model.generatedProxy(for: source) != nil }
-
-    /// 状態の文字: 外部を使っているならその名前、無ければ生成済み(サイズ付き)か未作成。
-    private func statusLabel(_ status: ProxyStatus, source: String, generated: URL?, location: ProxyLocation?) -> String {
-        switch status {
-        case .external(let path):
-            return L10n.t("外部プロキシを使用中") + ": " + URL(fileURLWithPath: path).lastPathComponent
-        case .generated, .none:
-            guard let u = generated else {
-                return model.staleProxySources.contains(source) ? L10n.t("古いプロキシ(元の素材が変わりました。作り直してください)") : L10n.t("未作成")
-            }
-            let bytes = ((try? FileManager.default.attributesOfItem(atPath: u.path))?[.size] as? NSNumber)?.int64Value ?? 0
-            let place = location == .project ? L10n.t("プロジェクト内") : L10n.t("アプリ側")
-            return L10n.t("生成済み") + "（" + ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file) + "・" + place + ": " + u.path + "）"
-        }
-    }
-
     /// 関連付けるプロキシの映像をファイルから選ぶ。
     private func chooseProxy(for source: String) {
         let panel = NSOpenPanel()
@@ -125,5 +175,6 @@ struct ProxyManagementSheet: View {
         panel.message = L10n.t("プレビューに使う映像を選んでください。書き出しは元の素材を使います。")
         guard FilePanelPresenter.shared.runModal(panel) == .OK, let url = panel.url else { return }
         model.attachProxyLink(source: source, proxyPath: url.path)
+        refresh()
     }
 }

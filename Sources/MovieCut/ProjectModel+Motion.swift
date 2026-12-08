@@ -12,7 +12,7 @@ extension ProjectModel {
     }
 
     func trackMotionSelected() {
-        guard !isLocked, let id = selectedClipId, let c = clip(id) else { return }
+        guard !isLocked, !isMotionTracking, let id = selectedClipId, let c = clip(id) else { return }
         guard let source = MotionTrack.sourceClip(for: id, in: project) else {
             errorTitle = "動きに追従できません"
             errorMessage = "文字・図形・画像を、映像・画像のレイヤーより上に置いてください。"
@@ -21,7 +21,9 @@ extension ProjectModel {
         let project = self.project
         let assets = self.assets
         let start = c.start, duration = c.duration
+        isMotionTracking = true   // 処理中は再入を断る(2 本走って後から終わった方が結果を上書きするのを防ぐ)
         Task { @MainActor [weak self] in
+            defer { self?.isMotionTracking = false }
             // 追跡は重いので裏で行う(コマは 1 枚ずつ取り、Vision に渡す)
             let run = await Task.detached(priority: .userInitiated) { () -> TrackingRun in
                 let renderer = Renderer(project: project, assets: assets)

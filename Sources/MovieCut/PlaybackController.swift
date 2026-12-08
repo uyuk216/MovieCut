@@ -169,6 +169,9 @@ final class PlaybackController {
     let backend: AudioBackend
     let clock: PlaybackClock
     let mixer: Mixer
+    /// 音声キャッシュの鍵の計算(テストで差し替え可能)。実物は素材ファイルの更新日時を読むため、
+    /// メインスレッドでは行わず、必ず背景で呼ぶ(computeKey 経由)。
+    var keyMaker: @Sendable (Project) -> AudioCacheKey = { AudioCacheKey.make(for: $0) }
     /// 編集が止まってからミックスを作り直すまでの待ち(秒)。
     var debounce: TimeInterval
     /// ディスプレイリンクが作れないとき(ウィンドウなし)に 60Hz のタイマーで代用する。テストでは切る。
@@ -242,24 +245,50 @@ final class PlaybackController {
         } else if model.currentTime >= end - 1e-6 {
             model.currentTime = 0   // 終わりにいるときは先頭から
         }
-        let key = currentKey()
-        if key == cacheKey || key == failedKey {
-            begin()
-        } else {
-            isPreparing = true
-            model.statusText = "音声を準備しています…"
-            let p = model.project
-            preparation = Task { [weak self] in
-                await self?.rebuild(project: p, key: key)
-                guard let self else { return }
-                self.isPreparing = false
-                self.preparation = nil
+        // 鍵の計算(素材ファイルの更新日時を読む)は背景で行う。メインスレッドで同期的に読むと、
+        // ファイルアクセスが止まったときに画面全体が固まる(BC2-03)。
+        isPreparing = true
+        preparation = Task { [weak self] in
+            guard let self else { return }
+            // 準備中に編集が入ったら、最新の状態で準備をやり直して再生を始める(再生を押した意図を消さない)。
+            // 編集が続いて収束しない場合だけ諦める(armed を下ろし、状態欄で知らせる)。
+            for _ in 0..<Self.maxPreparationAttempts {
+                // 計算中に編集が入っていないことが確認できた鍵で判定する(古い版の鍵で始めない)
+                guard let (p, key) = await self.freshKey() else { self.isPreparing = false; self.preparation = nil; return }
+                if key == self.cacheKey || key == self.failedKey {
+                    self.isPreparing = false
+                    self.preparation = nil
+                    // 前の周で出した「準備中」の表示が残らないようにする(他の文言は消さない)
+                    if self.model?.statusText == "音声を準備しています…" { self.model?.statusText = "" }
+                    self.begin()
+                    return
+                }
+                self.model?.statusText = "音声を準備しています…"
+                await self.rebuild(project: p, key: key)
+                if Task.isCancelled { break }
+                // 待っている間に編集されていたら、その版の音で始める(鍵が合わなければ作り直す)
+                if let (_, nowKey) = await self.freshKey(), nowKey == self.cacheKey || nowKey == self.failedKey {
+                    self.isPreparing = false
+                    self.preparation = nil
+                    if self.model?.statusText == "音声を準備しています…" { self.model?.statusText = "" }
+                    self.begin()
+                    return
+                }
+            }
+            // 収束しなかった(編集が続いている)。黙って終わらず、押し直してもらえるよう知らせる
+            self.isPreparing = false
+            self.preparation = nil
+            self.armed = false
+            if Task.isCancelled {
                 if self.model?.statusText == "音声を準備しています…" { self.model?.statusText = "" }
-                // 待っている間に編集されていたら、その版の音で始める(鍵が合わなければ無音で始めるより作り直す)
-                if self.currentKey() == self.cacheKey || self.currentKey() == self.failedKey { self.begin() }
+            } else {
+                self.model?.statusText = "編集が続いたため再生を開始できませんでした。もう一度再生してください"
             }
         }
     }
+
+    /// 再生前の準備を、編集に追従してやり直す最大回数。
+    static let maxPreparationAttempts = 5
 
     func pause() {
         guard isPlaying else { return }
@@ -378,10 +407,6 @@ final class PlaybackController {
 
     // MARK: 内部: 開始と停止
 
-    private func currentKey() -> AudioCacheKey {
-        AudioCacheKey.make(for: model?.project ?? Project())
-    }
-
     private func restartAudio(at t: Double) {
         if shuttling { restartShuttleAudio(at: t); return }
         startT = t; clockStart = clock.now(); lastT = t
@@ -492,22 +517,46 @@ final class PlaybackController {
 
     // MARK: 内部: ミックスのキャッシュ
 
-    private func scheduleRebuildIfNeeded() {
-        guard armed, let model else { return }
-        let key = AudioCacheKey.make(for: model.project)
-        if key == cacheKey || key == failedKey || key == buildingKey {
-            debounceTask?.cancel()
-            // キャッシュ済みの音に戻ったときは、作りかけの別のミックスが後から読み込まれないよう世代を進める
-            if key == cacheKey || key == failedKey { generation += 1 }
-            return
+    /// 鍵の計算を背景で行う。鍵には素材ファイルの更新日時が入るため、メインスレッドで同期的に
+    /// 計算するとファイルアクセスが止まったときに画面全体が固まる(BC2-03: 起動時のドキュメント復元で発生)。
+    /// 鍵が必要な経路(play・編集後の再構築判定)はすべてこちらを通す。
+    private func computeKey(for project: Project) async -> AudioCacheKey {
+        let maker = keyMaker
+        return await Task.detached(priority: .userInitiated) { maker(project) }.value
+    }
+
+    /// 現在のプロジェクトの鍵を、計算中に編集が入っていないことを確認して返す。
+    /// 鍵の計算は背景で非同期に行うため、計算している間に編集が入ると、計算した鍵が
+    /// 今のプロジェクトと対応しなくなる。計算後にプロジェクトが変わっていないことを確認し、
+    /// 変わっていたら計算し直す(古い版の鍵・古い版のミックスで再生を始めないため)。
+    private func freshKey() async -> (project: Project, key: AudioCacheKey)? {
+        while !Task.isCancelled {
+            guard let current = model?.project else { return nil }
+            let key = await computeKey(for: current)
+            if model?.project == current { return (current, key) }
         }
+        return nil
+    }
+
+    private func scheduleRebuildIfNeeded() {
+        guard armed, model != nil else { return }
         debounceTask?.cancel()
         let delay = debounce
         debounceTask = Task { [weak self] in
             if delay > 0 { try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000)) }
             guard !Task.isCancelled, let self, let model = self.model else { return }
             let p = model.project
-            await self.rebuild(project: p, key: AudioCacheKey.make(for: p))
+            // 鍵の計算(素材ファイルの更新日時を読む)は背景で。比較と世代の扱いは従来どおり
+            let key = await self.computeKey(for: p)
+            guard !Task.isCancelled else { return }
+            // 計算中にさらに編集が入っていたら、その編集側のタスクに任せる(古い版で作り直さない)
+            guard model.project == p else { return }
+            if key == self.cacheKey || key == self.failedKey || key == self.buildingKey {
+                // キャッシュ済みの音に戻ったときは、作りかけの別のミックスが後から読み込まれないよう世代を進める
+                if key == self.cacheKey || key == self.failedKey { self.generation += 1 }
+                return
+            }
+            await self.rebuild(project: p, key: key)
         }
     }
 
