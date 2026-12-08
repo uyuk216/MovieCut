@@ -82,7 +82,8 @@ public enum EdlImporter {
         let parts = s.split(whereSeparator: { $0 == ":" || $0 == ";" })
         guard parts.count == 4, let hh = Int(parts[0]), let mm = Int(parts[1]),
               let ss = Int(parts[2]), let ff = Int(parts[3]),
-              hh >= 0, mm >= 0, ss >= 0, ff >= 0 else { return nil }
+              hh >= 0, mm >= 0, ss >= 0, ff >= 0,
+              hh <= 1_000_000, mm <= 1_000_000, ss <= 1_000_000, ff <= 1_000_000 else { return nil } // 桁あふれで落ちないよう上限を設ける
         return (hh, mm, ss, ff)
     }
 

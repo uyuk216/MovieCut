@@ -102,6 +102,9 @@ public enum ExoExporter {
     }
 
     /// 終了フレーム(そのフレームを含む)。開始より前にはならない。
+    /// 細工した巨大な値で演算があふれて落ちないよう、フレーム番号・レイヤーを現実的な範囲に収める。
+    static func clampFrame(_ v: Int) -> Int { min(max(v, -1_000_000_000), 1_000_000_000) }
+
     static func endFrame(start: Double, duration: Double, fps: Double) -> Int {
         let s = startFrame(start, fps: fps)
         guard duration.isFinite else { return s }
@@ -400,9 +403,9 @@ public enum ExoParser {
                 }
             }
             objects.append(Object(index: idx,
-                                  start: Int(sec["start"] ?? "") ?? 0,
-                                  end: Int(sec["end"] ?? "") ?? 0,
-                                  layer: Int(sec["layer"] ?? "") ?? 0,
+                                  start: ExoExporter.clampFrame(Int(sec["start"] ?? "") ?? 0),
+                                  end: ExoExporter.clampFrame(Int(sec["end"] ?? "") ?? 0),
+                                  layer: ExoExporter.clampFrame(Int(sec["layer"] ?? "") ?? 0),
                                   effectNames: effects.sorted { $0.0 < $1.0 }.map { $0.1 },
                                   sections: sections.filter { $0.key == name || $0.key.hasPrefix(name + ".") }))
         }
