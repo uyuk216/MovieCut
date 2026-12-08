@@ -12,7 +12,7 @@
 `RenderAssets.assetTaggedBT601`：行列・原色タグが両方とも無い場合だけ、映像トラックの naturalSize の短辺が 720 未満なら 601 と判定する（SD=601）。タグがどちらかでもあれば従来どおりタグで判定。修正後、OpticalFlowTests と FrameColorSpaceTests は全件合格し、失敗していたテストが回帰テストとして機能しています。
 
 ## 対象
-作業クローン `/Users/uyu/開発/作業用/MovieCut/moviecut-bugfix-core`（ブランチ bugfix-mac-core-1204）の `Sources/MovieCutCore/RenderAssets.swift` の assetTaggedBT601。
+作業クローン `<作業用>/moviecut-bugfix-core`（ブランチ bugfix-mac-core-1204）の `Sources/MovieCutCore/RenderAssets.swift` の assetTaggedBT601。
 
 ## 確認してほしい点
 1. 短辺 720 未満という境界の妥当性（720×1280 の縦向き HD、854×480、1440×1080 などの扱い）。デコーダ側の既定（バッファへ付くタグ）と食い違い得る解像度帯があるか。

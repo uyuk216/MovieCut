@@ -20,7 +20,7 @@
 - テスト追加：compound／scene の再帰検出、境界（範囲の端で接するクリップは対象外）、audio／voice 除外、重複除去、ImageSequenceExporter の統合（missingMedia で失敗）、SubtitleEmbed の dropped=1 経路。全て合格済み。
 
 ## 対象
-作業クローン `/Users/uyu/開発/作業用/MovieCut/moviecut-bugfix-core`（ブランチ bugfix-mac-core-1204）の差分のうち：
+作業クローン `<作業用>/moviecut-bugfix-core`（ブランチ bugfix-mac-core-1204）の差分のうち：
 - `Sources/MovieCutCore/MissingMediaPlaceholder.swift`、`Exporter.swift`（missingMedia の文面と字幕開示文）、`GIFExporter.swift`、`APNGExporter.swift`
 - テスト：`MissingMediaPlaceholderTests.swift`、`ExportRangeTests.swift`（testSequenceExportFailsWhenMediaIsMissing）、`SubtitleEmbedTests.swift`（testCuesWithReportCountsDroppedCues）
 

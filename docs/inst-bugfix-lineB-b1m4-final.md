@@ -12,7 +12,7 @@
 - 追加テスト：testMissingFileNamesClipsChildRangeToParentClip（親の尺の外の子は対象外、offset=6 で窓に入る子は検出）。対象テスト群は合格済み。
 
 ## 対象
-作業クローン `/Users/uyu/開発/作業用/MovieCut/moviecut-bugfix-core`（ブランチ bugfix-mac-core-1204）：
+作業クローン `<作業用>/moviecut-bugfix-core`（ブランチ bugfix-mac-core-1204）：
 - `Sources/MovieCutCore/MissingMediaPlaceholder.swift` の scan、`Sources/MovieCutCore/SubtitleEmbed.swift` の trimDisclosure、`Sources/MovieCutCore/Exporter.swift` の開示箇所
 - テスト：`MissingMediaPlaceholderTests.swift`、`SubtitleEmbedTests.swift` の追加分
 

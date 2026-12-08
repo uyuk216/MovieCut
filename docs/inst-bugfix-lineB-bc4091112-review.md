@@ -3,7 +3,7 @@
 あなたはレビュアーです。コードは変更しないでください（読み取り専用の精査）。サブエージェントへ丸投げせず、自分で直接読んで判定してください。
 
 ## 対象
-作業クローン `/Users/uyu/開発/作業用/MovieCut/moviecut-bugfix-core`（ブランチ bugfix-mac-core-1204）の変更のうち、次だけを見てください：
+作業クローン `<作業用>/moviecut-bugfix-core`（ブランチ bugfix-mac-core-1204）の変更のうち、次だけを見てください：
 - `git diff -- Sources/MovieCutCore/MixerBus.swift Sources/MovieCutCore/ExportRange.swift Sources/MovieCutCore/PngWavExporter.swift Sources/MovieCutCore/EdlExport.swift`
 - テスト：`Tests/MovieCutCoreTests/MixerBusTests.swift`、`ExportRangeTests.swift`、`EdlExportTests.swift` の追加分
 

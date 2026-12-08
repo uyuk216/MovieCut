@@ -21,7 +21,7 @@
 フォールバックのガードに bitsPerComponent == 8 を追加。アルファは元の bitmapInfo の alphaInfo を見て、none 系なら noneSkipFirst、それ以外は premultipliedFirst を使うよう変更。
 
 ## 対象
-作業クローン `/Users/uyu/開発/作業用/MovieCut/moviecut-bugfix-core`（ブランチ bugfix-mac-core-1204）：
+作業クローン `<作業用>/moviecut-bugfix-core`（ブランチ bugfix-mac-core-1204）：
 - `Sources/MovieCutCore/FrameColorSpace.swift`（全面差し替え）
 - `Sources/MovieCutCore/SequentialVideoFrames.swift`／`ReverseVideoFrames.swift`／`RenderAssets.swift` の M-1 適用箇所
 - `Tests/MovieCutCoreTests/FrameColorSpaceTests.swift`（testTagDecision／testNon601FrameIsReturnedUntouched を追加。全3件合格済み。従来の実書き出し検証 testBT601TaggedSourceKeepsItsColors も合格）

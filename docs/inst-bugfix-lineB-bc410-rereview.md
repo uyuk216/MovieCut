@@ -5,7 +5,7 @@
 ## 前回の精査結果（要約）
 `docs/review-result-bugfix-lineB-bc410.md`：本体の修正は「問題なし」。ただし要確認 R1 として、回帰テスト `testFailedConversionKeepsExistingStem` はモノラル入力が変換側の既存削除より前に失敗するため、旧実装でも通ってしまい、BC4-10 の再現になっていない、との指摘があった。
 
-## 今回の対応（作業クローン `/Users/uyu/開発/作業用/MovieCut/moviecut-bugfix-core`、ブランチ bugfix-mac-core-1204 の未コミット変更）
+## 今回の対応（作業クローン `<作業用>/moviecut-bugfix-core`、ブランチ bugfix-mac-core-1204 の未コミット変更）
 1. `StemExport.convertAndPlace` に変換器の差し替え口を追加（引数 `convert`、既定値は従来どおり `WavFileWriter.convertToWav16`）。本体の挙動は変えていない。
 2. テスト `testMidWriteFailureKeepsExistingStem` を追加：差し替えた変換器が「出力先ファイルを作って途中まで書き、失敗する」動き（convertToWav16 が既存を消してから書き込む失敗の再現）をし、既存ステムのバイト列が無傷なことと .part が残らないことを確認する。
 3. 既存のモノラルテストには、その役割（入力検査で落ちる経路の確認であること）をコメントで明記した。

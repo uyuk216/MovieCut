@@ -3,7 +3,7 @@
 あなたはレビュアーです。コードは変更しないでください（読み取り専用の精査）。サブエージェントへ丸投げせず、自分で直接読んで判定してください。
 
 ## 対象
-作業クローン `/Users/uyu/開発/作業用/MovieCut/moviecut-bugfix-core`（ブランチ bugfix-mac-core-1204、基点 68d9608）の未コミット変更：
+作業クローン `<作業用>/moviecut-bugfix-core`（ブランチ bugfix-mac-core-1204、基点 68d9608）の未コミット変更：
 - `Sources/MovieCutCore/StemExport.swift`（ステム書き出しの変換を一時ファイル経由＋原子置換えに変更）
 - `Tests/MovieCutCoreTests/Wave6StemExportTests.swift`（回帰テスト2件を追加）
 
