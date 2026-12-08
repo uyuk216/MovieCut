@@ -83,11 +83,15 @@ public struct FrameRate: Equatable, Hashable, Sendable {
         CMTime(value: CMTimeValue(i) * CMTimeValue(den), timescale: CMTimeScale(num))
     }
 
-    /// 長さ(秒)に必要なコマ数 = ceil(長さ × fps)。3.7×60=222.00000000000003 で 1 コマ増えないよう少し引く。
+    /// 長さ(秒)に必要なコマ数 = 最も近い整数への丸め(長さ × fps)。
+    /// BZ-Mac M-6: 以前は切り上げで、0.04s(30fps で 1.2 コマ)のプロジェクトが 2 コマ書き出され
+    /// Windows(1 コマ)と食い違った。丸めなら 3.7×60=222.00000000000003 のような誤差でも 222 のまま。
+    /// 長さ > 0 のときは最低 1 コマ(0 コマ書き出しにしない)。
     public func frameCount(duration: Double) -> Int {
         guard duration > 0, duration.isFinite else { return 0 }
-        let n = ceil(duration * value - 1e-6)
-        return n >= Double(Int.max) ? Int.max : Int(n)
+        let n = (duration * value).rounded()
+        if n >= Double(Int.max) { return Int.max }
+        return max(1, Int(n))
     }
 
     /// 時刻 t を含むコマの番号(コマの先頭に丸める。誤差を見込んで少し足す)。

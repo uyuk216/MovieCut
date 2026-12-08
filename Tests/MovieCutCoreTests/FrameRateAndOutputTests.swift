@@ -28,6 +28,14 @@ final class FrameRateAndOutputTests: XCTestCase {
         XCTAssertEqual(VideoText.chip(width: 1920, height: 1080, fps: 60), "1920×1080 · 60fps")
     }
 
+    func testFrameCountRoundsToNearest() {
+        // BZ-Mac M-6: 0.04s(30fps で 1.2 コマ)は 1 コマ(Windows と一致)。切り上げでは 2 コマになっていた
+        XCTAssertEqual(FrameRate.from(30).frameCount(duration: 0.04), 1)
+        XCTAssertEqual(FrameRate.from(30).frameCount(duration: 0.06), 2, "1.8 コマ → 2")
+        XCTAssertEqual(FrameRate.from(30).frameCount(duration: 0.001), 1, "長さ > 0 なら最低 1 コマ")
+        XCTAssertEqual(FrameRate.from(30).frameCount(duration: 0), 0)
+    }
+
     func testFrameCountAndTimeMath() {
         let r = FrameRate.from(29.97)
         XCTAssertEqual(r.frameCount(duration: 3), 90)
@@ -36,7 +44,7 @@ final class FrameRateAndOutputTests: XCTestCase {
         XCTAssertEqual(r.time(ofFrame: 30000), 1001, accuracy: 1e-9)
         XCTAssertEqual(r.cmTime(frame: 30).value, 30030); XCTAssertEqual(r.cmTime(frame: 30).timescale, 30000)
         XCTAssertEqual(r.frameIndex(at: r.time(ofFrame: 17)), 17)
-        XCTAssertEqual(FrameRate.from(12.5).frameCount(duration: 3.4402), 44)
+        XCTAssertEqual(FrameRate.from(12.5).frameCount(duration: 3.4402), 43, "43.0025 コマは最も近い 43 に丸める(BZ-Mac M-6 で切り上げから変更)")
         XCTAssertEqual(r.frameMilliseconds(), "33.367")
         // コマ送り
         XCTAssertEqual(r.stepped(from: r.time(ofFrame: 10), frames: 1), r.time(ofFrame: 11), accuracy: 1e-9)

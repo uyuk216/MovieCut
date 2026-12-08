@@ -387,6 +387,15 @@ case "export" where args.count >= 3:
             }
             if (spec?.audioOnly ?? preset?.isAudioOnly) == true, !args[2].lowercased().hasSuffix(".m4a") { FileHandle.standardError.write(Data("注意: 音声のみの出力先は .m4a にしてください\n".utf8)) }
         }
+        // BZ-Mac M-3: 出力先が .m4a なのに音声のみ指定が無いと、映像入りのまま黙って書かれていた。
+        // プリセット未指定なら音声のみプリセットを当て、映像を含むプリセットが明示されていたら矛盾として止める。
+        if outExt == "m4a", (spec?.audioOnly ?? preset?.isAudioOnly) != true {
+            if preset != nil || spec != nil {
+                fail("出力先が .m4a ですが、指定されたプリセットは映像を含みます。音声のみで書き出すなら --preset audio を指定してください")
+            }
+            preset = .audio
+            FileHandle.standardError.write(Data("注意: 出力先が .m4a なので音声のみで書き出します(--preset audio 相当)\n".utf8))
+        }
         var bitrate: Double?
         if let b = optValue("--bitrate") {
             guard let v = Double(b), let ok = ExportSpec.validBitrate(v) else { fail("--bitrate は \(Int(ExportSpec.bitrateRangeMbps.lowerBound))〜\(Int(ExportSpec.bitrateRangeMbps.upperBound)) の Mbps(例 8)") }
