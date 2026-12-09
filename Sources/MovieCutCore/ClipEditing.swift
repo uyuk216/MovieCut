@@ -119,6 +119,65 @@ public enum ClipEditing {
         return max(0, s)
     }
 
+    // MARK: トリムでの重なりの限界(移動と同じ規則)
+
+    /// 右端を伸ばすときの終わりの上限。右にある相手とは「自分の頭が相手の頭より前、相手の尻が
+    /// 自分の新しい尻より後ろ、重なりは相手の長さの cap まで」のクロスフェード形だけを許す。
+    /// 頭が同じ相手とは形を作れないので重なり自体を許さない。
+    /// すでに上限を超えた位置にある場合(読み込んだプロジェクト等)は、伸ばそうとしても縮めないよう
+    /// 現在の終わりを下限にする。
+    static func trimRightMaxEnd(_ clip: Clip, blockers: [Clip]) -> Double {
+        var maxEnd = Double.infinity
+        for b in blockers {
+            if b.start > clip.start + timeEpsilon {
+                maxEnd = min(maxEnd, b.start + crossfadeOverlapCap(b.duration))
+            } else if b.start >= clip.start - timeEpsilon {
+                maxEnd = min(maxEnd, b.start)
+            }
+        }
+        return max(maxEnd, clip.start + clip.duration)
+    }
+
+    /// 右端トリム / 長さ変更で、長さ `desired` をクロスフェード形の限界に丸める。縮める方向はそのまま。
+    static func clampedTrimRightDuration(_ clip: Clip, desired: Double, blockers: [Clip]) -> Double {
+        guard desired > clip.duration else { return desired }
+        return min(desired, trimRightMaxEnd(clip, blockers: blockers) - clip.start)
+    }
+
+    /// 左端を伸ばす(頭を前へ動かす)ときの頭の下限。前にある相手とは「相手の頭が自分の頭より前、
+    /// 自分の尻が相手の尻より後ろ、重なりは自分の新しい長さの cap まで」のクロスフェード形だけを許す。
+    /// 重なり = 相手の尻 - s、自分の新しい長さ = 自分の尻 - s として、重なり <= min(長さ / 2, 5 秒) を
+    /// s について解くと s >= max(2 * 相手の尻 - 自分の尻, 相手の尻 - 5 秒)。
+    /// その下限が相手の頭以下になる場合は、相手の頭より後ろでないと形にならない(頭が同じ・すっぽり含む形は不可)。
+    /// 自分をすっぽり含む相手がいる場合は、重なり自体を解く位置までしか行けない。
+    /// すでに下限より前にある場合は、伸ばそうとしても頭を後ろへは動かさないよう現在の頭を上限にする。
+    static func trimLeftMinStart(_ clip: Clip, blockers: [Clip]) -> Double {
+        let end = clip.start + clip.duration
+        var floor = -Double.infinity
+        for b in blockers where b.start < clip.start - timeEpsilon {
+            let bEnd = b.start + b.duration
+            if bEnd >= end - timeEpsilon {
+                floor = max(floor, bEnd)
+            } else {
+                var cand = max(2 * bEnd - end, bEnd - Transition.maxDuration)
+                if cand <= b.start + timeEpsilon { cand = b.start + timeEpsilon }
+                floor = max(floor, cand)
+            }
+        }
+        return min(floor, clip.start)
+    }
+
+    /// 左端トリムで、頭 `desired` をクロスフェード形の限界に丸める。縮める方向(頭を後ろへ)はそのまま。
+    static func clampedTrimLeftStart(_ clip: Clip, desired: Double, blockers: [Clip]) -> Double {
+        guard desired < clip.start else { return desired }
+        return max(desired, trimLeftMinStart(clip, blockers: blockers))
+    }
+
+    /// 同じレイヤーの相手(自分以外)。
+    static func sameTrackBlockers(in project: Project, track: Int, excluding id: String) -> [Clip] {
+        project.tracks[track].clips.filter { $0.id != id }
+    }
+
     public static func move(in project: Project, clipId: String, deltaT: Double, targetTrackIndex: Int?, playhead: Double, pps: Double, snapEnabled: Bool) -> Result {
         guard let loc = locate(clipId, in: project) else { return Result(project: project, guides: []) }
         var p = project
@@ -163,6 +222,17 @@ public enum ClipEditing {
     /// 右端のトリム: duration = max(0.05, 吸着した終わり − 頭)。素材の時間軸があるクリップは (srcDuration − offset) ÷ 速度 も超えない。
     /// 逆再生は右端が素材の頭側なので、縮めると offset が進み、延ばすと offset が戻る(0 まで)。
     public static func trimRight(in project: Project, clipId: String, deltaT: Double, playhead: Double, pps: Double, snapEnabled: Bool) -> Result {
+        trimRightImpl(in: project, clipId: clipId, deltaT: deltaT, playhead: playhead, pps: pps, snapEnabled: snapEnabled, limitOverlap: true)
+    }
+
+    /// ロール / スライド / リップルトリムの内部用: 途中経過では隣のクリップと重なるが、最終形は
+    /// 呼び出し側が保証する(隣り合ったままになる / 後ろのクリップを同じ量ずらしてから重なりを検査する)ので、
+    /// 重なりの限界をかけない版。単独のトリムはこちらではなく公開版を使うこと。
+    static func trimRightIgnoringOverlapLimit(in project: Project, clipId: String, deltaT: Double, playhead: Double, pps: Double, snapEnabled: Bool) -> Result {
+        trimRightImpl(in: project, clipId: clipId, deltaT: deltaT, playhead: playhead, pps: pps, snapEnabled: snapEnabled, limitOverlap: false)
+    }
+
+    private static func trimRightImpl(in project: Project, clipId: String, deltaT: Double, playhead: Double, pps: Double, snapEnabled: Bool, limitOverlap: Bool) -> Result {
         guard let loc = locate(clipId, in: project) else { return Result(project: project, guides: []) }
         var p = project
         var clip = p.tracks[loc.track].clips[loc.index]
@@ -173,6 +243,10 @@ public enum ClipEditing {
         let sp = snapPoint(raw, excluding: clipId, project: project, playhead: playhead, pps: pps, enabled: snapEnabled)
         let ne = sp ?? raw
         var d = max(minD, ne - clip.start)
+        // 伸ばす方向だけ、同じレイヤーの重なりがクロスフェード形の限界で止まる(縮める方向は自由)
+        if limitOverlap {
+            d = clampedTrimRightDuration(clip, desired: d, blockers: sameTrackBlockers(in: project, track: loc.track, excluding: clipId))
+        }
         if movesSource(clip) {
             let rate = clip.effectiveSpeed
             if let ramp = clip.rampPoints {
@@ -201,6 +275,15 @@ public enum ClipEditing {
     /// 素材の時間軸があるクリップ(video / audio / voice)だけ offset += d × 速度 とし、素材の頭より左へは広げない(d ≥ −offset ÷ 速度)。逆再生は offset を動かさない。
     /// 画像・文字・ぼかしは offset に触らない(Electron 版は全種類に足していたが、意味がないので変えた)。
     public static func trimLeft(in project: Project, clipId: String, deltaT: Double, playhead: Double, pps: Double, snapEnabled: Bool) -> Result {
+        trimLeftImpl(in: project, clipId: clipId, deltaT: deltaT, playhead: playhead, pps: pps, snapEnabled: snapEnabled, limitOverlap: true)
+    }
+
+    /// ロール / スライドの内部用(trimRightIgnoringOverlapLimit と同じ理由で限界をかけない版)。
+    static func trimLeftIgnoringOverlapLimit(in project: Project, clipId: String, deltaT: Double, playhead: Double, pps: Double, snapEnabled: Bool) -> Result {
+        trimLeftImpl(in: project, clipId: clipId, deltaT: deltaT, playhead: playhead, pps: pps, snapEnabled: snapEnabled, limitOverlap: false)
+    }
+
+    private static func trimLeftImpl(in project: Project, clipId: String, deltaT: Double, playhead: Double, pps: Double, snapEnabled: Bool, limitOverlap: Bool) -> Result {
         guard let loc = locate(clipId, in: project) else { return Result(project: project, guides: []) }
         var p = project
         var clip = p.tracks[loc.track].clips[loc.index]
@@ -224,6 +307,10 @@ public enum ClipEditing {
         }
         d = max(d, -start0)
         d = min(d, dur0 - minD)
+        // 伸ばす方向(頭を前へ)だけ、同じレイヤーの重なりがクロスフェード形の限界で止まる(縮める方向は自由)
+        if limitOverlap {
+            d = clampedTrimLeftStart(clip, desired: start0 + d, blockers: sameTrackBlockers(in: project, track: loc.track, excluding: clipId)) - start0
+        }
         clip.start = start0 + d
         clip.duration = dur0 - d
         // 順再生は頭の側(offset)が進む。逆再生の頭は素材の終わりなので、offset は動かない

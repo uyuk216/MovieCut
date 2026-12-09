@@ -186,6 +186,14 @@ final class TimelineEditingTests: XCTestCase {
     }
 
     func testTrimRightStopsAtSourceEnd() {
+        // 旧仕様(重なり可)では b(8〜10)が同じレイヤーにあっても素材の上限だけを見られたが、
+        // 2026-12-09 の重なり規則では a を 9 秒まで伸ばすと b をすっぽり含む形になり、重なりの限界(長さ 7)が先に効く。
+        // このテストの意図は「素材の終わりで止まる」ことの確認なので、b を素材の上限(終わり 11 秒)より後ろへ退けて固定する
+        // (重なりの限界で止まることは LayerOverlapTrimTests が別に固定している)。
+        var p = model.project
+        p.tracks[0].clips[1].start = 30
+        model.project = p
+        canvas.syncFromModel()
         // a は src 10 − offset 1 = 9 秒が上限
         let r = canvas.geometry.clipRect(start: 2, duration: 2, track: 0)
         gesture(from: NSPoint(x: r.maxX - 3, y: r.midY), to: NSPoint(x: r.maxX - 3 + 40 * 20, y: r.midY), steps: 3)

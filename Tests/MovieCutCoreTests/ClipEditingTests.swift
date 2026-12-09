@@ -147,7 +147,12 @@ final class ClipEditingTests: XCTestCase {
     }
 
     func testTrimRightLimitedBySourceMinusOffsetForMedia() {
-        let p = sample()
+        // 旧仕様(重なり可)では b(8〜10)が同じレイヤーにあっても素材の上限だけを見られたが、
+        // 2026-12-09 の重なり規則では a を 9 秒まで伸ばすと b をすっぽり含む形になり、重なりの限界(長さ 7)が先に効く。
+        // このテストの意図は「素材の長さによる上限」の確認なので、b を外して素材の上限が binding になる形で固定する
+        // (重なりの限界で止まることは LayerOverlapTrimTests が別に固定している)。
+        var p = sample()
+        p.tracks[0].clips.removeAll { $0.id == "b" }
         // a は src 10・offset 1 → 長さの上限 9
         let r = ClipEditing.trimRight(in: p, clipId: "a", deltaT: 100, playhead: 99, pps: 40, snapEnabled: false)
         XCTAssertEqual(find(r.project, "a").duration, 9, accuracy: 1e-9)

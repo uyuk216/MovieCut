@@ -61,7 +61,8 @@ public enum ClipRippleTrim {
         let shift: Double          // 後ろのクリップをずらす量
         switch edge {
         case .tail:
-            let r = ClipEditing.trimRight(in: project, clipId: clipId, deltaT: deltaT, playhead: playhead, pps: pps, snapEnabled: snapEnabled)
+            // 後ろのクリップを同じ量ずらすので、途中経過の重なりには限界をかけない(最終形の重なりは下の overlappingPairs 検査で断る)
+            let r = ClipEditing.trimRightIgnoringOverlapLimit(in: project, clipId: clipId, deltaT: deltaT, playhead: playhead, pps: pps, snapEnabled: snapEnabled)
             guard let l = ClipEditing.locate(clipId, in: r.project) else { return nil }
             let c1 = r.project.tracks[l.track].clips[l.index]
             shift = c1.duration - oldDur

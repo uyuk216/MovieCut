@@ -80,6 +80,21 @@ public enum ClipField: CaseIterable {
         }
     }
 
+    /// 同じレイヤーの相手 `blockers` を見て書き込む版(プロパティ欄の経路)。
+    /// 開始はドラッグ移動と同じ射影(ClipEditing.projectedStart)で置ける一番近い位置に丸め、
+    /// 長さは右端トリムと同じ限界(ClipEditing.clampedTrimRightDuration)で丸める。
+    /// それ以外の項目は相手と関係ないので通常の apply と同じ。丸めの作法(範囲 clamp と小数 3 桁)は通常版とそろえる。
+    public func apply(_ v: Double, to c: inout Clip, blockers: [Clip]) {
+        switch self {
+        case .start:
+            c.start = ClipEditing.projectedStart(from: c.start, to: clamp(v), duration: c.duration, blockers: blockers)
+        case .duration:
+            c.duration = ClipEditing.clampedTrimRightDuration(c, desired: clamp(v), blockers: blockers)
+        default:
+            apply(v, to: &c)
+        }
+    }
+
     /// この項目がキーフレームで動かせるとき、そのキーの名前。
     public var animationKey: String? {
         switch self {

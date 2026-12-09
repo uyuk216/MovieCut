@@ -65,8 +65,8 @@ public enum ClipRollSlip {
     private static func applied(_ project: Project, _ leftId: String, _ rightId: String, _ d: Double) -> (project: Project, left: Double, right: Double)? {
         guard let ll = ClipEditing.locate(leftId, in: project), let rl = ClipEditing.locate(rightId, in: project) else { return nil }
         let l0 = project.tracks[ll.track].clips[ll.index], r0 = project.tracks[rl.track].clips[rl.index]
-        let t1 = ClipEditing.trimRight(in: project, clipId: leftId, deltaT: d, playhead: 0, pps: 1, snapEnabled: false).project
-        let t2 = ClipEditing.trimLeft(in: t1, clipId: rightId, deltaT: d, playhead: 0, pps: 1, snapEnabled: false).project
+        let t1 = ClipEditing.trimRightIgnoringOverlapLimit(in: project, clipId: leftId, deltaT: d, playhead: 0, pps: 1, snapEnabled: false).project
+        let t2 = ClipEditing.trimLeftIgnoringOverlapLimit(in: t1, clipId: rightId, deltaT: d, playhead: 0, pps: 1, snapEnabled: false).project
         guard let l1 = ClipEditing.locate(leftId, in: t2), let r1 = ClipEditing.locate(rightId, in: t2) else { return nil }
         let lc = t2.tracks[l1.track].clips[l1.index], rc = t2.tracks[r1.track].clips[r1.index]
         return (t2, lc.duration - l0.duration, rc.start - r0.start)
@@ -145,8 +145,8 @@ public enum ClipRollSlip {
         -> (project: Project, left: Double, right: Double)? {
         guard let ll = ClipEditing.locate(leftId, in: project), let rl = ClipEditing.locate(rightId, in: project) else { return nil }
         let l0 = project.tracks[ll.track].clips[ll.index], r0 = project.tracks[rl.track].clips[rl.index]
-        let t1 = ClipEditing.trimRight(in: project, clipId: leftId, deltaT: d, playhead: 0, pps: 1, snapEnabled: false).project
-        let t2 = ClipEditing.trimLeft(in: t1, clipId: rightId, deltaT: d, playhead: 0, pps: 1, snapEnabled: false).project
+        let t1 = ClipEditing.trimRightIgnoringOverlapLimit(in: project, clipId: leftId, deltaT: d, playhead: 0, pps: 1, snapEnabled: false).project
+        let t2 = ClipEditing.trimLeftIgnoringOverlapLimit(in: t1, clipId: rightId, deltaT: d, playhead: 0, pps: 1, snapEnabled: false).project
         guard let l1 = ClipEditing.locate(leftId, in: t2), let r1 = ClipEditing.locate(rightId, in: t2),
               let m1 = ClipEditing.locate(midId, in: t2) else { return nil }
         var p = t2

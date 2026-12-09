@@ -100,9 +100,16 @@ extension ProjectModel {
         setClipProperty({ $0[keyPath: keyPath] = value }, name: name, clipId: clipId)
     }
 
-    /// 数値の項目(丸めてから書く)。
+    /// そのクリップと同じレイヤーの相手(開始・長さの重なり丸め用)。見つからなければ空。
+    private func inspectorBlockers(for id: String?) -> [Clip] {
+        guard let id, let loc = ClipEditing.locate(id, in: project) else { return [] }
+        return project.tracks[loc.track].clips.filter { $0.id != id }
+    }
+
+    /// 数値の項目(丸めてから書く)。開始・長さは同じレイヤーの重なりも見て丸める(ClipField.apply の blockers 版)。
     func setClipField(_ field: ClipField, _ value: Double, clipId: String? = nil) {
-        setClipProperty({ field.apply(value, to: &$0) }, name: field.undoName, clipId: clipId)
+        let blockers = inspectorBlockers(for: clipId ?? selectedClipId)
+        setClipProperty({ field.apply(value, to: &$0, blockers: blockers) }, name: field.undoName, clipId: clipId)
     }
 
     func setClipStart(_ v: Double, clipId: String? = nil) { setClipField(.start, v, clipId: clipId) }
@@ -116,7 +123,8 @@ extension ProjectModel {
     }
 
     func liveClipField(_ field: ClipField, _ value: Double, clipId: String? = nil) {
-        liveClipProperty({ field.apply(value, to: &$0) }, name: field.undoName, clipId: clipId)
+        let blockers = inspectorBlockers(for: clipId ?? selectedClipId)
+        liveClipProperty({ field.apply(value, to: &$0, blockers: blockers) }, name: field.undoName, clipId: clipId)
     }
 
     /// ステッパー・色・文字入力など「いつ終わるか分からない」連続編集。最初の変更でジェスチャを始め、
@@ -143,7 +151,9 @@ extension ProjectModel {
     }
 
     func coalescedClipField(_ field: ClipField, _ value: Double, clipId: String? = nil) {
-        coalescedClipProperty({ field.apply(value, to: &$0) }, name: field.undoName, clipId: clipId)
+        // まとめ編集の間も相手は変わらない(変わるのはこのクリップだけ)ので、呼び出し時点の相手で丸める
+        let blockers = inspectorBlockers(for: clipId ?? selectedClipId)
+        coalescedClipProperty({ field.apply(value, to: &$0, blockers: blockers) }, name: field.undoName, clipId: clipId)
     }
 
     // MARK: ステッパーの押下セッション(長押しを Undo 1 回にまとめる)
