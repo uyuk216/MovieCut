@@ -13,6 +13,7 @@ struct AudioFxPanel: View {
     @State private var openComp: Bool? = InspectorDisclosurePersistence.saved("inspector.audioFx.comp")
     @State private var openReverb: Bool? = InspectorDisclosurePersistence.saved("inspector.audioFx.reverb")
     @State private var openDelay: Bool? = InspectorDisclosurePersistence.saved("inspector.audioFx.delay")
+    @State private var openOutdoor: Bool? = InspectorDisclosurePersistence.saved("inspector.audioFx.outdoor")
     @State private var openNorm: Bool? = InspectorDisclosurePersistence.saved("inspector.audioFx.norm")
     @State private var openDuck: Bool? = InspectorDisclosurePersistence.saved("inspector.audioFx.duck")
 
@@ -131,6 +132,7 @@ struct AudioFxPanel: View {
                 compressorGroup(c)
                 reverbGroup(c)
                 delayGroup(c)
+                outdoorSpeakerGroup(c)
                 normalizeGroup(c)
                 AudioFxExtendedPanel(model: model, clipId: clipId, forceExpanded: forceExpanded)
                 VST3Panel(model: model, clipId: clipId, forceExpanded: forceExpanded)
@@ -286,6 +288,35 @@ struct AudioFxPanel: View {
             .padding(.top, 4)
         } label: {
             Text(L10n.t("ディレイ")).font(MCDesign.Font.calloutSemibold).foregroundStyle(on ? Color.primary : Color.secondary)
+        }
+    }
+
+    // MARK: 屋外スピーカー
+
+    @ViewBuilder private func outdoorSpeakerGroup(_ c: Clip) -> some View {
+        let os = c.audioFx?.outdoorSpeaker
+        let on = os?.isActive ?? false
+        DisclosureGroup(isExpanded: expanded($openOutdoor, id: "inspector.audioFx.outdoor", active: on)) {
+            VStack(alignment: .leading, spacing: 6) {
+                Toggle(L10n.t("屋外スピーカーを使う"), isOn: Binding(get: { os?.enabled ?? false }, set: { v in
+                    model.setAudioFx({ _ = AudioFxEditing.setOutdoorSpeakerEnabled(&$0, v) }, name: "屋外スピーカーの切り替え", clipId: clipId)
+                }))
+                .toggleStyle(.checkbox)
+                let k = os ?? AudioFx.OutdoorSpeaker()
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(AudioFxEditing.OutdoorSpeakerParam.allCases, id: \.self) { p in
+                        fxSlider(p.label, value: p.value(of: k), range: p.range, step: 0.01,
+                                 format: { "\(Int(($0 * 100).rounded()))%" },
+                                 undo: p.undoName) { _ = AudioFxEditing.setOutdoorSpeaker(&$0, p, $1) }
+                    }
+                    Text(L10n.t("遠くの屋外大型スピーカーから流れて聞こえる音にします。距離感を上げると遅れた音が長く・小さくなり、スピーカーの大きさを上げると低音が増えます。"))
+                        .font(MCDesign.Font.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+                .opacity(os?.enabled ?? false ? 1 : 0.45)
+            }
+            .padding(.top, 4)
+        } label: {
+            Text(L10n.t("屋外スピーカー")).font(MCDesign.Font.calloutSemibold).foregroundStyle(on ? Color.primary : Color.secondary)
         }
     }
 

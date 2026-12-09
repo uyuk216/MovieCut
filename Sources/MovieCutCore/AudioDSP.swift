@@ -414,6 +414,59 @@ final class DelayProcessor {
     }
 }
 
+// MARK: - 屋外スピーカー(複合エフェクト)
+
+/// 遠くの屋外大型スピーカーの再現(仕様 10): モノラル化 → ゲイン → EQ(バイカッド 6 本) → ディレイ。
+/// EQ は低音側 3 点だけが `size` で変わり、2kHz の −2dB と高音のカットは固定。
+/// ディレイは既存の `DelayProcessor` をレシピの固定値(フィードバック 0.42 / ミックス 0.77)で使う。
+/// 乱数を使わないので決定的。クリップの終わりより後ろの尾は出さない(ディレイと同じ)。
+final class OutdoorSpeakerProcessor {
+    private let gain: Float
+    private let bands: [Biquad]
+    private var stateL: [BiquadState]
+    private var stateR: [BiquadState]
+    private let delay: DelayProcessor
+
+    /// EQ の係数(合成応答の確認用にも使う)。
+    static func coefficients(_ o: AudioFx.OutdoorSpeaker, sr: Double) -> [Biquad] {
+        let k = o.lowScale
+        return [
+            .peaking(f0: 80, gainDb: 10 * k, q: 1, sr: sr),
+            .peaking(f0: 200, gainDb: 3 * k, q: 1, sr: sr),
+            .peaking(f0: 500, gainDb: 1 * k, q: 1, sr: sr),
+            .peaking(f0: 2000, gainDb: -2, q: 1, sr: sr),
+            .peaking(f0: 5000, gainDb: -12, q: 1, sr: sr),
+            .highShelf(f0: 5000, gainDb: -12, sr: sr),
+        ]
+    }
+
+    /// 全バンドをかけた周波数応答(振幅の倍率、ゲイン込み・ディレイなし)。試験・確認用。
+    static func magnitude(_ o: AudioFx.OutdoorSpeaker, at f: Double, sr: Double) -> Double {
+        coefficients(o, sr: sr).reduce(pow(10, o.gainDb / 20)) { $0 * $1.magnitude(at: f, sr: sr) }
+    }
+
+    init(_ o: AudioFx.OutdoorSpeaker, sr: Double) {
+        gain = Float(pow(10, o.gainDb / 20))
+        bands = Self.coefficients(o, sr: sr)
+        stateL = Array(repeating: BiquadState(), count: bands.count)
+        stateR = Array(repeating: BiquadState(), count: bands.count)
+        delay = DelayProcessor(AudioFx.Delay(time: o.delaySeconds, feedback: AudioFx.OutdoorSpeaker.delayFeedback, mix: AudioFx.OutdoorSpeaker.delayMix), sr: sr)
+    }
+
+    func process(_ l: UnsafeMutablePointer<Float>, _ r: UnsafeMutablePointer<Float>, _ n: Int) {
+        for i in 0..<n {
+            let m = (l[i] + r[i]) * 0.5 * gain
+            var x = Double(m), y = Double(m)
+            for b in 0..<bands.count {
+                x = stateL[b].run(bands[b], x)
+                y = stateR[b].run(bands[b], y)
+            }
+            l[i] = Float(x); r[i] = Float(y)
+        }
+        delay.process(l, r, n)
+    }
+}
+
 // MARK: - 処理の連なり(ノイズ除去 → ゲート → EQ → コンプレッサー → リバーブ → ディレイ → リミッター)
 
 /// 1 つのクリップにかける ノイズ除去 → ゲート → EQ → コンプレッサー → リバーブ → ディレイ → 拡張エフェクト → リミッター。ブロックごとに `process` を呼ぶと、状態が続く。
@@ -426,6 +479,7 @@ final class AudioFxChain {
     private let reverb: ReverbProcessor?
     private let delay: DelayProcessor?
     private let extended: ExtendedChain?
+    private let outdoorSpeaker: OutdoorSpeakerProcessor?
     /// VST3 処理器(拡張エフェクトの後・リミッターの前。W6-1 で決めた接続位置)。
     /// 呼び出し側がプロバイダ経由で作って渡したときだけ入る。空なら従来と完全に同じ。
     /// バイパス処理器が混ざっていても音は変わらない(バイパス = 無操作)。
@@ -442,6 +496,7 @@ final class AudioFxChain {
         reverb = fx.reverb.flatMap { $0.isActive ? ReverbProcessor($0, sr: sr) : nil }
         delay = fx.delay.flatMap { $0.isActive ? DelayProcessor($0, sr: sr) : nil }
         extended = fx.extended.flatMap { $0.isActive ? ExtendedChain($0, sr: sr) : nil }
+        outdoorSpeaker = fx.outdoorSpeaker.flatMap { $0.isActive ? OutdoorSpeakerProcessor($0, sr: sr) : nil }
     }
 
     func process(_ l: UnsafeMutablePointer<Float>, _ r: UnsafeMutablePointer<Float>, _ n: Int) {
@@ -452,6 +507,7 @@ final class AudioFxChain {
         reverb?.process(l, r, n)
         delay?.process(l, r, n)
         extended?.process(l, r, n)
+        outdoorSpeaker?.process(l, r, n)
         for processor in vst3Processors { processor.process(left: l, right: r, frames: n) }
         limiter?.process(l, r, n)
     }

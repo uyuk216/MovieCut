@@ -30,6 +30,8 @@ public struct AudioFx: Codable, Equatable, Sendable {
     public var delay: Delay?
     /// 拡張エフェクト群(フィルタ・歪み・モジュレーション系など)。未設定 = なし。定義は `AudioFxExtended.swift`。
     public var extended: Extended?
+    /// 屋外スピーカー(遠くの屋外大型スピーカーから聞こえる音を再現する複合エフェクト)。未設定 = なし。
+    public var outdoorSpeaker: OutdoorSpeaker?
     /// VST3 プラグインの指定(スロット配列)。未設定/空 = なし。定義と到達範囲は `AudioFxVST3.swift`。
     /// 音はプロバイダを渡した経路(再生・書き出し等)でのみ変わり、それ以外はバイパスが仕様。
     /// `isActive` / `hasChain` / `cacheToken` には含めない(ミキサーと再生鍵が別枠で扱う)。
@@ -40,12 +42,12 @@ public struct AudioFx: Codable, Equatable, Sendable {
     public var au: [AUSlot]?
     public var extra: [String: JSONValue] = [:]
 
-    static let knownKeys: Set<String> = ["eq", "compressor", "reverb", "normalize", "denoise", "denoiseSpectral", "pitch", "gate", "limiter", "delay", "extended", "vst3", "au"]
+    static let knownKeys: Set<String> = ["eq", "compressor", "reverb", "normalize", "denoise", "denoiseSpectral", "pitch", "gate", "limiter", "delay", "extended", "outdoorSpeaker", "vst3", "au"]
 
-    public init(eq: EQ? = nil, compressor: Compressor? = nil, reverb: Reverb? = nil, normalize: Normalize? = nil, denoise: Double? = nil, pitch: Double? = nil, gate: Double? = nil, limiter: Double? = nil, delay: Delay? = nil, extended: Extended? = nil, vst3: [VST3Slot]? = nil, au: [AUSlot]? = nil, dereverb: Double? = nil) {
+    public init(eq: EQ? = nil, compressor: Compressor? = nil, reverb: Reverb? = nil, normalize: Normalize? = nil, denoise: Double? = nil, pitch: Double? = nil, gate: Double? = nil, limiter: Double? = nil, delay: Delay? = nil, extended: Extended? = nil, outdoorSpeaker: OutdoorSpeaker? = nil, vst3: [VST3Slot]? = nil, au: [AUSlot]? = nil, dereverb: Double? = nil) {
         self.dereverb = dereverb
         self.eq = eq; self.compressor = compressor; self.reverb = reverb; self.normalize = normalize; self.denoise = denoise; self.pitch = pitch
-        self.gate = gate; self.limiter = limiter; self.delay = delay; self.extended = extended; self.vst3 = vst3; self.au = au
+        self.gate = gate; self.limiter = limiter; self.delay = delay; self.extended = extended; self.outdoorSpeaker = outdoorSpeaker; self.vst3 = vst3; self.au = au
     }
 
     public static let gateRange: ClosedRange<Double> = -80 ... -20
@@ -63,7 +65,7 @@ public struct AudioFx: Codable, Equatable, Sendable {
     }
 
     /// 何も入っていない(ファイルに書かない)。
-    public var isEmpty: Bool { eq == nil && compressor == nil && reverb == nil && normalize == nil && denoiseStrength == 0 && dereverbStrength == 0 && pitchSemitones == 0 && gateDb == nil && limiterDb == nil && delay == nil && (extended?.isEmpty ?? true) && (vst3?.isEmpty ?? true) && (au?.isEmpty ?? true) && extra.isEmpty }
+    public var isEmpty: Bool { eq == nil && compressor == nil && reverb == nil && normalize == nil && denoiseStrength == 0 && dereverbStrength == 0 && pitchSemitones == 0 && gateDb == nil && limiterDb == nil && delay == nil && (extended?.isEmpty ?? true) && outdoorSpeaker == nil && (vst3?.isEmpty ?? true) && (au?.isEmpty ?? true) && extra.isEmpty }
 
     /// 音程の半音数(−24〜+24 に収めた値。有限でなければ 0)。0 でないときだけ音程を変える。
     public var pitchSemitones: Double { Self.clampPitch(pitch) }
@@ -105,11 +107,11 @@ public struct AudioFx: Codable, Equatable, Sendable {
 
     /// 実際に音を変えるものが 1 つでもある。
     public var isActive: Bool {
-        (eq?.isActive ?? false) || (compressor?.isActive ?? false) || (reverb?.isActive ?? false) || (normalize?.isActive ?? false) || denoiseStrength > 0 || dereverbStrength > 0 || pitchSemitones != 0 || gateDb != nil || limiterDb != nil || (delay?.isActive ?? false) || (extended?.isActive ?? false)
+        (eq?.isActive ?? false) || (compressor?.isActive ?? false) || (reverb?.isActive ?? false) || (normalize?.isActive ?? false) || denoiseStrength > 0 || dereverbStrength > 0 || pitchSemitones != 0 || gateDb != nil || limiterDb != nil || (delay?.isActive ?? false) || (extended?.isActive ?? false) || (outdoorSpeaker?.isActive ?? false)
     }
 
     /// EQ・コンプレッサー・リバーブ・ノイズ除去・ゲート・リミッター・ディレイのどれかが効く(ノーマライズだけのときは false)。
-    public var hasChain: Bool { (eq?.isActive ?? false) || (compressor?.isActive ?? false) || (reverb?.isActive ?? false) || denoiseStrength > 0 || gateDb != nil || limiterDb != nil || (delay?.isActive ?? false) || (extended?.isActive ?? false) }
+    public var hasChain: Bool { (eq?.isActive ?? false) || (compressor?.isActive ?? false) || (reverb?.isActive ?? false) || denoiseStrength > 0 || gateDb != nil || limiterDb != nil || (delay?.isActive ?? false) || (extended?.isActive ?? false) || (outdoorSpeaker?.isActive ?? false) }
 
     /// 音に効く項目だけから作る文字列(再生用ミックスの鍵に足す)。効かない項目や `enabled` が false のものは入れない。
     public var cacheToken: String {
@@ -128,6 +130,7 @@ public struct AudioFx: Codable, Equatable, Sendable {
         if let l = limiterDb { parts.append("lim=\(l)") }
         if let d = delay, d.isActive { parts.append("delay=\(d.timeSeconds),\(d.feedbackValue),\(d.mix)") }
         if let x = extended, x.isActive { parts.append("x=" + x.cacheToken) }
+        if let o = outdoorSpeaker, o.isActive { parts.append("os=\(o.distanceValue),\(o.sizeValue)") }
         return parts.joined(separator: ";")
     }
 
@@ -385,6 +388,59 @@ public struct AudioFx: Codable, Equatable, Sendable {
         }
     }
 
+    // MARK: 屋外スピーカー
+
+    /// 遠くの屋外大型スピーカーから BGM が流れて聞こえる音を再現する複合エフェクト(仕様 10)。
+    /// 中身は モノラル化 → ゲイン → EQ(バイカッド 6 本) → ディレイ で、調整は「距離感」と「スピーカーの大きさ」の 2 つだけ。
+    public struct OutdoorSpeaker: Codable, Equatable, Sendable {
+        public static let paramRange: ClosedRange<Double> = 0...1
+        public static let defaultDistance = 0.5, defaultSize = 0.5
+        /// ディレイの固定値(レシピどおり)。
+        public static let delayFeedback = 0.42, delayMix = 0.77
+
+        /// false のときだけ書く(設定値は残したまま一時的に切る)。
+        public var enabled: Bool = true
+        public var distance: Double?
+        public var size: Double?
+        public var extra: [String: JSONValue] = [:]
+        static let knownKeys: Set<String> = ["enabled", "distance", "size"]
+
+        public init(distance: Double? = nil, size: Double? = nil, enabled: Bool = true) {
+            self.distance = distance; self.size = size; self.enabled = enabled
+        }
+
+        private static func clamp(_ v: Double?, _ d: Double) -> Double {
+            guard let v, v.isFinite else { return d }
+            return min(max(v, paramRange.lowerBound), paramRange.upperBound)
+        }
+        /// 距離感(0〜1、既定 0.5)。
+        public var distanceValue: Double { Self.clamp(distance, Self.defaultDistance) }
+        /// スピーカーの大きさ(0〜1、既定 0.5)。
+        public var sizeValue: Double { Self.clamp(size, Self.defaultSize) }
+        /// ディレイ遅延(秒)。distance 0.5 でレシピの 347ms。
+        public var delaySeconds: Double { 0.347 * (0.4 + 1.2 * distanceValue) }
+        /// 音量(dB)。distance 0.5 でレシピの −12dB。
+        public var gainDb: Double { -12 - 12 * (distanceValue - 0.5) }
+        /// 低音の持ち上げ量の倍率。size 0.5 で 1 倍(レシピどおり)。
+        public var lowScale: Double { 2 * sizeValue }
+        public var isActive: Bool { enabled }
+
+        public init(from decoder: Decoder) throws {
+            let l = Lenient(c: try decoder.container(keyedBy: AnyKey.self), known: Self.knownKeys)
+            enabled = l.bool("enabled") ?? true
+            distance = l.double("distance"); size = l.double("size")
+            extra = l.extra()
+        }
+
+        public func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: AnyKey.self)
+            for (k, v) in extra { try c.encode(v, forKey: AnyKey(k)) }
+            if !enabled { try c.encode(false, forKey: AnyKey("enabled")) }
+            try c.encodeIfPresent(distance, forKey: AnyKey("distance"))
+            try c.encodeIfPresent(size, forKey: AnyKey("size"))
+        }
+    }
+
     // MARK: ノーマライズ
 
     public enum NormalizeMode: String, CaseIterable, Sendable {
@@ -443,7 +499,7 @@ public struct AudioFx: Codable, Equatable, Sendable {
         denoiseSpectral = l.bool("denoiseSpectral")
         pitch = l.double("pitch")
         gate = l.double("gate"); limiter = l.double("limiter")
-        delay = l.value("delay"); extended = l.value("extended"); vst3 = l.value("vst3"); au = l.value("au")
+        delay = l.value("delay"); extended = l.value("extended"); outdoorSpeaker = l.value("outdoorSpeaker"); vst3 = l.value("vst3"); au = l.value("au")
         extra = l.extra()
         // 読めなかった項目は捨てずに、そのまま書き戻す
         for key in Self.knownKeys {
@@ -460,6 +516,7 @@ public struct AudioFx: Codable, Equatable, Sendable {
             case "limiter": ok = limiter != nil
             case "delay": ok = delay != nil
             case "extended": ok = extended != nil
+            case "outdoorSpeaker": ok = outdoorSpeaker != nil
             case "vst3": ok = vst3 != nil
             case "au": ok = au != nil
             default: ok = normalize != nil
@@ -482,6 +539,7 @@ public struct AudioFx: Codable, Equatable, Sendable {
         if let v = limiterDb { try c.encode(v, forKey: AnyKey("limiter")) }
         try c.encodeIfPresent(delay, forKey: AnyKey("delay"))
         if let x = extended, !x.isEmpty { try c.encode(x, forKey: AnyKey("extended")) }
+        try c.encodeIfPresent(outdoorSpeaker, forKey: AnyKey("outdoorSpeaker"))
         if let v = vst3, !v.isEmpty { try c.encode(v, forKey: AnyKey("vst3")) }
         if let v = au, !v.isEmpty { try c.encode(v, forKey: AnyKey("au")) }
     }

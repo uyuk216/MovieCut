@@ -300,6 +300,50 @@ public enum AudioFxEditing {
         return edit(&c) { fx in var k = fx.delay ?? AudioFx.Delay(); k.time = x; fx.delay = k }
     }
 
+    // MARK: 屋外スピーカー
+
+    public enum OutdoorSpeakerParam: CaseIterable, Sendable {
+        case distance, size
+        public var range: ClosedRange<Double> { AudioFx.OutdoorSpeaker.paramRange }
+        public func value(of o: AudioFx.OutdoorSpeaker) -> Double {
+            switch self {
+            case .distance: return o.distanceValue
+            case .size: return o.sizeValue
+            }
+        }
+        public var label: String {
+            switch self {
+            case .distance: return "距離感"
+            case .size: return "スピーカーの大きさ"
+            }
+        }
+        public var undoName: String { "屋外スピーカーの変更" }
+    }
+
+    /// オン / オフ。オンにすると既定値の屋外スピーカーを足す。オフは設定を残したまま切る(`enabled` = false)。
+    @discardableResult
+    public static func setOutdoorSpeakerEnabled(_ c: inout Clip, _ on: Bool) -> Bool {
+        edit(&c) { fx in
+            if on { var k = fx.outdoorSpeaker ?? AudioFx.OutdoorSpeaker(); k.enabled = true; fx.outdoorSpeaker = k }
+            else if var k = fx.outdoorSpeaker { k.enabled = false; fx.outdoorSpeaker = k }
+        }
+    }
+
+    /// 距離感・スピーカーの大きさ(0〜1 に収め、小数 2 桁に丸める)。
+    @discardableResult
+    public static func setOutdoorSpeaker(_ c: inout Clip, _ p: OutdoorSpeakerParam, _ v: Double) -> Bool {
+        let r = p.range
+        let x = v.isFinite ? (min(max(v, r.lowerBound), r.upperBound) * 100).rounded() / 100 : r.lowerBound
+        return edit(&c) { fx in
+            var k = fx.outdoorSpeaker ?? AudioFx.OutdoorSpeaker()
+            switch p {
+            case .distance: k.distance = x
+            case .size: k.size = x
+            }
+            fx.outdoorSpeaker = k
+        }
+    }
+
     // MARK: ノーマライズ
 
     @discardableResult
