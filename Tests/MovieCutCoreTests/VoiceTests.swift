@@ -278,13 +278,15 @@ final class RealEngineTests: XCTestCase {
 
     func testAquesTalkReimuMatchesElectronReference() async throws {
         try XCTSkipUnless(FileManager.default.fileExists(atPath: AquesTalkSynthesizer.playerPath), "AquesTalkPlayer 未インストール")
-        // Electron 版で作った参照 WAV(Tests/MovieCutCoreTests/Fixtures/aq_reimu.wav)
+        // 参照 WAV は AquesTalkPlayer 1.0.2(Mac版)で -P れいむ -T ゆっくりしていってね を実行した出力そのもの。
+        // 旧参照は 1.0.1 製で、1.0.2(2026-10-27、AquesTalk1 ライブラリ差し替え)以降は一致しなくなったため 2026-12-09 に取り直した。
+        // プレイヤーを更新したら同じ手順で参照を取り直すこと。
         let ref = try XCTUnwrap(Bundle.module.url(forResource: "aq_reimu", withExtension: "wav", subdirectory: "Fixtures"))
         let aq = AquesTalkSynthesizer(cache: VoiceCache(directory: tmp))
         let out = try await aq.synthesize(text: "ゆっくりしていってね", voice: "女声1（AquesTalk1）", speed: 100)
         let a = try Data(contentsOf: out), b = try Data(contentsOf: ref)
         XCTAssertEqual(a.count, b.count, "サイズ")
-        XCTAssertTrue(a == b, "Electron 版の WAV とバイト単位で同一")
+        XCTAssertTrue(a == b, "参照 WAV とバイト単位で同一")
         XCTAssertGreaterThan(try RealVoiceProvider.duration(of: out), 0.5)
     }
 

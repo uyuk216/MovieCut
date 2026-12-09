@@ -142,7 +142,7 @@ final class AquesTalkPluginTests: XCTestCase {
         let out = try await synth.synthesize(text: "ゆっくりしていってね", voice: "女声1（AquesTalk1）", speed: 100)
         let a = try Data(contentsOf: out), b = try Data(contentsOf: ref)
         XCTAssertEqual(a.count, b.count, "サイズ")
-        XCTAssertTrue(a == b, "Electron 版の WAV とバイト単位で同一(プラグイン経由)")
+        XCTAssertTrue(a == b, "参照 WAV とバイト単位で同一(プラグイン経由)")
     }
 
     // 6a
