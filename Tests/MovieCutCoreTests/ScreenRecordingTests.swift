@@ -144,6 +144,73 @@ final class ScreenRecordingTests: XCTestCase {
         XCTAssertTrue(second.lastPathComponent.contains("-2"))
     }
 
+    // MARK: 一時停止・縮小・小窓(仕様11 拡張)
+
+    func testStateMachinePauseResume() {
+        var m = ScreenRecordingStateMachine()
+        _ = m.transition(to: .preparing); _ = m.transition(to: .recording)
+        XCTAssertTrue(m.canPause)
+        XCTAssertTrue(m.transition(to: .paused))
+        XCTAssertTrue(m.isPaused); XCTAssertTrue(m.isActive); XCTAssertTrue(m.canStop); XCTAssertTrue(m.canResume)
+        XCTAssertFalse(m.transition(to: .preparing))
+        XCTAssertTrue(m.transition(to: .recording))
+        XCTAssertTrue(m.transition(to: .paused))
+        XCTAssertTrue(m.transition(to: .stopping))   // 一時停止中からも停止できる
+        XCTAssertTrue(m.transition(to: .finished))
+    }
+
+    func testPauseClockDropsAndCompacts() {
+        var c = ScreenRecordingPauseClock()
+        XCTAssertEqual(c.adjustedTime(for: 0), 0)
+        XCTAssertEqual(c.adjustedTime(for: 5), 5)
+        XCTAssertTrue(c.pause(at: 5))
+        XCTAssertFalse(c.pause(at: 6))               // 二重一時停止は不可
+        XCTAssertNil(c.adjustedTime(for: 6))         // 一時停止中は破棄
+        XCTAssertNil(c.adjustedTime(for: 9))
+        XCTAssertTrue(c.resume())
+        XCTAssertFalse(c.resume())
+        // 再開後の最初のサンプル(元12秒)は停止開始の5秒位置へ詰まる
+        XCTAssertEqual(c.adjustedTime(for: 12), 5)
+        XCTAssertEqual(c.adjustedTime(for: 13), 6)
+        XCTAssertEqual(c.totalPausedDuration, 7)
+    }
+
+    func testPauseClockMultiplePauses() {
+        var c = ScreenRecordingPauseClock()
+        _ = c.adjustedTime(for: 0)
+        XCTAssertTrue(c.pause(at: 2)); XCTAssertTrue(c.resume())
+        XCTAssertEqual(c.adjustedTime(for: 4), 2)    // 2秒分詰まる
+        XCTAssertTrue(c.pause(at: 6)); XCTAssertTrue(c.resume())
+        XCTAssertEqual(c.adjustedTime(for: 10), 4)   // さらに4秒分(合計6秒)詰まる
+        XCTAssertEqual(c.adjustedTime(for: 11), 5)
+        XCTAssertEqual(c.totalPausedDuration, 6)
+    }
+
+    func testPauseClockElapsedFreezes() {
+        var c = ScreenRecordingPauseClock()
+        _ = c.pause(at: 3)
+        XCTAssertEqual(c.elapsed(sourceElapsed: 3), 3)
+        XCTAssertEqual(c.elapsed(sourceElapsed: 8), 3)   // 一時停止中は進まない
+        _ = c.resume(); _ = c.adjustedTime(for: 8)
+        XCTAssertEqual(c.elapsed(sourceElapsed: 10), 5)
+    }
+
+    func testResolutionScale() {
+        XCTAssertEqual(ScreenRecordingResolutionScale.full.scaledSize(width: 1920, height: 1080).width, 1920)
+        let half = ScreenRecordingResolutionScale.half.scaledSize(width: 1921, height: 1081)
+        XCTAssertEqual(half.width, 960); XCTAssertEqual(half.height, 540)   // 偶数丸め
+        let s = ScreenRecordingSettings(target: displayTarget(), resolutionScale: .half)
+        XCTAssertEqual(s.scaledOutputSize(width: 100, height: 50).width, 50)
+    }
+
+    func testNewSettingsDefaults() {
+        let s = ScreenRecordingSettings(target: displayTarget())
+        XCTAssertFalse(s.includeMicrophone)          // マイクは既定 OFF
+        XCTAssertEqual(s.resolutionScale, .full)
+        XCTAssertEqual(s.cameraOverlay, .none)
+        XCTAssertNil(s.validate())
+    }
+
     func testElapsedText() {
         XCTAssertEqual(ScreenRecordingFileNaming.elapsedText(0), "0:00")
         XCTAssertEqual(ScreenRecordingFileNaming.elapsedText(7.9), "0:07")

@@ -22,6 +22,15 @@ struct ScreenRecordingSheet: View {
                 settingsForm
             }
 
+            if !controller.notices.isEmpty {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(controller.notices, id: \.self) { notice in
+                        Label(notice, systemImage: "exclamationmark.triangle")
+                            .font(.callout).foregroundStyle(.orange)
+                    }
+                }
+            }
+
             if let error = controller.error {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(error.message)
@@ -47,13 +56,21 @@ struct ScreenRecordingSheet: View {
 
             HStack {
                 Spacer()
-                if controller.phase == .recording || controller.phase == .stopping {
+                if controller.phase == .recording || controller.phase == .paused || controller.phase == .stopping {
                     HStack(spacing: 8) {
-                        Circle().fill(.red).frame(width: 10, height: 10)
+                        Circle().fill(controller.phase == .paused ? Color.orange : Color.red).frame(width: 10, height: 10)
+                        if controller.phase == .paused {
+                            Text(L10n.t("一時停止中")).font(.callout)
+                        }
                         Text(ScreenRecordingFileNaming.elapsedText(controller.elapsed))
                             .monospacedDigit()
+                        if controller.phase == .recording {
+                            Button(L10n.t("一時停止")) { Task { await controller.pauseRecording() } }
+                        } else if controller.phase == .paused {
+                            Button(L10n.t("再開")) { Task { await controller.resumeRecording() } }
+                        }
                         Button(L10n.t("停止")) { Task { await controller.stopRecording() } }
-                            .disabled(controller.phase != .recording)
+                            .disabled(!(controller.phase == .recording || controller.phase == .paused))
                     }
                 } else {
                     Button(L10n.t("閉じる")) { close() }
@@ -168,6 +185,23 @@ struct ScreenRecordingSheet: View {
 
             Toggle(L10n.t("システムの音を入れる"), isOn: $controller.includeSystemAudio)
                 .disabled(controller.machine.isActive)
+            Toggle(L10n.t("マイクを入れる"), isOn: $controller.includeMicrophone)
+                .disabled(controller.machine.isActive)
+            HStack {
+                Picker(L10n.t("解像度"), selection: $controller.resolutionScale) {
+                    ForEach(ScreenRecordingResolutionScale.allCases, id: \.self) { scale in
+                        Text(scale.title).tag(scale)
+                    }
+                }
+                .fixedSize()
+                Picker(L10n.t("カメラ小窓"), selection: $controller.cameraOverlay) {
+                    ForEach(ScreenRecordingCameraOverlay.allCases, id: \.self) { overlay in
+                        Text(overlay.title).tag(overlay)
+                    }
+                }
+                .fixedSize()
+            }
+            .disabled(controller.machine.isActive)
             HStack {
                 Picker(L10n.t("フレームレート"), selection: $controller.fps) {
                     Text("15 fps").tag(15)

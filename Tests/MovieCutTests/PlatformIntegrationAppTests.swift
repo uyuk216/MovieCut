@@ -19,6 +19,10 @@ final class PlatformIntegrationAppTests: XCTestCase {
         private(set) var startCount = 0
         private(set) var stopCount = 0
         private(set) var cancelCount = 0
+        private(set) var pauseCount = 0
+        private(set) var resumeCount = 0
+        func pause() async { pauseCount += 1 }
+        func resume() async { resumeCount += 1 }
 
         func loadTargets() async throws -> ScreenRecordingTargets { targetsToReturn }
         func start(settings: ScreenRecordingSettings, outputURL: URL) async throws {
@@ -169,6 +173,42 @@ final class PlatformIntegrationAppTests: XCTestCase {
         XCTAssertEqual(settings?.target.kind, .region)
         XCTAssertEqual(settings?.target.region, ScreenRecordingRegion(x: 100, y: 50, width: 800, height: 450))
         XCTAssertNil(settings?.validate())
+    }
+
+    @MainActor
+    func testPauseResumeAndStopFromPaused() async {
+        let engine = FakeEngine()
+        let c = makeController(engine: engine, granted: true)
+        await c.refreshTargets()
+        await c.pauseRecording()   // 収録前は無視される
+        XCTAssertEqual(engine.pauseCount, 0)
+        await c.startRecording()
+        await c.pauseRecording()
+        XCTAssertEqual(c.phase, .paused)
+        XCTAssertEqual(engine.pauseCount, 1)
+        await c.pauseRecording()   // 二重一時停止は無視
+        XCTAssertEqual(engine.pauseCount, 1)
+        await c.resumeRecording()
+        XCTAssertEqual(c.phase, .recording)
+        XCTAssertEqual(engine.resumeCount, 1)
+        await c.pauseRecording()
+        await c.stopRecording()    // 一時停止中から停止できる
+        XCTAssertEqual(c.phase, .finished)
+        XCTAssertEqual(engine.stopCount, 1)
+    }
+
+    @MainActor
+    func testNewSettingsFlowToEngine() async {
+        let engine = FakeEngine()
+        let c = makeController(engine: engine, granted: true)
+        await c.refreshTargets()
+        c.includeMicrophone = true
+        c.resolutionScale = .half
+        c.cameraOverlay = .bottomRight
+        await c.startRecording()
+        XCTAssertEqual(engine.startedSettings?.includeMicrophone, true)
+        XCTAssertEqual(engine.startedSettings?.resolutionScale, .half)
+        XCTAssertEqual(engine.startedSettings?.cameraOverlay, .bottomRight)
     }
 
     @MainActor

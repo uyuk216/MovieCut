@@ -94,20 +94,82 @@ public struct ScreenCaptureTarget: Equatable, Sendable {
     }
 }
 
+/// 解像度の縮小(仕様11 §2)。設定項目を最小限にするため「元のまま／半分」の2択だけ。
+public enum ScreenRecordingResolutionScale: String, Equatable, Sendable, CaseIterable {
+    case full   // 元のまま
+    case half   // 縦横 1/2
+
+    public var title: String {
+        switch self {
+        case .full: return "元のまま"
+        case .half: return "半分"
+        }
+    }
+    /// 1辺にかける倍率。
+    public var factor: Double {
+        switch self {
+        case .full: return 1.0
+        case .half: return 0.5
+        }
+    }
+    /// 元の大きさ(ピクセル)に倍率をかけ、偶数に丸めた出力の大きさ。
+    public func scaledSize(width: Int, height: Int) -> (width: Int, height: Int) {
+        let w = max(2, Int((Double(width) * factor).rounded()))
+        let h = max(2, Int((Double(height) * factor).rounded()))
+        return (w - w % 2, h - h % 2)
+    }
+}
+
+/// Webカメラ小窓の位置(仕様11 §2・§6)。大きさは録画幅の約1/5固定。
+public enum ScreenRecordingCameraOverlay: String, Equatable, Sendable, CaseIterable {
+    case none
+    case bottomRight
+    case bottomLeft
+    case topRight
+    case topLeft
+
+    public var title: String {
+        switch self {
+        case .none: return "なし"
+        case .bottomRight: return "右下"
+        case .bottomLeft: return "左下"
+        case .topRight: return "右上"
+        case .topLeft: return "左上"
+        }
+    }
+    public var isEnabled: Bool { self != .none }
+}
+
 /// 収録の設定一式。
 public struct ScreenRecordingSettings: Equatable, Sendable {
     public var target: ScreenCaptureTarget
-    /// システムの音(アプリの音など)を一緒に入れるか。マイクは使わない(許可も求めない)。
+    /// システムの音(アプリの音など)を一緒に入れるか。
     public var includeSystemAudio: Bool
+    /// マイクの音を一緒に入れるか(既定は入れない)。Mac では AVCapture の音声を別トラックで書く。
+    public var includeMicrophone: Bool
+    /// 解像度の縮小。
+    public var resolutionScale: ScreenRecordingResolutionScale
+    /// Webカメラ小窓の位置。
+    public var cameraOverlay: ScreenRecordingCameraOverlay
     /// 1 秒あたりのコマ数。
     public var fps: Int
 
     public static let fpsRange: ClosedRange<Int> = 1...60
 
-    public init(target: ScreenCaptureTarget, includeSystemAudio: Bool = true, fps: Int = 30) {
+    public init(target: ScreenCaptureTarget, includeSystemAudio: Bool = true, fps: Int = 30,
+                includeMicrophone: Bool = false, resolutionScale: ScreenRecordingResolutionScale = .full,
+                cameraOverlay: ScreenRecordingCameraOverlay = .none) {
         self.target = target
         self.includeSystemAudio = includeSystemAudio
+        self.includeMicrophone = includeMicrophone
+        self.resolutionScale = resolutionScale
+        self.cameraOverlay = cameraOverlay
         self.fps = min(max(Self.fpsRange.lowerBound, fps), Self.fpsRange.upperBound)
+    }
+
+    /// ソースのピクセル寸法から、縮小設定を反映した出力寸法(偶数丸め)を返す。
+    public func scaledOutputSize(width: Int, height: Int) -> (width: Int, height: Int) {
+        resolutionScale.scaledSize(width: width, height: height)
     }
 
     /// 収録を始める前の検証。問題があれば理由を返す(エンジンは呼ばない)。
@@ -199,6 +261,7 @@ public enum ScreenRecordingPhase: String, Equatable, Sendable {
     case idle        // 止まっている(開始できる)
     case preparing   // 対象の確認・書き込みの準備中
     case recording   // 収録中
+    case paused      // 一時停止中(サンプルは捨て、再開時に詰める)
     case stopping    // 停止してファイルを閉じている最中
     case finished    // 終わった(ファイルができた)
     case failed      // 失敗した(理由は別に持つ)
@@ -210,9 +273,12 @@ public struct ScreenRecordingStateMachine: Equatable, Sendable {
 
     public init() {}
 
-    public var isActive: Bool { phase == .preparing || phase == .recording || phase == .stopping }
+    public var isActive: Bool { phase == .preparing || phase == .recording || phase == .paused || phase == .stopping }
     public var canStart: Bool { phase == .idle || phase == .finished || phase == .failed }
-    public var canStop: Bool { phase == .recording }
+    public var canStop: Bool { phase == .recording || phase == .paused }
+    public var canPause: Bool { phase == .recording }
+    public var canResume: Bool { phase == .paused }
+    public var isPaused: Bool { phase == .paused }
 
     /// 遷移できるかどうか(状態は変えない)。
     public func canTransition(to next: ScreenRecordingPhase) -> Bool {
@@ -220,6 +286,8 @@ public struct ScreenRecordingStateMachine: Equatable, Sendable {
         case (.idle, .preparing),
              (.preparing, .recording), (.preparing, .failed), (.preparing, .idle),
              (.recording, .stopping), (.recording, .failed),
+             (.recording, .paused), (.paused, .recording),
+             (.paused, .stopping), (.paused, .failed),
              (.stopping, .finished), (.stopping, .failed),
              (.finished, .idle), (.finished, .preparing),
              (.failed, .idle), (.failed, .preparing):
@@ -239,6 +307,66 @@ public struct ScreenRecordingStateMachine: Equatable, Sendable {
 
     /// どの段階からでも止まった状態へ戻す(シートを閉じるときなどの後片付け用)。
     public mutating func reset() { phase = .idle }
+}
+
+// MARK: - 一時停止の時刻計算(純粋ロジック)
+
+/// 一時停止区間を差し引いて PTS を詰めるための計算(仕様11 §3)。
+/// 単位は秒(Double)。アプリ側は映像・音声・マイクで同じ時計を使い、サンプルの
+/// 元 PTS を `adjustedTime(for:)` で変換する。一時停止中のサンプルは nil(破棄)。
+public struct ScreenRecordingPauseClock: Equatable, Sendable {
+    /// 確定した一時停止区間の合計(秒)。
+    public private(set) var totalPausedDuration: Double = 0
+    /// 現在の一時停止が始まった元の時刻(秒)。一時停止中でなければ nil。
+    public private(set) var pauseStart: Double?
+    /// 再開直後、最初のサンプルで区間を確定させるための印。
+    public private(set) var awaitingResumeSample = false
+
+    public init() {}
+
+    public var isPaused: Bool { pauseStart != nil }
+
+    /// 一時停止を始める。すでに一時停止中なら false。
+    @discardableResult
+    public mutating func pause(at sourceTime: Double) -> Bool {
+        guard pauseStart == nil, sourceTime.isFinite else { return false }
+        pauseStart = sourceTime
+        return true
+    }
+
+    /// 再開する。次のサンプルの時刻で一時停止区間を確定する(再開時点の実時刻は不要)。
+    @discardableResult
+    public mutating func resume() -> Bool {
+        guard pauseStart != nil, !awaitingResumeSample else { return false }
+        awaitingResumeSample = true
+        return true
+    }
+
+    /// 元の時刻を、詰めた後の時刻へ変換する。一時停止中のサンプルは nil。
+    /// 再開後の最初のサンプルで一時停止区間を確定させ、そのサンプルから詰めて返す。
+    public mutating func adjustedTime(for sourceTime: Double) -> Double? {
+        guard sourceTime.isFinite else { return nil }
+        if let pauseStart {
+            if awaitingResumeSample {
+                // 再開後の最初のサンプル: ここまでの区間を確定し、このサンプルは pauseStart の位置へ詰める
+                totalPausedDuration += max(0, sourceTime - pauseStart)
+                self.pauseStart = nil
+                awaitingResumeSample = false
+                return sourceTime - totalPausedDuration
+            }
+            // 一時停止中: 停止開始より前のサンプル(遅れて届いた分)だけ通す
+            if sourceTime < pauseStart { return sourceTime - totalPausedDuration }
+            return nil
+        }
+        return sourceTime - totalPausedDuration
+    }
+
+    /// 表示用の経過時間(元の経過から一時停止分を引いたもの)。一時停止中は止まる。
+    public func elapsed(sourceElapsed: Double) -> Double {
+        var paused = totalPausedDuration
+        if let pauseStart { paused += max(0, sourceElapsed - pauseStart) }
+        return max(0, sourceElapsed - paused)
+    }
 }
 
 // MARK: - 保存先の名前付け

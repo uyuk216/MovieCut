@@ -29,6 +29,16 @@ protocol ScreenRecordingEngine: AnyObject {
     func start(settings: ScreenRecordingSettings, outputURL: URL) async throws
     func stop() async throws -> URL
     func cancel() async
+    func pause() async
+    func resume() async
+    /// 録画は続けるが利用者に伝える注意(マイク/カメラが使えなかった等)。
+    var recordingNotices: [String] { get }
+}
+
+extension ScreenRecordingEngine {
+    func pause() async {}
+    func resume() async {}
+    var recordingNotices: [String] { [] }
 }
 
 // MARK: - コントローラ(画面と状態)
@@ -54,6 +64,10 @@ final class ScreenRecordingController: ObservableObject {
     @Published var regionWidth: Double = 640
     @Published var regionHeight: Double = 360
     @Published var includeSystemAudio = true
+    @Published var includeMicrophone = false
+    @Published var resolutionScale: ScreenRecordingResolutionScale = .full
+    @Published var cameraOverlay: ScreenRecordingCameraOverlay = .none
+    @Published private(set) var notices: [String] = []
     @Published var fps: Int = 30
     /// 保存先フォルダ(既定は「ムービー」)。
     @Published var outputDirectory: URL = ScreenRecordingController.defaultOutputDirectory()
@@ -62,6 +76,8 @@ final class ScreenRecordingController: ObservableObject {
     private let permissionCheck: () -> Bool
     private let permissionRequest: () -> Bool
     private var startedAt: Date?
+    /// 一時停止までに積み上げた経過時間(秒)。一時停止中はタイマーを止め、ここで固定する。
+    private var elapsedAccumulated: Double = 0
     private var timerTask: Task<Void, Never>?
     /// 準備中(engine.start の完了待ち)にシートが閉じられた印。開始が済んでも収録へ進めず取り消す。
     private var startCancelled = false
@@ -72,6 +88,22 @@ final class ScreenRecordingController: ObservableObject {
         self.engine = engine
         self.permissionCheck = permissionCheck
         self.permissionRequest = permissionRequest
+        // 前回の設定を復元する(仕様11 §2: 設定は次回も覚える)
+        let d = DataLocations.current.defaults
+        if d.object(forKey: "screenRecording.includeSystemAudio") != nil { includeSystemAudio = d.bool(forKey: "screenRecording.includeSystemAudio") }
+        includeMicrophone = d.bool(forKey: "screenRecording.includeMicrophone")
+        if let raw = d.string(forKey: "screenRecording.resolutionScale"), let v = ScreenRecordingResolutionScale(rawValue: raw) { resolutionScale = v }
+        if let raw = d.string(forKey: "screenRecording.cameraOverlay"), let v = ScreenRecordingCameraOverlay(rawValue: raw) { cameraOverlay = v }
+        if d.object(forKey: "screenRecording.fps") != nil { fps = d.integer(forKey: "screenRecording.fps") }
+    }
+
+    private func persistSettings() {
+        let d = DataLocations.current.defaults
+        d.set(includeSystemAudio, forKey: "screenRecording.includeSystemAudio")
+        d.set(includeMicrophone, forKey: "screenRecording.includeMicrophone")
+        d.set(resolutionScale.rawValue, forKey: "screenRecording.resolutionScale")
+        d.set(cameraOverlay.rawValue, forKey: "screenRecording.cameraOverlay")
+        d.set(fps, forKey: "screenRecording.fps")
     }
 
     static func defaultOutputDirectory() -> URL {
@@ -127,7 +159,7 @@ final class ScreenRecordingController: ObservableObject {
             target = base
         }
         guard let target else { return nil }
-        return ScreenRecordingSettings(target: target, includeSystemAudio: includeSystemAudio, fps: fps)
+        return ScreenRecordingSettings(target: target, includeSystemAudio: includeSystemAudio, fps: fps, includeMicrophone: includeMicrophone, resolutionScale: resolutionScale, cameraOverlay: cameraOverlay)
     }
 
     // MARK: 開始・停止
@@ -162,7 +194,9 @@ final class ScreenRecordingController: ObservableObject {
             let url = ScreenRecordingFileNaming.outputURL(in: outputDirectory, date: Date()) {
                 FileManager.default.fileExists(atPath: $0.path)
             }
+            persistSettings()
             try await engine.start(settings: settings.clampedToDisplay, outputURL: url)
+            notices = engine.recordingNotices
             if startCancelled {
                 // 準備中に閉じられた。収録へは進まず、始まってしまったキャプチャを止める
                 await engine.cancel()
@@ -170,6 +204,7 @@ final class ScreenRecordingController: ObservableObject {
             }
             machine.transition(to: .recording)
             startedAt = Date()
+            elapsedAccumulated = 0
             elapsed = 0
             startTimer()
         } catch let e as ScreenRecordingError {
@@ -181,6 +216,24 @@ final class ScreenRecordingController: ObservableObject {
             machine.transition(to: .failed)
             self.error = .captureFailed("収録を始められませんでした: \(error.localizedDescription)")
         }
+    }
+
+    func pauseRecording() async {
+        guard machine.canPause else { return }
+        await engine.pause()
+        guard machine.transition(to: .paused) else { return }
+        if let startedAt { elapsedAccumulated += Date().timeIntervalSince(startedAt) }
+        startedAt = nil
+        stopTimer()
+        elapsed = elapsedAccumulated
+    }
+
+    func resumeRecording() async {
+        guard machine.canResume else { return }
+        await engine.resume()
+        guard machine.transition(to: .recording) else { return }
+        startedAt = Date()
+        startTimer()
     }
 
     func stopRecording() async {
@@ -216,7 +269,9 @@ final class ScreenRecordingController: ObservableObject {
             machine.transition(to: .idle)
             error = nil
             finishedURL = nil
+            notices = []
             elapsed = 0
+            elapsedAccumulated = 0
         }
     }
 
@@ -226,7 +281,7 @@ final class ScreenRecordingController: ObservableObject {
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 250_000_000)
                 guard let self, let startedAt = self.startedAt else { return }
-                self.elapsed = Date().timeIntervalSince(startedAt)
+                self.elapsed = self.elapsedAccumulated + Date().timeIntervalSince(startedAt)
             }
         }
     }
@@ -244,6 +299,9 @@ final class ScreenCaptureKitEngine: NSObject, ScreenRecordingEngine, SCStreamDel
     private var stream: SCStream?
     private var writer: RecordingFileWriter?
     private var outputURL: URL?
+    private var micCapture: MicrophoneCapture?
+    private var cameraCapture: CameraCapture?
+    private(set) var recordingNotices: [String] = []
     /// `streamError` と `cancelled` は、デリゲートのキュー・メイン・呼び出し側の別スレッドから触るためロックで守る。
     private let stateLock = NSLock()
     private var _streamError: Error?
@@ -329,11 +387,49 @@ final class ScreenCaptureKitEngine: NSObject, ScreenRecordingEngine, SCStreamDel
         }
         config.width -= config.width % 2
         config.height -= config.height % 2
+        // 解像度縮小(仕様11 §2): SCStreamConfiguration の出力寸法で実現する
+        let scaled = settings.scaledOutputSize(width: config.width, height: config.height)
+        config.width = scaled.width
+        config.height = scaled.height
+
+        // マイク/カメラは許可や機器が無くても録画自体は失敗にしない(仕様11 §4・§6)。
+        // 使えない場合は無効化して notices で利用者に伝える。
+        recordingNotices = []
+        var micEnabled = settings.includeMicrophone
+        if micEnabled {
+            let ok = await MicrophoneCapture.requestPermissionIfNeeded()
+            if !ok {
+                micEnabled = false
+                recordingNotices.append("マイクの許可がなかったため、マイクなしで収録します")
+            } else if AVCaptureDevice.default(for: .audio) == nil {
+                micEnabled = false
+                recordingNotices.append("マイクが見つからなかったため、マイクなしで収録します")
+            }
+        }
+        var overlayEnabled = settings.cameraOverlay
+        var camera: CameraCapture? = nil
+        if overlayEnabled.isEnabled {
+            let ok = await CameraCapture.requestPermissionIfNeeded()
+            let cam = CameraCapture()
+            if !ok {
+                overlayEnabled = .none
+                recordingNotices.append("カメラの許可がなかったため、カメラ小窓なしで収録します")
+            } else if !cam.hasDevice {
+                overlayEnabled = .none
+                recordingNotices.append("カメラが見つからなかったため、カメラ小窓なしで収録します")
+            } else {
+                camera = cam
+            }
+        }
+        cameraCapture = camera
 
         let writer: RecordingFileWriter
         do {
             writer = try RecordingFileWriter(outputURL: outputURL, width: config.width, height: config.height,
-                                             includeAudio: settings.includeSystemAudio)
+                                             includeAudio: settings.includeSystemAudio,
+                                             includeMicrophone: micEnabled,
+                                             cameraOverlay: overlayEnabled,
+                                             cameraProvider: { [weak camera] in camera?.latestPixelBuffer })
         } catch {
             throw ScreenRecordingError.writerFailed("保存先ファイルを用意できませんでした: \(error.localizedDescription)")
         }
@@ -349,6 +445,16 @@ final class ScreenCaptureKitEngine: NSObject, ScreenRecordingEngine, SCStreamDel
             if settings.includeSystemAudio {
                 try stream.addStreamOutput(self, type: .audio, sampleHandlerQueue: writer.queue)
             }
+            if micEnabled {
+                let mic = MicrophoneCapture()
+                mic.onSample = { [weak writer] buf in writer?.appendMicrophone(buf) }
+                if mic.start() {
+                    micCapture = mic
+                } else {
+                    recordingNotices.append("マイクを開始できなかったため、マイクなしで収録します")
+                }
+            }
+            cameraCapture?.start()
             try await stream.startCapture()
         } catch {
             if self.stream === stream { self.stream = nil }
@@ -367,8 +473,14 @@ final class ScreenCaptureKitEngine: NSObject, ScreenRecordingEngine, SCStreamDel
         }
     }
 
+    func pause() async { writer?.pause() }
+
+    func resume() async { writer?.resume() }
+
     func stop() async throws -> URL {
         guard let stream, let writer, let outputURL else { throw ScreenRecordingError.notRecording }
+        micCapture?.stop(); micCapture = nil
+        cameraCapture?.stop(); cameraCapture = nil
         do { try await stream.stopCapture() } catch {
             // 停止の失敗でも、書ける分は閉じて返すよう試みる
             NSLog("screen recording stopCapture failed: %@", error.localizedDescription)
@@ -385,6 +497,8 @@ final class ScreenCaptureKitEngine: NSObject, ScreenRecordingEngine, SCStreamDel
 
     func cancel() async {
         cancelled = true
+        micCapture?.stop(); micCapture = nil
+        cameraCapture?.stop(); cameraCapture = nil
         if let stream { try? await stream.stopCapture() }
         stream = nil
         if let writer, let outputURL = self.outputURL {
@@ -419,6 +533,89 @@ final class ScreenCaptureKitEngine: NSObject, ScreenRecordingEngine, SCStreamDel
     }
 }
 
+// MARK: - マイク収録(AVCapture。macOS 14 でも動く方式)
+
+/// マイク音声を CMSampleBuffer で渡す担当。SCStream の capturesMicrophone は macOS 15+ のため使わない。
+final class MicrophoneCapture: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate {
+    private let session = AVCaptureSession()
+    private let output = AVCaptureAudioDataOutput()
+    private let queue = DispatchQueue(label: "jp.local.moviecut.screen-recording-mic")
+    var onSample: ((CMSampleBuffer) -> Void)?
+
+    static func requestPermissionIfNeeded() async -> Bool {
+        switch AVCaptureDevice.authorizationStatus(for: .audio) {
+        case .authorized: return true
+        case .notDetermined: return await AVCaptureDevice.requestAccess(for: .audio)
+        default: return false
+        }
+    }
+
+    func start() -> Bool {
+        guard let device = AVCaptureDevice.default(for: .audio),
+              let input = try? AVCaptureDeviceInput(device: device) else { return false }
+        session.beginConfiguration()
+        if session.canAddInput(input) { session.addInput(input) }
+        output.setSampleBufferDelegate(self, queue: queue)
+        if session.canAddOutput(output) { session.addOutput(output) }
+        session.commitConfiguration()
+        queue.async { [session] in session.startRunning() }
+        return true
+    }
+
+    func stop() {
+        let s = session
+        queue.async { if s.isRunning { s.stopRunning() } }
+    }
+
+    func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
+        onSample?(sampleBuffer)
+    }
+}
+
+// MARK: - Webカメラ小窓(AVCapture)
+
+/// カメラ映像の最新フレームを保持する担当。合成は RecordingFileWriter が CIContext で行う。
+final class CameraCapture: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
+    private let session = AVCaptureSession()
+    private let output = AVCaptureVideoDataOutput()
+    private let queue = DispatchQueue(label: "jp.local.moviecut.screen-recording-camera")
+    private let bufferLock = NSLock()
+    private var _latest: CVPixelBuffer?
+    var latestPixelBuffer: CVPixelBuffer? { bufferLock.lock(); defer { bufferLock.unlock() }; return _latest }
+    var hasDevice: Bool { AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .unspecified) != nil || AVCaptureDevice.default(for: .video) != nil }
+
+    static func requestPermissionIfNeeded() async -> Bool {
+        switch AVCaptureDevice.authorizationStatus(for: .video) {
+        case .authorized: return true
+        case .notDetermined: return await AVCaptureDevice.requestAccess(for: .video)
+        default: return false
+        }
+    }
+
+    func start() {
+        guard let device = AVCaptureDevice.default(for: .video),
+              let input = try? AVCaptureDeviceInput(device: device) else { return }
+        session.beginConfiguration()
+        if session.canAddInput(input) { session.addInput(input) }
+        output.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
+        output.alwaysDiscardsLateVideoFrames = true
+        output.setSampleBufferDelegate(self, queue: queue)
+        if session.canAddOutput(output) { session.addOutput(output) }
+        session.commitConfiguration()
+        queue.async { [session] in session.startRunning() }
+    }
+
+    func stop() {
+        let s = session
+        queue.async { if s.isRunning { s.stopRunning() } }
+    }
+
+    func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
+        guard let pb = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+        bufferLock.lock(); _latest = pb; bufferLock.unlock()
+    }
+}
+
 // MARK: - ファイル書き込み(AVAssetWriter)
 
 /// サンプルを受けて .mov に書く担当。直列キューで動き、失敗は握って状態に残す(落とさない)。
@@ -427,12 +624,29 @@ final class RecordingFileWriter {
     private let writer: AVAssetWriter
     private let videoInput: AVAssetWriterInput
     private let audioInput: AVAssetWriterInput?
+    /// マイク用の別入力。システム音声とは別トラックにする(編集時に個別調整できるようにするため。
+    /// ミックスすると PCM デコード+加算が必要で書き出し経路が不安定になる。仕様11 §4 の
+    /// 「ミックスして1本」は Windows 側の方式で、Mac は台帳に理由を明記して別トラックを選ぶ)。
+    private let micInput: AVAssetWriterInput?
+    private let cameraOverlay: ScreenRecordingCameraOverlay
+    private let cameraProvider: () -> CVPixelBuffer?
+    private let ciContext = CIContext(options: [.useSoftwareRenderer: false])
+    /// 一時停止の PTS 詰め計算(映像・システム音声・マイクで共有する単一の時計)。
+    private var pauseClock = ScreenRecordingPauseClock()
+    private var lastPTS: CMTime?
+    /// 最後に受けたサンプルの終了時刻(PTS+尺)。一時停止の開始点はここ(最後のフレームの直後)。
+    private var lastEndSeconds: Double = 0
     private var started = false
     private var failed: Error?
     /// 最後に書いた映像サンプルの時刻。静止画面では映像が止まり音声だけが続くため、終了時刻をここに揃える。
     private var lastVideoPTS: CMTime?
 
-    init(outputURL: URL, width: Int, height: Int, includeAudio: Bool) throws {
+    init(outputURL: URL, width: Int, height: Int, includeAudio: Bool,
+         includeMicrophone: Bool = false,
+         cameraOverlay: ScreenRecordingCameraOverlay = .none,
+         cameraProvider: @escaping () -> CVPixelBuffer? = { nil }) throws {
+        self.cameraOverlay = cameraOverlay
+        self.cameraProvider = cameraProvider
         writer = try AVAssetWriter(outputURL: outputURL, fileType: .mov)
         videoInput = AVAssetWriterInput(mediaType: .video, outputSettings: [
             AVVideoCodecKey: AVVideoCodecType.h264,
@@ -452,8 +666,92 @@ final class RecordingFileWriter {
         } else {
             audioInput = nil
         }
+        if includeMicrophone {
+            let m = AVAssetWriterInput(mediaType: .audio, outputSettings: [
+                AVFormatIDKey: kAudioFormatMPEG4AAC,
+                AVSampleRateKey: 48000,
+                AVNumberOfChannelsKey: 1,
+                AVEncoderBitRateKey: 128_000,
+            ])
+            m.expectsMediaDataInRealTime = true
+            micInput = m
+        } else {
+            micInput = nil
+        }
         if writer.canAdd(videoInput) { writer.add(videoInput) }
         if let audioInput, writer.canAdd(audioInput) { writer.add(audioInput) }
+        if let micInput, writer.canAdd(micInput) { writer.add(micInput) }
+    }
+
+    // MARK: 一時停止
+
+    func pause() {
+        queue.async { [self] in _ = pauseClock.pause(at: lastEndSeconds) }
+    }
+
+    func resume() {
+        queue.async { [self] in _ = pauseClock.resume() }
+    }
+
+    /// 元 PTS を一時停止分だけ詰めたコピーを返す。一時停止中のサンプルは nil(破棄)。
+    private func adjustedBuffer(_ buffer: CMSampleBuffer) -> CMSampleBuffer? {
+        let pts = buffer.presentationTimeStamp
+        guard pts.isValid, pts.seconds.isFinite else { return buffer }
+        if let lastPTS, pts > lastPTS { self.lastPTS = pts } else if lastPTS == nil { lastPTS = pts }
+        let end = pts.seconds + max(0, buffer.duration.seconds)
+        if end.isFinite, end > lastEndSeconds { lastEndSeconds = end }
+        guard let adj = pauseClock.adjustedTime(for: pts.seconds) else { return nil }
+        if adj == pts.seconds { return buffer }
+        var timing = CMSampleTimingInfo(duration: buffer.duration,
+                                        presentationTimeStamp: CMTime(seconds: adj, preferredTimescale: pts.timescale),
+                                        decodeTimeStamp: .invalid)
+        var copy: CMSampleBuffer?
+        let status = CMSampleBufferCreateCopyWithNewTiming(allocator: nil, sampleBuffer: buffer,
+                                                           sampleTimingEntryCount: 1, sampleTimingArray: &timing,
+                                                           sampleBufferOut: &copy)
+        return status == noErr ? copy : buffer
+    }
+
+    /// カメラ小窓を画面フレームへ合成したサンプルを返す。失敗時は元のサンプルをそのまま返す(録画を止めない)。
+    private func compositedWithCamera(_ buffer: CMSampleBuffer) -> CMSampleBuffer {
+        guard cameraOverlay.isEnabled, let screenPB = CMSampleBufferGetImageBuffer(buffer),
+              let cameraPB = cameraProvider() else { return buffer }
+        let screenW = CVPixelBufferGetWidth(screenPB), screenH = CVPixelBufferGetHeight(screenPB)
+        let camW = CVPixelBufferGetWidth(cameraPB), camH = CVPixelBufferGetHeight(cameraPB)
+        guard screenW > 0, screenH > 0, camW > 0, camH > 0 else { return buffer }
+        let base = CIImage(cvPixelBuffer: screenPB)
+        var cam = CIImage(cvPixelBuffer: cameraPB)
+        let targetW = Double(screenW) / 5.0
+        let scale = targetW / Double(camW)
+        let targetH = Double(camH) * scale
+        cam = cam.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+        let margin = max(8.0, Double(screenW) * 0.02)
+        let x: Double, y: Double   // CIImage は左下原点
+        switch cameraOverlay {
+        case .bottomRight: x = Double(screenW) - targetW - margin; y = margin
+        case .bottomLeft: x = margin; y = margin
+        case .topRight: x = Double(screenW) - targetW - margin; y = Double(screenH) - targetH - margin
+        case .topLeft: x = margin; y = Double(screenH) - targetH - margin
+        case .none: return buffer
+        }
+        cam = cam.transformed(by: CGAffineTransform(translationX: x, y: y))
+        let composed = cam.composited(over: base)
+        var outPB: CVPixelBuffer?
+        let attrs: [String: Any] = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+                                    kCVPixelBufferWidthKey as String: screenW,
+                                    kCVPixelBufferHeightKey as String: screenH,
+                                    kCVPixelBufferIOSurfacePropertiesKey as String: [:] as [String: Any]]
+        guard CVPixelBufferCreate(nil, screenW, screenH, kCVPixelFormatType_32BGRA, attrs as CFDictionary, &outPB) == kCVReturnSuccess,
+              let outPB else { return buffer }
+        ciContext.render(composed, to: outPB)
+        var formatDesc: CMVideoFormatDescription?
+        guard CMVideoFormatDescriptionCreateForImageBuffer(allocator: nil, imageBuffer: outPB, formatDescriptionOut: &formatDesc) == noErr,
+              let formatDesc else { return buffer }
+        var timing = CMSampleTimingInfo(duration: buffer.duration, presentationTimeStamp: buffer.presentationTimeStamp, decodeTimeStamp: .invalid)
+        var out: CMSampleBuffer?
+        guard CMSampleBufferCreateForImageBuffer(allocator: nil, imageBuffer: outPB, dataReady: true, makeDataReadyCallback: nil, refcon: nil, formatDescription: formatDesc, sampleTiming: &timing, sampleBufferOut: &out) == noErr,
+              let out else { return buffer }
+        return out
     }
 
     private func beginIfNeeded(at pts: CMTime) {
@@ -469,10 +767,12 @@ final class RecordingFileWriter {
     func appendVideo(_ buffer: CMSampleBuffer) {
         queue.async { [self] in
             guard failed == nil else { return }
-            beginIfNeeded(at: buffer.presentationTimeStamp)
+            guard let adjusted = adjustedBuffer(buffer) else { return }   // 一時停止中は破棄
+            beginIfNeeded(at: adjusted.presentationTimeStamp)
             guard started, writer.status == .writing, videoInput.isReadyForMoreMediaData else { return }
-            if videoInput.append(buffer) {
-                lastVideoPTS = buffer.presentationTimeStamp
+            let toWrite = compositedWithCamera(adjusted)
+            if videoInput.append(toWrite) {
+                lastVideoPTS = adjusted.presentationTimeStamp
             } else if let e = writer.error {
                 failed = e
             }
@@ -483,7 +783,17 @@ final class RecordingFileWriter {
         queue.async { [self] in
             guard failed == nil, started, writer.status == .writing,
                   let audioInput, audioInput.isReadyForMoreMediaData else { return }
-            if !audioInput.append(buffer), let e = writer.error { failed = e }
+            guard let adjusted = adjustedBuffer(buffer) else { return }
+            if !audioInput.append(adjusted), let e = writer.error { failed = e }
+        }
+    }
+
+    func appendMicrophone(_ buffer: CMSampleBuffer) {
+        queue.async { [self] in
+            guard failed == nil, started, writer.status == .writing,
+                  let micInput, micInput.isReadyForMoreMediaData else { return }
+            guard let adjusted = adjustedBuffer(buffer) else { return }
+            if !micInput.append(adjusted), let e = writer.error { failed = e }
         }
     }
 
@@ -495,6 +805,7 @@ final class RecordingFileWriter {
                 if let lastVideoPTS { writer.endSession(atSourceTime: lastVideoPTS) }
                 videoInput.markAsFinished()
                 audioInput?.markAsFinished()
+                micInput?.markAsFinished()
                 writer.finishWriting { c.resume() }
             }
         }
