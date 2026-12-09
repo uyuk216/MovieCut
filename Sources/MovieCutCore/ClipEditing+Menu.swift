@@ -153,14 +153,17 @@ extension ClipEditing {
     // MARK: レイヤー移動
 
     /// 隣のレイヤーへ移す(`delta` = −1 は画面で一つ上の行 = 配列の一つ前)。時刻は変えず、レイヤーは増やさない。端なら nil。
-    /// 行き先の末尾に足す(ドラッグ移動と同じ)。
+    /// 行き先の末尾に足す。行き先がロックされている・置けない(重なる。クロスフェード形は除く)ときは移さない(nil)。
     public static func moveToAdjacentLayer(in project: Project, clipId: String, delta: Int) -> Project? {
         guard let loc = locate(clipId, in: project) else { return nil }
         let to = loc.track + delta
         guard delta != 0, project.tracks.indices.contains(to) else { return nil }
+        let c = project.tracks[loc.track].clips[loc.index]
+        guard !project.tracks[to].isLocked,
+              ClipEditing.canPlaceOnTrack(start: c.start, duration: c.duration, blockers: project.tracks[to].clips) else { return nil }
         var p = project
-        let c = p.tracks[loc.track].clips.remove(at: loc.index)
-        p.tracks[to].clips.append(c)
+        let cc = p.tracks[loc.track].clips.remove(at: loc.index)
+        p.tracks[to].clips.append(cc)
         return p
     }
 

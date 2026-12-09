@@ -216,7 +216,8 @@ final class TimelineEditingTests: XCTestCase {
     // MARK: 自動スクロール
 
     func testAutoScrollFlagAndStepWhileDragging() {
-        model.project.tracks[0].clips[1].duration = 20     // 内容を長くして、スクロールできるようにする
+        model.project.tracks[0].clips[1].start = 30        // b を先のほうへずらして長くする(a の通り道に置くと、
+        model.project.tracks[0].clips[1].duration = 20     // 2026-12-09 の重なり修正で a が b の手前で止まってしまう)
         canvas.syncFromModel()
         let a = NSPoint(x: x(3), y: y(row: 0))
         down(a)

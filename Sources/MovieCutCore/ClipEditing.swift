@@ -73,6 +73,52 @@ public enum ClipEditing {
 
     /// 本体のドラッグ: 頭と終わりの両方を吸着させる(startDrag と同じ: 頭を吸着 → 終わりを吸着したら終わりに合わせて戻す)。
     /// `targetTrackIndex` が別のレイヤーなら、そこへ移す(元のレイヤーから外して、行き先の末尾に足す)。nil / 範囲外 / 同じなら動かさない。
+    // MARK: 同じレイヤーでの重なりの規則(移動)
+
+    /// クロスフェードとして重なってよい上限(秒): 相手の長さの半分と 5 秒(Transition の上限)の小さい方。
+    /// 同じレイヤーの重なりは、この形(後ろのクリップの頭が前のクリップの尻に重なる組み合わせ)だけを許す。
+    /// 配置・貼り付け・末尾への追加は以前からこの規則で、ドラッグ移動も 2026-12-09 の修正で合わせた
+    /// (それまでは移動だけが無制限に重ねられた。ユーザーの実機報告「レイヤーの真上に置ける」)。
+    static func crossfadeOverlapCap(_ duration: Double) -> Double { min(duration / 2, Transition.maxDuration) }
+
+    /// 長さ `dur` のクリップの開始位置として、相手 `b` に対して置けない区間 [lo, hi]。
+    /// 重なる開始位置の範囲から、両端の「クロスフェード形」の部分を除いた真ん中が置けない。
+    static func forbiddenStartRange(blocker b: Clip, duration dur: Double) -> (lo: Double, hi: Double) {
+        let xs = b.start, xe = b.start + b.duration
+        let lo = min(xs + crossfadeOverlapCap(b.duration) - dur, xe - dur, xs)
+        let hi = max(xe - crossfadeOverlapCap(dur), xe - dur, xs)
+        return (lo, hi)
+    }
+
+    /// 開始位置 `s`・長さ `dur` が、同じレイヤーの相手全員に対して置けるか(重ならないか、クロスフェード形か)。
+    static func canPlaceOnTrack(start s: Double, duration dur: Double, blockers: [Clip]) -> Bool {
+        blockers.allSatisfy { b in
+            if s + dur <= b.start + timeEpsilon || s >= b.start + b.duration - timeEpsilon { return true }
+            let f = forbiddenStartRange(blocker: b, duration: dur)
+            return s <= f.lo + timeEpsilon || s >= f.hi - timeEpsilon
+        }
+    }
+
+    /// `from` から `to` へ動かすとき、置けない区間に入らない一番近い開始位置。
+    /// 置けない区間では、動いてきた側の端(クロスフェード形の限界)で止まる。元の位置より向こうへは行かない。
+    static func projectedStart(from: Double, to: Double, duration dur: Double, blockers: [Clip]) -> Double {
+        var s = to
+        for _ in 0...blockers.count {
+            var pulled = false
+            for b in blockers {
+                if s + dur <= b.start + timeEpsilon || s >= b.start + b.duration - timeEpsilon { continue }
+                let f = forbiddenStartRange(blocker: b, duration: dur)
+                if s > f.lo + timeEpsilon && s < f.hi - timeEpsilon {
+                    s = to >= from ? f.lo : f.hi
+                    pulled = true
+                }
+            }
+            if !pulled { break }
+        }
+        if to >= from { s = min(max(s, from), to) } else { s = max(min(s, from), to) }
+        return max(0, s)
+    }
+
     public static func move(in project: Project, clipId: String, deltaT: Double, targetTrackIndex: Int?, playhead: Double, pps: Double, snapEnabled: Bool) -> Result {
         guard let loc = locate(clipId, in: project) else { return Result(project: project, guides: []) }
         var p = project
@@ -86,13 +132,28 @@ public enum ClipEditing {
         let ep = snap(ns + dur)
         if let ep, ep != ns + dur { ns = ep - dur }
         ns = max(0, ns)
+
+        // 行き先のレイヤー: 置けない(重なる)ときは元のレイヤーのまま時刻だけ動く(複数移動と同じ)。
+        // ただし行き先がロックされているときは重なりでもそのまま移す: ロック宛の編集は呼び出し側の
+        // ガード(LayerEditing.violatesLock)がドラッグごと却下する作法で、ここで弾いて時刻だけ動かすと
+        // ガードをすり抜けてしまう(複数移動は Core 側で弾く従来どおり)。
+        var dest = loc.track
+        if let to = targetTrackIndex, to != loc.track, p.tracks.indices.contains(to),
+           p.tracks[to].isLocked || canPlaceOnTrack(start: ns, duration: dur, blockers: p.tracks[to].clips) {
+            dest = to
+        }
+        if dest == loc.track {
+            // 同じレイヤー内では、置けない区間に入らない所まで
+            ns = projectedStart(from: clip.start, to: ns, duration: dur,
+                                blockers: p.tracks[loc.track].clips.filter { $0.id != clipId })
+        }
         clip.start = ns
         let end = ns + dur
         let guides = [sp, ep].compactMap { $0 }.filter { abs($0 - ns) < 1e-9 || abs($0 - end) < 1e-9 }
 
-        if let to = targetTrackIndex, to != loc.track, p.tracks.indices.contains(to) {
+        if dest != loc.track {
             p.tracks[loc.track].clips.remove(at: loc.index)
-            p.tracks[to].clips.append(clip)
+            p.tracks[dest].clips.append(clip)
         } else {
             p.tracks[loc.track].clips[loc.index] = clip
         }

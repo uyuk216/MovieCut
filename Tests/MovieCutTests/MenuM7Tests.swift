@@ -295,12 +295,17 @@ final class MenuM7Tests: XCTestCase {
         AppMenu.perform(.moveLayerUp, model: m)
         XCTAssertEqual(ClipEditing.locate("b", in: m.project)?.track, 0, "一番上の行では動かない")
         XCTAssertFalse(um.canUndo)
+        // b([4,6)) を下へ移すと d([5,6)) が b の中にすっぽり重なるため移せない(2026-12-09 の重なり修正)
         AppMenu.perform(.moveLayerDown, model: m)
-        XCTAssertEqual(ClipEditing.locate("b", in: m.project)?.track, 1)
-        XCTAssertEqual(m.selectedClip?.start, 4)
+        XCTAssertEqual(ClipEditing.locate("b", in: m.project)?.track, 0, "行き先で重なるときは移らない")
+        XCTAssertFalse(um.canUndo)
+        m.selectedClipId = "a"
+        AppMenu.perform(.moveLayerDown, model: m)
+        XCTAssertEqual(ClipEditing.locate("a", in: m.project)?.track, 1)
+        XCTAssertEqual(m.selectedClip?.start, 2)
         XCTAssertEqual(m.project.tracks.count, 5, "レイヤーは増えない")
         AppMenu.perform(.moveLayerUp, model: m)
-        XCTAssertEqual(ClipEditing.locate("b", in: m.project)?.track, 0)
+        XCTAssertEqual(ClipEditing.locate("a", in: m.project)?.track, 0)
         for _ in 0..<2 { um.undo() }
         XCTAssertFalse(um.canUndo)
         m.selectedClipId = "c"

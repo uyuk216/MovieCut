@@ -121,7 +121,7 @@ final class TimelineA6Tests: XCTestCase {
             for (ti, tr) in r.project.tracks.enumerated() { if let c = tr.clips.first(where: { $0.id == id }) { return (c, ti) } }
             fatalError()
         }
-        XCTAssertEqual(find("b").0.start, 3.5, accuracy: 1e-9); XCTAssertEqual(find("b").1, 1)
+        XCTAssertEqual(find("b").0.start, 3.5, accuracy: 1e-9); XCTAssertEqual(find("b").1, 0)   // 行き先(tracks[1])で e と重なるためレイヤーは元のまま(2026-12-09 の重なり修正で変更)
         XCTAssertEqual(find("d").0.start, 2.5, accuracy: 1e-9); XCTAssertEqual(find("d").1, 2)   // 1 段下へ
         XCTAssertEqual(find("d").0.start - find("b").0.start, -1, accuracy: 1e-9, "相対位置は保たれる")
         XCTAssertEqual(find("a").0.start, 0)             // 選択外は動かない
@@ -146,7 +146,7 @@ final class TimelineA6Tests: XCTestCase {
         p.tracks[2].locked = true            // f はロック
         let r = ClipEditing.moveMany(in: p, clipIds: ["a", "f"], primaryId: "a", deltaT: 1, targetTrackIndex: 1, playhead: 0, pps: 40, snapEnabled: false)
         XCTAssertEqual(r.project.allClips.first { $0.id == "f" }!.start, 0, "ロックされたレイヤーのクリップは動かない")
-        XCTAssertEqual(ClipEditing.locate("a", in: r.project)!.track, 1)
+        XCTAssertEqual(ClipEditing.locate("a", in: r.project)!.track, 0)   // 行き先(tracks[1])で d と重なるためレイヤーは元のまま(2026-12-09 の重なり修正で変更)
         // 行き先がロック: 時刻だけ動いて、レイヤーは元のまま
         var q = sample(); q.tracks[1].locked = true
         let r2 = ClipEditing.moveMany(in: q, clipIds: ["a", "b"], primaryId: "a", deltaT: 1, targetTrackIndex: 1, playhead: 0, pps: 40, snapEnabled: false)

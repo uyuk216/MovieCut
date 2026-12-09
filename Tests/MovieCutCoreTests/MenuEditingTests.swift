@@ -215,13 +215,20 @@ final class MenuEditingTests: XCTestCase {
     // MARK: レイヤー移動
 
     func testMoveToAdjacentLayerKeepsTimeAndCreatesNoLayer() throws {
+        // c は行き先(tracks[1])で重ならない。b は行き先の d をすっぽり覆うため移せない(下のテストで確認)
         let p = sample()
-        let down = try XCTUnwrap(ClipEditing.moveToAdjacentLayer(in: p, clipId: "b", delta: 1))
-        XCTAssertEqual(ClipEditing.locate("b", in: down)?.track, 1)
-        XCTAssertEqual(find(down, "b"), find(p, "b"), "時刻も中身も同じ")
+        let down = try XCTUnwrap(ClipEditing.moveToAdjacentLayer(in: p, clipId: "c", delta: 1))
+        XCTAssertEqual(ClipEditing.locate("c", in: down)?.track, 1)
+        XCTAssertEqual(find(down, "c"), find(p, "c"), "時刻も中身も同じ")
         XCTAssertEqual(down.tracks.count, 3)
-        let up = try XCTUnwrap(ClipEditing.moveToAdjacentLayer(in: down, clipId: "b", delta: -1))
-        XCTAssertEqual(ClipEditing.locate("b", in: up)?.track, 0)
+        let up = try XCTUnwrap(ClipEditing.moveToAdjacentLayer(in: down, clipId: "c", delta: -1))
+        XCTAssertEqual(ClipEditing.locate("c", in: up)?.track, 0)
+    }
+
+    /// 2026-12-09 の重なり修正: 行き先で重なる(クロスフェード形を除く)ときは隣のレイヤーへ移さない。
+    func testMoveToAdjacentLayerRefusesOverlap() {
+        let p = sample()   // b は tracks[0] の [4,6)、行き先の d は [5,6) で b にすっぽり覆われる
+        XCTAssertNil(ClipEditing.moveToAdjacentLayer(in: p, clipId: "b", delta: 1))
     }
 
     func testMoveToAdjacentLayerStopsAtTheEnds() {

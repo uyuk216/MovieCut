@@ -1,7 +1,7 @@
 import Foundation
 
 /// 選んだクリップを 1 コマ単位で動かす(クリップ ▸ 1 コマ前へ / 後ろへ)。画面にも依存しない純粋な計算。
-/// 移動は `ClipEditing.moveMany` と同じ規則: ロックされたレイヤーのクリップは動かさず、頭は 0 で止まり、重なりは禁止しない。
+/// 移動は `ClipEditing.moveMany` と同じ規則: ロックされたレイヤーのクリップは動かさず、頭は 0 で止まり、同じレイヤーでの重なりはクロスフェード形を除いて作らない。
 public enum ClipNudge {
     /// 1 コマの長さ(秒)。fps が不正なら 60 とみなす。
     public static func frameSeconds(fps: Double) -> Double { fps.isFinite && fps > 0 ? 1 / fps : 1.0 / 60 }

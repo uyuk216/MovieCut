@@ -126,7 +126,8 @@ extension ClipEditing {
     /// 複数クリップのドラッグ移動。主のクリップを `move` と同じ規則(吸着つき)で動かし、その結果の動き量(秒・レイヤー数)を
     /// 全員に同じだけ当てる(相対位置は保たれる)。頭が 0 未満になるクリップがあれば、全体の動きをそこで止める。
     /// レイヤーは端で止まる。行き先がロックされたレイヤーのクリップは、元のレイヤーのまま時刻だけ動く。
-    /// ロックされたレイヤーのクリップは動かさない。重なり(同じレイヤーの時間の重なり)は禁止しない = 単独のドラッグと同じ(後ろの配列順が手前に描かれる)。
+    /// ロックされたレイヤーのクリップは動かさない。同じレイヤーでの重なりは単独のドラッグと同じ規則
+    /// (クロスフェード形を除いて作らない。行き先で重なるときはレイヤーを変えず、時刻も置ける所までで止める)。
     public static func moveMany(in project: Project, clipIds: Set<String>, primaryId: String, deltaT: Double, targetTrackIndex: Int?,
                                 playhead: Double, pps: Double, snapEnabled: Bool) -> Result {
         let ids = LayerEditing.editableIds(clipIds, in: project)
@@ -154,10 +155,18 @@ extension ClipEditing {
             p.tracks[ti].clips.removeAll { ids.contains($0.id) }
         }
         for var m in moving {
-            m.clip.start = max(0, m.clip.start + dt)
+            let desired = max(0, m.clip.start + dt)
             var to = m.track
             let want = min(max(0, m.track + dTrack), p.tracks.count - 1)
-            if want != m.track, !p.tracks[want].isLocked { to = want }
+            // 行き先のレイヤーで置けない(重なる)とき・ロックされているときはレイヤーを変えない
+            if want != m.track, !p.tracks[want].isLocked,
+               canPlaceOnTrack(start: desired, duration: m.clip.duration, blockers: p.tracks[want].clips) {
+                to = want
+            }
+            // 同じレイヤーでは、置けない区間に入らない所までで止める(先に置いた仲間も相手に含む)
+            m.clip.start = to == m.track
+                ? projectedStart(from: m.clip.start, to: desired, duration: m.clip.duration, blockers: p.tracks[to].clips)
+                : desired
             p.tracks[to].clips.append(m.clip)
         }
         let guides = dt == 0 ? [] : single.guides
