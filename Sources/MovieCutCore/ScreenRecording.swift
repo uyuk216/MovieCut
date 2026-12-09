@@ -9,14 +9,16 @@ import CoreGraphics
 
 /// 収録対象の種類。
 public enum ScreenCaptureSourceKind: String, Equatable, Sendable, CaseIterable {
-    case display   // 画面全体
-    case window    // ウィンドウ 1 つ
-    case region    // 画面の一部の矩形
+    case display       // 画面全体
+    case window        // ウィンドウ 1 つ
+    case applications  // アプリ(複数選択可。選んだアプリだけを撮る)
+    case region        // 画面の一部の矩形
 
     public var title: String {
         switch self {
         case .display: return "画面全体"
         case .window: return "ウィンドウ"
+        case .applications: return "アプリ"
         case .region: return "範囲(矩形)"
         }
     }
@@ -56,6 +58,119 @@ public struct ScreenRecordingRegion: Equatable, Sendable {
     public var cgRect: CGRect { CGRect(x: x, y: y, width: width, height: height) }
 }
 
+/// 起動中アプリの情報(アプリ対象の選択肢)。bundle ID が同一性で、名前は表示用。
+public struct ScreenCaptureApplication: Equatable, Sendable {
+    public var bundleID: String
+    public var name: String
+
+    public init(bundleID: String, name: String) {
+        self.bundleID = bundleID; self.name = name
+    }
+}
+
+/// アプリ対象の選択(bundle ID の集合)。重複・空白を取り除いた正規形で保持する。
+/// 保存・復元は `storedValue`([String])との往復で行う(UserDefaults へそのまま書ける形)。
+public struct ScreenRecordingApplicationSelection: Equatable, Sendable {
+    /// 選択中の bundle ID(正規形: 空白除去・空要素なし・重複なし。順序は最初に現れた順)。
+    public private(set) var bundleIDs: [String]
+
+    public init(_ bundleIDs: [String] = []) {
+        self.bundleIDs = Self.canonical(bundleIDs)
+    }
+
+    /// 保存された値([String])から復元する。
+    public init(storedValue: [String]) {
+        self.init(storedValue)
+    }
+
+    /// 保存用の値。そのまま UserDefaults の配列として書ける。
+    public var storedValue: [String] { bundleIDs }
+
+    /// 空白を除き、空要素と重複を取り除く。
+    public static func canonical(_ ids: [String]) -> [String] {
+        var seen = Set<String>()
+        var out: [String] = []
+        for raw in ids {
+            let id = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !id.isEmpty, seen.insert(id).inserted else { continue }
+            out.append(id)
+        }
+        return out
+    }
+
+    public var isEmpty: Bool { bundleIDs.isEmpty }
+    public var count: Int { bundleIDs.count }
+    public func contains(_ bundleID: String) -> Bool { bundleIDs.contains(bundleID) }
+
+    public mutating func select(_ bundleID: String) {
+        let id = bundleID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !id.isEmpty, !bundleIDs.contains(id) else { return }
+        bundleIDs.append(id)
+    }
+
+    public mutating func deselect(_ bundleID: String) {
+        bundleIDs.removeAll { $0 == bundleID }
+    }
+
+    /// 切り替える。切り替え後の選択状態を返す。
+    @discardableResult
+    public mutating func toggle(_ bundleID: String) -> Bool {
+        if contains(bundleID) { deselect(bundleID); return false }
+        select(bundleID); return contains(bundleID)
+    }
+
+    /// 起動中のアプリに含まれない選択(=すでに終了したアプリ)を外した選択を返す。
+    public func pruned(toRunningBundleIDs running: some Collection<String>) -> ScreenRecordingApplicationSelection {
+        let runningSet = Set(running)
+        return ScreenRecordingApplicationSelection(bundleIDs.filter { runningSet.contains($0) })
+    }
+
+    /// 選択のうち、起動中一覧に無いもの(=終了したアプリ)の bundle ID。選択順で返す。
+    public func missing(fromRunningBundleIDs running: some Collection<String>) -> [String] {
+        let runningSet = Set(running)
+        return bundleIDs.filter { !runningSet.contains($0) }
+    }
+}
+
+/// アプリ対象の録画中に、選択したアプリの終了を追跡する純粋ロジック。
+/// アプリ側は NSWorkspace の終了通知を受けたら `noteTermination(of:)` を呼び、戻り値で
+/// 「表示だけ出す(残りで続ける)」か「全て終了したので自動停止する」かを決める。
+public enum ScreenRecordingApplicationTermination: Equatable, Sendable {
+    /// 対象外のアプリ、または二重の終了通知。
+    case notTracked
+    /// 対象アプリが1つ終了したが、残りのアプリで録画を続けられる。
+    case continues(terminatedBundleID: String)
+    /// 選択したアプリが全て終了した。録画は自動停止して確定する。
+    case allTerminated(terminatedBundleID: String)
+}
+
+public struct ScreenRecordingApplicationTracker: Equatable, Sendable {
+    /// 録画開始時に選択されていた bundle ID。
+    public private(set) var selectedBundleIDs: [String]
+    /// 終了が確認できた bundle ID(通知順)。
+    public private(set) var terminatedBundleIDs: [String] = []
+
+    public init(selection: ScreenRecordingApplicationSelection) {
+        self.selectedBundleIDs = selection.bundleIDs
+    }
+
+    /// まだ終了していない選択アプリ。
+    public var remainingBundleIDs: [String] {
+        let terminated = Set(terminatedBundleIDs)
+        return selectedBundleIDs.filter { !terminated.contains($0) }
+    }
+
+    /// 選択が空でなく、全て終了したか。
+    public var allTerminated: Bool { !selectedBundleIDs.isEmpty && remainingBundleIDs.isEmpty }
+
+    @discardableResult
+    public mutating func noteTermination(of bundleID: String) -> ScreenRecordingApplicationTermination {
+        guard selectedBundleIDs.contains(bundleID), !terminatedBundleIDs.contains(bundleID) else { return .notTracked }
+        terminatedBundleIDs.append(bundleID)
+        return allTerminated ? .allTerminated(terminatedBundleID: bundleID) : .continues(terminatedBundleID: bundleID)
+    }
+}
+
 /// 収録対象(ディスプレイ / ウィンドウ / 矩形)。ID は ScreenCaptureKit の一覧と突き合わせるためのもの。
 public struct ScreenCaptureTarget: Equatable, Sendable {
     public var kind: ScreenCaptureSourceKind
@@ -70,18 +185,29 @@ public struct ScreenCaptureTarget: Equatable, Sendable {
     public var displayHeight: Double
     /// region のときの範囲(ディスプレイ座標)。
     public var region: ScreenRecordingRegion?
+    /// applications のときだけ使う、対象アプリの bundle ID(正規形で保持)。
+    public var applicationBundleIDs: [String]
 
     public init(kind: ScreenCaptureSourceKind, displayID: UInt32, windowID: UInt32 = 0, title: String,
-                displayWidth: Double = 0, displayHeight: Double = 0, region: ScreenRecordingRegion? = nil) {
+                displayWidth: Double = 0, displayHeight: Double = 0, region: ScreenRecordingRegion? = nil,
+                applicationBundleIDs: [String] = []) {
         self.kind = kind; self.displayID = displayID; self.windowID = windowID; self.title = title
         self.displayWidth = displayWidth; self.displayHeight = displayHeight; self.region = region
+        self.applicationBundleIDs = ScreenRecordingApplicationSelection.canonical(applicationBundleIDs)
+    }
+
+    /// applications のときの選択(読み書きとも正規形を通す)。
+    public var applicationSelection: ScreenRecordingApplicationSelection {
+        get { ScreenRecordingApplicationSelection(applicationBundleIDs) }
+        set { applicationBundleIDs = newValue.bundleIDs }
     }
 
     /// 出力映像の大きさ(ピクセル数の目安。偶数に丸める)。決まらなければ nil。
     public var outputPixelSize: (width: Int, height: Int)? {
         let w: Double, h: Double
         switch kind {
-        case .display:
+        case .display, .applications:
+            // アプリ対象はディスプレイを土台にしたフィルタなので、大きさの目安はディスプレイ全体
             w = displayWidth; h = displayHeight
         case .window:
             return nil   // ウィンドウの大きさはエンジンが実物から決める
@@ -181,6 +307,12 @@ public struct ScreenRecordingSettings: Equatable, Sendable {
             guard target.displayWidth >= 2, target.displayHeight >= 2 else { return .invalidSettings("ディスプレイの大きさが分かりませんでした") }
         case .window:
             guard target.windowID != 0 else { return .noTargetAvailable }
+        case .applications:
+            guard target.displayID != 0 else { return .noTargetAvailable }
+            guard !target.applicationBundleIDs.isEmpty else {
+                return .invalidSettings("アプリを1つ以上選んでください")
+            }
+            guard target.displayWidth >= 2, target.displayHeight >= 2 else { return .invalidSettings("ディスプレイの大きさが分かりませんでした") }
         case .region:
             guard target.displayID != 0 else { return .noTargetAvailable }
             guard let r = target.region, r.isValidSize else {

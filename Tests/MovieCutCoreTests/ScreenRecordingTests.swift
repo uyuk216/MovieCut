@@ -217,4 +217,97 @@ final class ScreenRecordingTests: XCTestCase {
         XCTAssertEqual(ScreenRecordingFileNaming.elapsedText(65), "1:05")
         XCTAssertEqual(ScreenRecordingFileNaming.elapsedText(3723), "1:02:03")
     }
+
+    // MARK: アプリ対象(複数アプリ選択)
+
+    func testApplicationKindTitle() {
+        XCTAssertEqual(ScreenCaptureSourceKind.applications.title, "アプリ")
+        XCTAssertTrue(ScreenCaptureSourceKind.allCases.contains(.applications))
+    }
+
+    func testApplicationSelectionCanonicalDedupesAndTrims() {
+        let sel = ScreenRecordingApplicationSelection([" com.example.a ", "com.example.b", "com.example.a", "", "  "])
+        XCTAssertEqual(sel.bundleIDs, ["com.example.a", "com.example.b"])
+        XCTAssertEqual(sel.count, 2)
+        XCTAssertFalse(sel.isEmpty)
+        XCTAssertTrue(ScreenRecordingApplicationSelection().isEmpty)
+    }
+
+    func testApplicationSelectionToggleSelectDeselect() {
+        var sel = ScreenRecordingApplicationSelection()
+        XCTAssertTrue(sel.toggle("com.example.a"))
+        XCTAssertTrue(sel.contains("com.example.a"))
+        XCTAssertFalse(sel.toggle("com.example.a"))
+        XCTAssertTrue(sel.isEmpty)
+        sel.select("com.example.b"); sel.select("com.example.b")
+        XCTAssertEqual(sel.bundleIDs, ["com.example.b"])   // 重複して増えない
+        sel.deselect("com.example.b")
+        XCTAssertTrue(sel.isEmpty)
+    }
+
+    func testApplicationSelectionStoredRoundTrip() {
+        let sel = ScreenRecordingApplicationSelection(["com.example.b", "com.example.a", "com.example.b"])
+        let restored = ScreenRecordingApplicationSelection(storedValue: sel.storedValue)
+        XCTAssertEqual(restored, sel)
+        XCTAssertEqual(restored.bundleIDs, ["com.example.b", "com.example.a"])
+    }
+
+    func testApplicationSelectionPrunesTerminatedApps() {
+        let sel = ScreenRecordingApplicationSelection(["com.example.a", "com.example.gone", "com.example.b"])
+        let running = ["com.example.a", "com.example.b", "com.example.other"]
+        XCTAssertEqual(sel.pruned(toRunningBundleIDs: running).bundleIDs, ["com.example.a", "com.example.b"])
+        XCTAssertEqual(sel.missing(fromRunningBundleIDs: running), ["com.example.gone"])
+        XCTAssertEqual(sel.pruned(toRunningBundleIDs: []).bundleIDs, [])
+    }
+
+    func testApplicationTargetNormalizesBundleIDs() {
+        var t = displayTarget(); t.kind = .applications
+        t.applicationBundleIDs = ["com.example.a", "com.example.a", " com.example.b "]
+        // Target の init で正規形になる(直接代入は素の配列なので init 経由で確認する)
+        let built = ScreenCaptureTarget(kind: .applications, displayID: 1, title: "d",
+                                        displayWidth: 1920, displayHeight: 1080,
+                                        applicationBundleIDs: ["com.example.a", "com.example.a", " com.example.b "])
+        XCTAssertEqual(built.applicationBundleIDs, ["com.example.a", "com.example.b"])
+        XCTAssertEqual(built.applicationSelection.bundleIDs, ["com.example.a", "com.example.b"])
+        XCTAssertEqual(t.kind, .applications)
+    }
+
+    func testValidateApplicationsRequiresSelection() {
+        var t = displayTarget(); t.kind = .applications
+        guard case .invalidSettings = ScreenRecordingSettings(target: t).validate() else {
+            return XCTFail("アプリ未選択は invalidSettings のはず")
+        }
+        t.applicationBundleIDs = ["com.example.a"]
+        XCTAssertNil(ScreenRecordingSettings(target: t).validate())
+        // ディスプレイが無ければ対象なし
+        var noDisplay = t; noDisplay.displayID = 0
+        XCTAssertEqual(ScreenRecordingSettings(target: noDisplay).validate(), .noTargetAvailable)
+    }
+
+    func testApplicationOutputPixelSizeUsesDisplay() {
+        let t = ScreenCaptureTarget(kind: .applications, displayID: 1, title: "d",
+                                    displayWidth: 1921, displayHeight: 1081,
+                                    applicationBundleIDs: ["com.example.a"])
+        XCTAssertEqual(t.outputPixelSize?.width, 1920)
+        XCTAssertEqual(t.outputPixelSize?.height, 1080)
+    }
+
+    func testApplicationTrackerContinuesThenAllTerminated() {
+        var tracker = ScreenRecordingApplicationTracker(
+            selection: ScreenRecordingApplicationSelection(["com.example.a", "com.example.b"]))
+        XCTAssertEqual(tracker.noteTermination(of: "com.example.other"), .notTracked)
+        XCTAssertEqual(tracker.noteTermination(of: "com.example.a"), .continues(terminatedBundleID: "com.example.a"))
+        XCTAssertEqual(tracker.remainingBundleIDs, ["com.example.b"])
+        XCTAssertFalse(tracker.allTerminated)
+        XCTAssertEqual(tracker.noteTermination(of: "com.example.a"), .notTracked)   // 二重通知は無視
+        XCTAssertEqual(tracker.noteTermination(of: "com.example.b"), .allTerminated(terminatedBundleID: "com.example.b"))
+        XCTAssertTrue(tracker.allTerminated)
+        XCTAssertEqual(tracker.remainingBundleIDs, [])
+    }
+
+    func testApplicationTrackerSingleApp() {
+        var tracker = ScreenRecordingApplicationTracker(
+            selection: ScreenRecordingApplicationSelection(["com.example.only"]))
+        XCTAssertEqual(tracker.noteTermination(of: "com.example.only"), .allTerminated(terminatedBundleID: "com.example.only"))
+    }
 }

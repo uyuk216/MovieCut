@@ -12,7 +12,15 @@ final class PlatformIntegrationAppTests: XCTestCase {
     final class FakeEngine: ScreenRecordingEngine {
         var targetsToReturn = ScreenRecordingTargets(
             displays: [ScreenCaptureTarget(kind: .display, displayID: 7, title: "ディスプレイ 7", displayWidth: 1920, displayHeight: 1080)],
-            windows: [ScreenCaptureTarget(kind: .window, displayID: 0, windowID: 9, title: "メモ帳")])
+            windows: [ScreenCaptureTarget(kind: .window, displayID: 0, windowID: 9, title: "メモ帳")],
+            applications: [ScreenCaptureApplication(bundleID: "com.example.a", name: "アプリA"),
+                           ScreenCaptureApplication(bundleID: "com.example.b", name: "アプリB")])
+        private(set) var terminationHandler: ((ScreenRecordingApplicationTerminationEvent) -> Void)?
+        func setApplicationTerminationHandler(_ handler: ((ScreenRecordingApplicationTerminationEvent) -> Void)?) {
+            terminationHandler = handler
+        }
+        /// 選択アプリの終了をエンジン側から通知したことにする。
+        func emitTermination(_ event: ScreenRecordingApplicationTerminationEvent) { terminationHandler?(event) }
         var startError: Error?
         var stopURL = URL(fileURLWithPath: "/tmp/画面収録テスト.mov")
         private(set) var startedSettings: ScreenRecordingSettings?
@@ -209,6 +217,76 @@ final class PlatformIntegrationAppTests: XCTestCase {
         XCTAssertEqual(engine.startedSettings?.includeMicrophone, true)
         XCTAssertEqual(engine.startedSettings?.resolutionScale, .half)
         XCTAssertEqual(engine.startedSettings?.cameraOverlay, .bottomRight)
+    }
+
+    @MainActor
+    func testApplicationSettingsBuiltFromSelection() async {
+        let engine = FakeEngine()
+        let c = makeController(engine: engine, granted: true)
+        await c.refreshTargets()
+        c.kind = .applications
+        c.setApplicationSelected("com.example.b", selected: true)
+        c.setApplicationSelected("com.example.a", selected: true)
+        c.setApplicationSelected("com.example.b", selected: false)
+        let settings = c.makeSettings()
+        XCTAssertEqual(settings?.target.kind, .applications)
+        XCTAssertEqual(settings?.target.applicationBundleIDs, ["com.example.a"])
+        XCTAssertEqual(settings?.target.displayID, 7)
+        XCTAssertNil(settings?.validate())
+    }
+
+    @MainActor
+    func testApplicationStartWithoutSelectionFails() async {
+        let engine = FakeEngine()
+        let c = makeController(engine: engine, granted: true)
+        await c.refreshTargets()
+        c.kind = .applications
+        c.applicationSelection = ScreenRecordingApplicationSelection()
+        await c.startRecording()
+        XCTAssertEqual(c.phase, .failed)
+        guard case .invalidSettings = c.error else { return XCTFail("未選択は invalidSettings のはず: \(String(describing: c.error))") }
+        XCTAssertEqual(engine.startCount, 0)   // 検証で弾くのでエンジンは呼ばない
+    }
+
+    @MainActor
+    func testRefreshTargetsPrunesTerminatedAppSelection() async {
+        let engine = FakeEngine()
+        let c = makeController(engine: engine, granted: true)
+        c.applicationSelection = ScreenRecordingApplicationSelection(["com.example.a", "com.example.gone"])
+        await c.refreshTargets()
+        XCTAssertEqual(c.applicationSelection.bundleIDs, ["com.example.a"])   // 終了済みは選択から外れる
+    }
+
+    @MainActor
+    func testApplicationTerminationContinuesThenAutoStops() async {
+        let engine = FakeEngine()
+        let c = makeController(engine: engine, granted: true)
+        await c.refreshTargets()
+        c.kind = .applications
+        c.applicationSelection = ScreenRecordingApplicationSelection(["com.example.a", "com.example.b"])
+        await c.startRecording()
+        XCTAssertEqual(c.phase, .recording)
+        XCTAssertEqual(engine.startedSettings?.target.applicationBundleIDs, ["com.example.a", "com.example.b"])
+        XCTAssertNotNil(engine.terminationHandler)
+
+        // 1つ終了: 表示だけ出して録画は続く
+        engine.emitTermination(ScreenRecordingApplicationTerminationEvent(
+            terminated: [ScreenCaptureApplication(bundleID: "com.example.a", name: "アプリA")], allTerminated: false))
+        for _ in 0..<50 where c.notices.isEmpty { await Task.yield() }
+        XCTAssertTrue(c.notices.contains("アプリAが終了しました"))
+        XCTAssertEqual(c.phase, .recording)
+        XCTAssertEqual(engine.stopCount, 0)
+
+        // 全部終了: 自動停止してファイルが確定する
+        engine.emitTermination(ScreenRecordingApplicationTerminationEvent(
+            terminated: [ScreenCaptureApplication(bundleID: "com.example.b", name: "アプリB")], allTerminated: true))
+        for _ in 0..<200 where c.phase == .recording || c.phase == .stopping {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertEqual(c.phase, .finished)
+        XCTAssertEqual(c.finishedURL, engine.stopURL)
+        XCTAssertEqual(engine.stopCount, 1)
+        XCTAssertTrue(c.notices.contains("アプリBが終了しました"))
     }
 
     @MainActor

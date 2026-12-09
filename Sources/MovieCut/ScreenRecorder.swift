@@ -21,6 +21,16 @@ enum ScreenCapturePermission {
 struct ScreenRecordingTargets: Equatable {
     var displays: [ScreenCaptureTarget] = []
     var windows: [ScreenCaptureTarget] = []
+    /// アプリ対象の選択肢(起動中アプリ。自分自身は含まない)。
+    var applications: [ScreenCaptureApplication] = []
+}
+
+/// アプリ対象の録画中に選択アプリが終了したことを、エンジンからコントローラへ伝える出来事。
+struct ScreenRecordingApplicationTerminationEvent: Equatable {
+    /// 今回終了したアプリ。
+    var terminated: [ScreenCaptureApplication]
+    /// 選択したアプリが全て終了したか(真ならコントローラは自動停止して確定する)。
+    var allTerminated: Bool
 }
 
 /// 実物のキャプチャを行う部分の境界。本番は `ScreenCaptureKitEngine`、テストは偽物に差し替える。
@@ -33,12 +43,15 @@ protocol ScreenRecordingEngine: AnyObject {
     func resume() async
     /// 録画は続けるが利用者に伝える注意(マイク/カメラが使えなかった等)。
     var recordingNotices: [String] { get }
+    /// アプリ対象のとき、選択アプリの終了を通知する受け口を設定する(nil で解除)。
+    func setApplicationTerminationHandler(_ handler: ((ScreenRecordingApplicationTerminationEvent) -> Void)?)
 }
 
 extension ScreenRecordingEngine {
     func pause() async {}
     func resume() async {}
     var recordingNotices: [String] { [] }
+    func setApplicationTerminationHandler(_ handler: ((ScreenRecordingApplicationTerminationEvent) -> Void)?) {}
 }
 
 // MARK: - コントローラ(画面と状態)
@@ -63,6 +76,8 @@ final class ScreenRecordingController: ObservableObject {
     @Published var regionY: Double = 0
     @Published var regionWidth: Double = 640
     @Published var regionHeight: Double = 360
+    /// アプリ対象で選択中のアプリ(bundle ID の集合。正規形は Core の選択モデルが保つ)。
+    @Published var applicationSelection = ScreenRecordingApplicationSelection()
     @Published var includeSystemAudio = true
     @Published var includeMicrophone = false
     @Published var resolutionScale: ScreenRecordingResolutionScale = .full
@@ -95,6 +110,9 @@ final class ScreenRecordingController: ObservableObject {
         if let raw = d.string(forKey: "screenRecording.resolutionScale"), let v = ScreenRecordingResolutionScale(rawValue: raw) { resolutionScale = v }
         if let raw = d.string(forKey: "screenRecording.cameraOverlay"), let v = ScreenRecordingCameraOverlay(rawValue: raw) { cameraOverlay = v }
         if d.object(forKey: "screenRecording.fps") != nil { fps = d.integer(forKey: "screenRecording.fps") }
+        if let stored = d.array(forKey: "screenRecording.applicationBundleIDs") as? [String] {
+            applicationSelection = ScreenRecordingApplicationSelection(storedValue: stored)
+        }
     }
 
     private func persistSettings() {
@@ -104,6 +122,12 @@ final class ScreenRecordingController: ObservableObject {
         d.set(resolutionScale.rawValue, forKey: "screenRecording.resolutionScale")
         d.set(cameraOverlay.rawValue, forKey: "screenRecording.cameraOverlay")
         d.set(fps, forKey: "screenRecording.fps")
+        d.set(applicationSelection.storedValue, forKey: "screenRecording.applicationBundleIDs")
+    }
+
+    /// アプリ対象のチェック切り替え(シートのトグル用)。
+    func setApplicationSelected(_ bundleID: String, selected: Bool) {
+        if selected { applicationSelection.select(bundleID) } else { applicationSelection.deselect(bundleID) }
     }
 
     static func defaultOutputDirectory() -> URL {
@@ -133,6 +157,10 @@ final class ScreenRecordingController: ObservableObject {
         do {
             targets = try await engine.loadTargets()
             error = nil
+            // 前回選んだアプリのうち、すでに終了しているものは選択から外す
+            if !applicationSelection.isEmpty {
+                applicationSelection = applicationSelection.pruned(toRunningBundleIDs: targets.applications.map(\.bundleID))
+            }
             if displayID == 0, let first = targets.displays.first { displayID = first.displayID }
             if windowID == 0, let first = targets.windows.first { windowID = first.windowID }
         } catch let e as ScreenRecordingError {
@@ -152,6 +180,11 @@ final class ScreenRecordingController: ObservableObject {
             target = targets.displays.first { $0.displayID == displayID }
         case .window:
             target = targets.windows.first { $0.windowID == windowID }
+        case .applications:
+            guard var base = targets.displays.first(where: { $0.displayID == displayID }) else { target = nil; break }
+            base.kind = .applications
+            base.applicationSelection = applicationSelection
+            target = base
         case .region:
             guard var base = targets.displays.first(where: { $0.displayID == displayID }) else { target = nil; break }
             base.kind = .region
@@ -195,6 +228,13 @@ final class ScreenRecordingController: ObservableObject {
                 FileManager.default.fileExists(atPath: $0.path)
             }
             persistSettings()
+            if settings.target.kind == .applications {
+                engine.setApplicationTerminationHandler { [weak self] event in
+                    Task { @MainActor [weak self] in await self?.handleApplicationTermination(event) }
+                }
+            } else {
+                engine.setApplicationTerminationHandler(nil)
+            }
             try await engine.start(settings: settings.clampedToDisplay, outputURL: url)
             notices = engine.recordingNotices
             if startCancelled {
@@ -236,8 +276,23 @@ final class ScreenRecordingController: ObservableObject {
         startTimer()
     }
 
+    /// 選択アプリの終了通知を受けたときの処理。残りがあれば表示だけ出して続け、
+    /// 全て終了したら自動停止してファイルを確定する(ウィンドウ対象でストリームが
+    /// 止まったら確定するのと同じ考え方を、アプリ対象では終了通知で実現する)。
+    func handleApplicationTermination(_ event: ScreenRecordingApplicationTerminationEvent) async {
+        guard machine.phase == .recording || machine.phase == .paused else { return }
+        for app in event.terminated {
+            notices.append("\(app.name)が終了しました")
+        }
+        if event.allTerminated {
+            notices.append("選択したアプリがすべて終了したため、収録を停止します")
+            await stopRecording()
+        }
+    }
+
     func stopRecording() async {
         guard machine.canStop else { return }
+        engine.setApplicationTerminationHandler(nil)
         machine.transition(to: .stopping)
         stopTimer()
         do {
@@ -256,6 +311,7 @@ final class ScreenRecordingController: ObservableObject {
     /// シートを閉じるときの後片付け(収録中なら取り消す)。
     func cancelIfNeeded() async {
         guard machine.isActive else { return }
+        engine.setApplicationTerminationHandler(nil)
         startCancelled = true
         stopTimer()
         await engine.cancel()
@@ -302,6 +358,53 @@ final class ScreenCaptureKitEngine: NSObject, ScreenRecordingEngine, SCStreamDel
     private var micCapture: MicrophoneCapture?
     private var cameraCapture: CameraCapture?
     private(set) var recordingNotices: [String] = []
+    /// アプリ対象の終了監視(NSWorkspace の終了通知)。監視はメインキューで受け、
+    /// 終了判定そのものは Core の `ScreenRecordingApplicationTracker` が持つ。
+    private var applicationTerminationHandler: ((ScreenRecordingApplicationTerminationEvent) -> Void)?
+    private var appTerminationObserver: NSObjectProtocol?
+    private var appTracker: ScreenRecordingApplicationTracker?
+    private var appNames: [String: String] = [:]
+
+    func setApplicationTerminationHandler(_ handler: ((ScreenRecordingApplicationTerminationEvent) -> Void)?) {
+        applicationTerminationHandler = handler
+    }
+
+    /// 選択アプリの終了監視を始める(録画開始が済んでから呼ぶ)。
+    private func beginMonitoringApplications(selection: ScreenRecordingApplicationSelection, names: [String: String]) {
+        stopMonitoringApplications()
+        appTracker = ScreenRecordingApplicationTracker(selection: selection)
+        appNames = names
+        appTerminationObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+                  let bundleID = app.bundleIdentifier else { return }
+            self?.handleApplicationTerminated(bundleID: bundleID)
+        }
+    }
+
+    private func handleApplicationTerminated(bundleID: String) {
+        guard var tracker = appTracker else { return }
+        let outcome = tracker.noteTermination(of: bundleID)
+        appTracker = tracker
+        switch outcome {
+        case .notTracked:
+            return
+        case .continues, .allTerminated:
+            let app = ScreenCaptureApplication(bundleID: bundleID, name: appNames[bundleID] ?? bundleID)
+            applicationTerminationHandler?(ScreenRecordingApplicationTerminationEvent(
+                terminated: [app], allTerminated: tracker.allTerminated))
+        }
+    }
+
+    private func stopMonitoringApplications() {
+        if let appTerminationObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(appTerminationObserver)
+            self.appTerminationObserver = nil
+        }
+        appTracker = nil
+        appNames = [:]
+    }
     /// `streamError` と `cancelled` は、デリゲートのキュー・メイン・呼び出し側の別スレッドから触るためロックで守る。
     private let stateLock = NSLock()
     private var _streamError: Error?
@@ -339,7 +442,14 @@ final class ScreenCaptureKitEngine: NSObject, ScreenRecordingEngine, SCStreamDel
             return ScreenCaptureTarget(kind: .window, displayID: 0, windowID: w.windowID,
                                        title: app.isEmpty ? title : "\(title)(\(app))")
         }
-        return ScreenRecordingTargets(displays: displays, windows: windows)
+        let ownBundleID = Bundle.main.bundleIdentifier
+        var seenAppIDs = Set<String>()
+        let applications = content.applications.compactMap { app -> ScreenCaptureApplication? in
+            guard !app.bundleIdentifier.isEmpty, app.bundleIdentifier != ownBundleID,
+                  !app.applicationName.isEmpty, seenAppIDs.insert(app.bundleIdentifier).inserted else { return nil }
+            return ScreenCaptureApplication(bundleID: app.bundleIdentifier, name: app.applicationName)
+        }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        return ScreenRecordingTargets(displays: displays, windows: windows, applications: applications)
     }
 
     func start(settings: ScreenRecordingSettings, outputURL: URL) async throws {
@@ -372,6 +482,18 @@ final class ScreenCaptureKitEngine: NSObject, ScreenRecordingEngine, SCStreamDel
                 throw ScreenRecordingError.noTargetAvailable
             }
             filter = SCContentFilter(desktopIndependentWindow: window)
+            config.width = max(2, Int(filter.contentRect.width * CGFloat(filter.pointPixelScale)))
+            config.height = max(2, Int(filter.contentRect.height * CGFloat(filter.pointPixelScale)))
+        case .applications:
+            guard let display = content.displays.first(where: { $0.displayID == settings.target.displayID }) else {
+                throw ScreenRecordingError.noTargetAvailable
+            }
+            let wanted = Set(settings.target.applicationBundleIDs)
+            let selectedApps = content.applications.filter { wanted.contains($0.bundleIdentifier) }
+            guard !selectedApps.isEmpty else { throw ScreenRecordingError.noTargetAvailable }
+            // 選んだアプリだけを撮るフィルタ。音声(capturesAudio)もこのフィルタに従うため、
+            // システム音声 ON のとき入るのは選んだアプリの音だけになる(ScreenCaptureKit の仕様)。
+            filter = SCContentFilter(display: display, including: selectedApps, exceptingWindows: [])
             config.width = max(2, Int(filter.contentRect.width * CGFloat(filter.pointPixelScale)))
             config.height = max(2, Int(filter.contentRect.height * CGFloat(filter.pointPixelScale)))
         case .region:
@@ -457,12 +579,22 @@ final class ScreenCaptureKitEngine: NSObject, ScreenRecordingEngine, SCStreamDel
             cameraCapture?.start()
             try await stream.startCapture()
         } catch {
+            stopMonitoringApplications()
             if self.stream === stream { self.stream = nil }
             if self.writer === writer { self.writer = nil }
             throw ScreenRecordingError.captureFailed("収録を始められませんでした: \(error.localizedDescription)")
         }
+        if settings.target.kind == .applications {
+            // 開始が確定してから終了監視を始める(開始前の終了は一覧の取り直しで扱う)
+            var names: [String: String] = [:]
+            for app in content.applications where settings.target.applicationBundleIDs.contains(app.bundleIdentifier) {
+                names[app.bundleIdentifier] = app.applicationName
+            }
+            beginMonitoringApplications(selection: settings.target.applicationSelection, names: names)
+        }
         if cancelled {
             // 準備中に取り消された。開始が済んだ分を止めて、できかけのファイルも消す
+            stopMonitoringApplications()
             try? await stream.stopCapture()
             await writer.cancel()
             try? FileManager.default.removeItem(at: outputURL)
@@ -479,6 +611,7 @@ final class ScreenCaptureKitEngine: NSObject, ScreenRecordingEngine, SCStreamDel
 
     func stop() async throws -> URL {
         guard let stream, let writer, let outputURL else { throw ScreenRecordingError.notRecording }
+        stopMonitoringApplications()
         micCapture?.stop(); micCapture = nil
         cameraCapture?.stop(); cameraCapture = nil
         do { try await stream.stopCapture() } catch {
@@ -497,6 +630,7 @@ final class ScreenCaptureKitEngine: NSObject, ScreenRecordingEngine, SCStreamDel
 
     func cancel() async {
         cancelled = true
+        stopMonitoringApplications()
         micCapture?.stop(); micCapture = nil
         cameraCapture?.stop(); cameraCapture = nil
         if let stream { try? await stream.stopCapture() }

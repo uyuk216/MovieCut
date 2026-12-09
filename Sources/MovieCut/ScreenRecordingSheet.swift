@@ -148,7 +148,7 @@ struct ScreenRecordingSheet: View {
             .disabled(controller.machine.isActive)
 
             switch controller.kind {
-            case .display, .region:
+            case .display, .region, .applications:
                 HStack {
                     Picker(L10n.t("ディスプレイ"), selection: $controller.displayID) {
                         ForEach(controller.targets.displays, id: \.displayID) { d in
@@ -166,6 +166,40 @@ struct ScreenRecordingSheet: View {
                         }
                     }
                     Button(L10n.t("更新")) { Task { await controller.refreshTargets() } }
+                }
+                .disabled(controller.machine.isActive)
+            }
+
+            if controller.kind == .applications {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text(L10n.t("アプリ(複数選べます)"))
+                            .font(.callout)
+                        Spacer()
+                        Text(String(format: L10n.t("%d 個選択中"), controller.applicationSelection.count))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    if controller.targets.applications.isEmpty {
+                        Text(L10n.t("起動中のアプリがありません。「更新」で一覧を取り直してください。"))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 2) {
+                                ForEach(controller.targets.applications, id: \.bundleID) { app in
+                                    Toggle(app.name, isOn: Binding(
+                                        get: { controller.applicationSelection.contains(app.bundleID) },
+                                        set: { controller.setApplicationSelected(app.bundleID, selected: $0) }))
+                                }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .frame(maxHeight: 132)
+                    }
+                    Text(L10n.t("選んだアプリだけが写ります。システムの音を入れる場合、入るのは選んだアプリの音だけです。"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
                 .disabled(controller.machine.isActive)
             }
