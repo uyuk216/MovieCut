@@ -68,6 +68,18 @@ final class SystemReportTests: XCTestCase {
         XCTAssertEqual(got.first?.truncated, true)
     }
 
+    /// A2-FG10-3 回帰: zip 化が失敗しても、同じ保存先の前回の報告 zip は消えない。
+    func testFailedZipKeepsExistingReport() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let dest = dir.appendingPathComponent("report.zip")
+        try Data("previous".utf8).write(to: dest)
+        let missingStaging = dir.appendingPathComponent("no-such-staging")
+        XCTAssertThrowsError(try SystemReportBuilder.makeZip(staging: missingStaging, destination: dest))
+        XCTAssertEqual(try Data(contentsOf: dest), Data("previous".utf8))
+    }
+
     func testCollectCrashReportsMissingDirectoryIsEmpty() {
         let got = SystemReportBuilder.collectCrashReports(directory: root.appendingPathComponent("nope"))
         XCTAssertTrue(got.isEmpty)

@@ -237,9 +237,9 @@ final class PlaybackController {
         model.auditionPlayer.stop()                 // 試聴の短い音は止めて、全体を鳴らす(試聴のオンオフはそのまま)
         model.prewarmTachies()                      // 立ち絵パーツの先読み(済みなら何もしない)
         armed = true
-        shuttleState = .normal
         let end = model.project.endTime
         guard end > 0 else { return }
+        shuttleState = .normal   // 早期 return の経路では残さない(空のプロジェクトで L が 2 倍から始まるのを防ぐ)
         if let r = model.activeLoopRange {
             model.currentTime = ExportRangeLoop.startTime(current: model.currentTime, range: r)   // 範囲の外なら範囲の頭から
         } else if model.currentTime >= end - 1e-6 {
@@ -254,7 +254,9 @@ final class PlaybackController {
             // 編集が続いて収束しない場合だけ諦める(armed を下ろし、状態欄で知らせる)。
             for _ in 0..<Self.maxPreparationAttempts {
                 // 計算中に編集が入っていないことが確認できた鍵で判定する(古い版の鍵で始めない)
-                guard let (p, key) = await self.freshKey() else { self.isPreparing = false; self.preparation = nil; return }
+                guard let (p, key) = await self.freshKey() else {
+                    self.isPreparing = false; self.preparation = nil; self.shuttleState = .stopped; return
+                }
                 if key == self.cacheKey || key == self.failedKey {
                     self.isPreparing = false
                     self.preparation = nil
@@ -279,6 +281,7 @@ final class PlaybackController {
             self.isPreparing = false
             self.preparation = nil
             self.armed = false
+            self.shuttleState = .stopped   // 再生しないのに .normal を残さない(次の L が 2 倍から始まるのを防ぐ)
             if Task.isCancelled {
                 if self.model?.statusText == "音声を準備しています…" { self.model?.statusText = "" }
             } else {

@@ -123,6 +123,14 @@ final class ShuttleAppTests: XCTestCase {
         XCTAssertFalse(c.isPlaying)
     }
 
+    /// 空のプロジェクトで再生を押しても(早期 return)、シャトル状態を .normal のまま残さない
+    func testPlayOnEmptyProjectLeavesShuttleStopped() {
+        let (_, c, _, _) = make(end: 0)
+        c.play()
+        XCTAssertFalse(c.isPlaying)
+        XCTAssertEqual(c.shuttleState, .stopped)
+    }
+
     func testKeyRouterMapsJKLAndIgnoresRepeat() {
         let r = KeyRouter()
         var log: [KeyCommand] = []

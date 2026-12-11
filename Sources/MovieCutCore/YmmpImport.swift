@@ -456,12 +456,14 @@ public enum YmmpImporter {
         /// `subtitleText`(字幕に出す文)と `text`(読み上げる文)に対応させる。
         private mutating func convertVoice(_ item: [String: Any], into clip: inout Clip, report: inout Report) -> Bool {
             let label = Self.label(of: item, typeName: "VoiceItem")
-            guard let serif = YmmpImporter.string(item["Serif"]), !serif.isEmpty else {
+            // 字幕なしのボイスは Serif が空で Hatsuon だけ入る(書き出し側の流儀)。どちらかが有れば取り込む。
+            let serif = YmmpImporter.string(item["Serif"]) ?? ""
+            let hatsuon = YmmpImporter.string(item["Hatsuon"]).flatMap { $0.isEmpty ? nil : $0 }
+            guard !serif.isEmpty || hatsuon != nil else {
                 report.skipped.append(Skipped(typeName: "VoiceItem", label: label, reason: "セリフ(Serif)がありません"))
                 return false
             }
             clip.type = .voice
-            let hatsuon = YmmpImporter.string(item["Hatsuon"]).flatMap { $0.isEmpty ? nil : $0 }
             clip.text = hatsuon ?? serif
             if let hatsuon, hatsuon != serif { clip.subtitleText = serif }
             let charName = YmmpImporter.string(item["CharacterName"])

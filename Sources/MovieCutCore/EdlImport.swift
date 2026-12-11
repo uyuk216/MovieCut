@@ -83,6 +83,9 @@ public enum EdlImporter {
         guard parts.count == 4, let hh = Int(parts[0]), let mm = Int(parts[1]),
               let ss = Int(parts[2]), let ff = Int(parts[3]),
               hh >= 0, mm >= 0, ss >= 0, ff >= 0 else { return nil }
+        // 巨大な値は `frames(timecode:)` の掛け算で Int がオーバーフローしてトラップするので、ここで弾く。
+        let limit = 100_000
+        guard hh < limit, mm < limit, ss < limit, ff < limit else { return nil }
         return (hh, mm, ss, ff)
     }
 

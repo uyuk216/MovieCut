@@ -122,8 +122,8 @@ extension ProjectModel {
         let place = TimelineDrop.placement(dropTime: dropTime, duration: media[0].duration, rowIndex: rowIndex, project: project,
                                            playhead: currentTime, pps: pps, snapEnabled: snapEnabled)
         var ids: [String] = []
-        edit("素材のドロップ") { p in ids = ClipEditing.place(media: media, at: place.start, preferredTrack: place.track, in: &p); UnusedMedia.register(media.map(\.path), in: &p) }
-        guard !ids.isEmpty else { return specialIds + psdIds }
+        let applied = edit("素材のドロップ") { p in ids = ClipEditing.place(media: media, at: place.start, preferredTrack: place.track, in: &p); UnusedMedia.register(media.map(\.path), in: &p) }
+        guard applied, !ids.isEmpty else { return specialIds + psdIds }
         selectedClipId = ids.last
         statusText = "\(ids.count) 個の素材を追加しました"
         autoCreateProxiesIfNeeded(forVideoPaths: media.filter { $0.kind == .video }.map(\.path))
@@ -135,7 +135,7 @@ extension ProjectModel {
     func addTextClip() -> String? {
         guard !isLocked else { return nil }
         let c = ClipEditing.makeTextClip(at: currentTime, project: project)
-        edit("テキストの追加") { ClipEditing.appendToTopLayer(c, in: &$0, useTarget: true) }
+        guard edit("テキストの追加", { ClipEditing.appendToTopLayer(c, in: &$0, useTarget: true) }) else { return nil }
         selectedClipId = c.id
         return c.id
     }

@@ -87,7 +87,8 @@ public enum ProxyStore {
 
         let comp = AVMutableVideoComposition()
         comp.renderSize = out
-        let rate = fps > 0 ? min(60, Int32(fps.rounded())) : 30
+        // 先に 60 で頭打ちしてから Int32 へ変換する(inf や巨大値を Int32 に変換するとトラップする)。
+        let rate = fps > 0 ? Int32(min(60, fps).rounded()) : 30
         comp.frameDuration = CMTime(value: 1, timescale: max(1, rate))
         let instr = AVMutableVideoCompositionInstruction()
         instr.timeRange = CMTimeRange(start: .zero, duration: duration)

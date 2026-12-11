@@ -30,6 +30,38 @@ final class TextStyleBulkAppTests: XCTestCase {
         XCTAssertFalse(m.effectiveUndoManager.canUndo)
     }
 
+    /// ロック中の複合クリップの中では編集が断られるので、成功(0 より大きい数)を返さず、状態欄に理由を出す
+    func testLockedCompoundScopeRejectsApplyAndReportsZero() {
+        var p = Project.new()
+        p.tracks[0].clips = [text("a", "一")]
+        p.tracks[1].clips = [text("b", "二")]
+        let m = ProjectModel(project: p)
+        m.selectedClipIDs = ["a", "b"]; m.selectedClipId = "a"
+        XCTAssertTrue(m.groupSelectedCompound())
+        m.project.tracks[0].locked = true   // 複合クリップのあるレイヤーをロック
+        XCTAssertTrue(m.enterCompound())
+        XCTAssertEqual(m.applyTextStyleToAll(id: styleId), 0)
+        XCTAssertEqual(m.statusText, ProjectModel.lockedNotice)
+    }
+
+    /// addTextClip: edit() に断られたら、選択を新しい文字へ移さず nil を返す(戻り値を捨てていた A3-FG10-1 の残り)
+    func testAddTextClipRefusedByLockKeepsSelectionAndReturnsNil() {
+        var p = Project.new()
+        p.tracks[0].clips = [text("a", "一")]
+        p.tracks[1].clips = [text("b", "二")]
+        let m = ProjectModel(project: p)
+        m.selectedClipIDs = ["a", "b"]; m.selectedClipId = "a"
+        XCTAssertTrue(m.groupSelectedCompound())
+        m.project.tracks[0].locked = true
+        XCTAssertTrue(m.enterCompound())
+        m.selectedClipId = "a"
+        let before = m.project
+        XCTAssertNil(m.addTextClip())
+        XCTAssertEqual(m.project, before)
+        XCTAssertEqual(m.selectedClipId, "a")
+        XCTAssertEqual(m.statusText, ProjectModel.lockedNotice)
+    }
+
     func testSecondApplyRegistersNothing() {
         let m = makeModel()
         _ = m.applyTextStyleToAll(id: styleId)

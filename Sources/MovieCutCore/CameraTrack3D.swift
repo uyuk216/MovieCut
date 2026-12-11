@@ -58,6 +58,14 @@ public struct Mat3: Codable, Equatable, Sendable {
         }
     }
 
+    /// 復号も `init(elements:)` を通す。自動合成のままだと 9 件検査を飛ばし、壊れたファイルで添字がトラップする。
+    private enum CodingKeys: String, CodingKey { case elements }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(elements: try values.decode([Double].self, forKey: .elements))
+    }
+
     public init(rows: (Vec3, Vec3, Vec3)) {
         elements = [rows.0.x, rows.0.y, rows.0.z, rows.1.x, rows.1.y, rows.1.z, rows.2.x, rows.2.y, rows.2.z]
     }

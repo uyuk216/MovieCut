@@ -88,7 +88,7 @@ extension ProjectModel {
         guard !isLocked else { return }
         let alert = NSAlert()
         alert.messageText = L10n.t("プリセットとして保存")
-        alert.informativeText = String(format: L10n.t("%d×%d · %@ · %@ fps を、名前を付けて保存します。"), project.width, project.height, project.codec == "hevc" ? "HEVC" : "H.264", FrameRate.label(project.fps))
+        alert.informativeText = String(format: L10n.t("%d×%d · %@ · %@ fps を、名前を付けて保存します。"), project.width, project.height, OutputPlan.codecLabel(project.codec), FrameRate.label(project.fps))
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
         field.placeholderString = L10n.t("例: 縦動画 8 Mbps")
         alert.accessoryView = field

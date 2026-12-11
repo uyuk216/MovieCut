@@ -120,7 +120,8 @@ extension ProjectModel {
             statusText = Self.lockedNotice
             return false
         }
-        edit("クリップの貼り付け") { $0 = r.project }
+        // ロック中の複合クリップの中などで edit が断ったら、貼れていないので成功表示しない
+        guard edit("クリップの貼り付け", { $0 = r.project }) else { return false }
         setSelection(ClipSelection(ids: Set(r.newIds), primary: r.newIds.first))
         statusText = r.skipped > 0 ? "\(r.newIds.count) 個を貼り付けました(ロックされたレイヤーの \(r.skipped) 個は貼りませんでした)" : "\(r.newIds.count) 個のクリップを貼り付けました"
         return true

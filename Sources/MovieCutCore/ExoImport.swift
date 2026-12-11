@@ -206,6 +206,12 @@ public enum ExoImporter {
                 return mainName.isEmpty ? "オブジェクト\(obj.index)" : mainName
             }()
 
+            // ファイル由来の値は任意の Int。範囲外は `end - start` / `start - 1` のオーバーフローを避けるため弾く。
+            let frameRange = -Int(Int32.max)...Int(Int32.max)
+            guard frameRange.contains(obj.start), frameRange.contains(obj.end) else {
+                report.unsupported.append(Unsupported(element: mainName, label: label, reason: "フレーム番号が不正なため"))
+                return nil
+            }
             let durationFrames = obj.end - obj.start + 1
             guard durationFrames > 0 else {
                 report.unsupported.append(Unsupported(element: mainName, label: label, reason: "長さが 0 以下のため"))

@@ -162,6 +162,14 @@ final class CameraTrack3DWave7ReviewTests: XCTestCase {
         XCTAssertTrue(String(data: try JSONEncoder().encode(c), encoding: .utf8)!.contains("oops"))
     }
 
+    /// A1-FG10-1 回帰: 要素数が 9 件でない行列を読んでも、添字アクセスでトラップしない(単位行列になる)。
+    func testMat3DecodeWithWrongElementCountFallsBackToIdentity() throws {
+        let short = try JSONDecoder().decode(Mat3.self, from: Data(#"{"elements":[1,2,3]}"#.utf8))
+        XCTAssertEqual(short, Mat3.identity)
+        let ok = try JSONDecoder().decode(Mat3.self, from: Data(#"{"elements":[1,0,0,0,2,0,0,0,3]}"#.utf8))
+        XCTAssertEqual(ok[1, 1], 2)
+    }
+
     func testNearlyParallelRaysAreRejected() {
         let a = CameraPose(rotation: .identity, center: Vec3(x: 0, y: 0, z: 0))
         let b = CameraPose(rotation: .identity, center: Vec3(x: 1e-9, y: 0, z: 0))

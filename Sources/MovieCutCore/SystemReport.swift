@@ -241,12 +241,13 @@ public enum SystemReportBuilder {
 
     /// staging の中身を zip にする(release.sh と同じ ditto の流儀。中身がルートに並ぶ形)。
     public static func makeZip(staging: URL, destination: URL, fileManager: FileManager = .default) throws {
-        if fileManager.fileExists(atPath: destination.path) {
-            try fileManager.removeItem(at: destination)
-        }
+        // 同じフォルダの一時ファイルへ書いてから差し替える。直接上書きすると、ditto が失敗したときに前回分まで消える。
+        let temp = destination.deletingLastPathComponent()
+            .appendingPathComponent(".\(destination.lastPathComponent).\(UUID().uuidString).tmp")
+        defer { try? fileManager.removeItem(at: temp) }
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
-        process.arguments = ["-c", "-k", staging.path, destination.path]
+        process.arguments = ["-c", "-k", staging.path, temp.path]
         let errPipe = Pipe()
         process.standardError = errPipe
         process.standardOutput = Pipe()
@@ -255,6 +256,11 @@ public enum SystemReportBuilder {
         guard process.terminationStatus == 0 else {
             let detail = String(data: errPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
             throw Failure.zipFailed(detail.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+        if fileManager.fileExists(atPath: destination.path) {
+            _ = try fileManager.replaceItemAt(destination, withItemAt: temp)
+        } else {
+            try fileManager.moveItem(at: temp, to: destination)
         }
     }
 

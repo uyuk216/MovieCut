@@ -207,7 +207,8 @@ extension ProjectModel {
             statusText = r.lockedSkipped > 0 ? "ロックされたレイヤーの文字は変えませんでした" : "変わる文字クリップがありません"
             return 0
         }
-        edit(String(format: L10n.t("スタイルを一括適用: %@"), s.name)) { $0 = r.project }
+        // 編集が断られたら(ロック中の複合クリップの中など)、適用できていないので 0 を返す
+        guard edit(String(format: L10n.t("スタイルを一括適用: %@"), s.name), { $0 = r.project }) else { return 0 }
         var note = "\(r.changedIds.count) 個の文字クリップにスタイルを当てました"
         if r.lockedSkipped > 0 { note += "(ロックされた \(r.lockedSkipped) 個は変えていません)" }
         statusText = note

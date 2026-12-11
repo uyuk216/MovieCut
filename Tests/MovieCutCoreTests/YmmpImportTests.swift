@@ -168,6 +168,22 @@ final class YmmpImportTests: XCTestCase {
         XCTAssertGreaterThan(clip.duration, 0)
     }
 
+    /// F-2 回帰: 字幕なしのボイス(Serif は空、Hatsuon だけ有り)が往復で消えず、字幕なしとして取り込まれる。
+    func testVoiceWithOnlyHatsuonIsKeptWithoutSubtitle() throws {
+        let json = """
+        {"SelectedTimelineIndex": 0, "Timelines": [{"Name": "t",
+          "VideoInfo": {"FPS": 60, "Width": 1920, "Height": 1080, "Hz": 48000},
+          "Items": [{"$type": "YukkuriMovieMaker.Project.Items.VoiceItem, YukkuriMovieMaker",
+                     "Frame": 0, "Length": 60, "Layer": 0,
+                     "Serif": "", "Hatsuon": "こんにちは"}]}]}
+        """
+        let out = try YmmpImporter.convert(data: Data(json.utf8))
+        let clip = try XCTUnwrap(out.project.allClips.first)
+        XCTAssertEqual(clip.text, "こんにちは")
+        XCTAssertEqual(clip.subtitleText, "", "字幕なし")
+        XCTAssertTrue(out.report.skipped.isEmpty)
+    }
+
     func testErrors() {
         XCTAssertThrowsError(try YmmpImporter.convert(data: Data("not json".utf8))) {
             XCTAssertEqual($0 as? YmmpImporter.Failure, .notJSON)

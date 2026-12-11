@@ -173,4 +173,11 @@ final class EdlImportTests: XCTestCase {
         XCTAssertEqual(c.duration, 1.8, accuracy: frame)
         XCTAssertEqual(c.offset, 0.5, accuracy: frame)
     }
+
+    /// A1-1 回帰: 巨大な時の値が `hh * 3600` のオーバーフローでトラップしないこと(解析段階で弾く)。
+    func testHugeTimecodePartIsRejectedBeforeMultiplying() {
+        XCTAssertNil(EdlImporter.parseTimecode("99999999999999999:00:00:00"))
+        XCTAssertNil(EdlImporter.parseTimecode("00:00:99999999999:00"))
+        XCTAssertNotNil(EdlImporter.parseTimecode("01:00:00:00"))
+    }
 }

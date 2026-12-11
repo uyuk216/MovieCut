@@ -196,4 +196,25 @@ final class ExoImportTests: XCTestCase {
         XCTAssertEqual(out.report.convertedCount, 0)
         XCTAssertTrue(out.report.unsupported.contains { $0.reason.contains("素材パス(file)が無いため") })
     }
+
+    /// A1-2 回帰: フレーム番号が Int の端に近いと `end - start` / `start - 1` が溢れてトラップする。範囲外は読み飛ばす。
+    func testExtremeFrameNumbersAreRejectedWithoutOverflow() throws {
+        let text = """
+        [exedit]
+        width=640
+        height=360
+        rate=30
+        scale=1
+        [0]
+        start=-9000000000000000000
+        end=9000000000000000000
+        layer=1
+        [0.0]
+        _name=動画ファイル
+        file=a.mp4
+        """
+        let out = try ExoImporter.parse(text: text)
+        XCTAssertEqual(out.report.convertedCount, 0)
+        XCTAssertTrue(out.report.unsupported.contains { $0.reason.contains("フレーム番号が不正なため") })
+    }
 }

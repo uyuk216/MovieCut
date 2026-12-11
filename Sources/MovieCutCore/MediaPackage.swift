@@ -106,6 +106,11 @@ public enum MediaPackage {
         for (k, v) in p.mediaFingerprints { fps[mapping[k] ?? k] = v }
         p.mediaFingerprints = fps
         p.mediaPool = p.mediaPool.map { mapping[$0] ?? $0 }
+        // 素材ライブラリのメタデータ・台本連動・外部プロキシの関連付けも、パッケージ内の相対パスへ付け替える
+        var pl: [String: String] = [:]
+        for (k, v) in p.proxyLinks { pl[mapping[k] ?? k] = v }
+        p.proxyLinks = pl
+        MediaRelinker.rekeyMediaRefs(&p, mapping)
         return Plan(project: p, copies: copies, skipped: skipped)
     }
 

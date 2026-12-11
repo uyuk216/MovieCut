@@ -146,6 +146,15 @@ public enum MediaRelinker {
                     if let src = tracks[ti].clips[ci].src, let new = mapping[src] {
                         tracks[ti].clips[ci].src = new
                     }
+                    // マルチカムの全アングル(使っていないアングルも含む)の素材も付け替える
+                    if var info = tracks[ti].clips[ci].multicam {
+                        for ai in info.angles.indices {
+                            if let src = info.angles[ai].clip.src, let new = mapping[src] {
+                                info.angles[ai].clip.src = new
+                            }
+                        }
+                        tracks[ti].clips[ci].multicam = info
+                    }
                     if tracks[ti].clips[ci].tracks != nil {
                         var inner = tracks[ti].clips[ci].tracks!
                         walk(&inner)
@@ -156,6 +165,14 @@ public enum MediaRelinker {
         }
         walk(&p.tracks)
         for si in p.scenes.indices { walk(&p.scenes[si].tracks) }
+        // グループ方式のマルチカムの角度も同じ対応で付け替える
+        for gi in p.multicams.indices {
+            for ai in p.multicams[gi].angles.indices {
+                if let src = p.multicams[gi].angles[ai].clip.src, let new = mapping[src] {
+                    p.multicams[gi].angles[ai].clip.src = new
+                }
+            }
+        }
         p.mediaPool = p.mediaPool.map { mapping[$0] ?? $0 }
         // フィンガープリント・ヒントのキーも新しいパスへ移す(旧パスのままだと次の再リンクで照合できない)
         var fps: [String: MediaFingerprint] = [:]
@@ -171,7 +188,20 @@ public enum MediaRelinker {
         var pl: [String: String] = [:]
         for (k, v) in p.proxyLinks { pl[mapping[k] ?? k] = v }
         p.proxyLinks = pl
+        rekeyMediaRefs(&p, mapping)
         return p
+    }
+
+    /// 素材パスをキーに持つ項目(素材ライブラリのメタデータ・台本連動)を新しいパスへ付け替える。
+    /// 同じ新パスの項目が既にあるときは、そちらを残す。
+    static func rekeyMediaRefs(_ p: inout Project, _ mapping: [String: String]) {
+        var md: [String: MediaMetadata] = [:]
+        for (k, v) in p.mediaMetadata where mapping[k] == nil { md[k] = v }
+        for (k, v) in p.mediaMetadata { if let new = mapping[k], md[new] == nil { md[new] = v } }
+        p.mediaMetadata = md
+        for si in p.transcriptScripts.indices {
+            if let new = mapping[p.transcriptScripts[si].src] { p.transcriptScripts[si].src = new }
+        }
     }
 
     private static func findReplacement(for src: String, fingerprint: MediaFingerprint?,

@@ -439,9 +439,12 @@ public struct Renderer {
                            CGPoint(x: clipBox.minX, y: clipBox.maxY), CGPoint(x: clipBox.maxX, y: clipBox.maxY)]
                 .map { $0.applying(ctx.ctm) }
             let xs = corners.map { $0.x }, ys = corners.map { $0.y }
-            xRange = max(0, Int(floor(xs.min() ?? 0)))..<min(cw, Int(ceil(xs.max() ?? 0)))
-            yRange = max(0, Int(floor(ys.min() ?? 0)))..<min(ch, Int(ceil(ys.max() ?? 0)))
-            guard xRange.count > 0, yRange.count > 0 else { return }
+            // 範囲を作る前に上下限を比べる。画面の完全な外だと下限>上限になり `..<` がトラップする。
+            let x0 = max(0, Int(floor(xs.min() ?? 0))), x1 = min(cw, Int(ceil(xs.max() ?? 0)))
+            let y0 = max(0, Int(floor(ys.min() ?? 0))), y1 = min(ch, Int(ceil(ys.max() ?? 0)))
+            guard x0 < x1, y0 < y1 else { return }
+            xRange = x0..<x1
+            yRange = y0..<y1
         }
 
         // 本道: 両方とも BGRA 事前乗算のビットマップなら、メモリへ直接合成する(FastBlend と同じ形式条件)

@@ -208,4 +208,29 @@ final class ProjectPortabilityTests: XCTestCase {
         XCTAssertEqual(back.mediaFingerprints, p.mediaFingerprints)
         XCTAssertEqual(back, p)
     }
+
+    /// F-1 / F-3 回帰: 再リンクの適用で、マルチカムの全アングル・素材メタデータ・台本連動も新しいパスへ移る。
+    func testApplyingRelinkRewritesMulticamAnglesAndMediaKeys() {
+        var a = Clip(); a.type = .video; a.src = "/old/a.mp4"
+        var b = Clip(); b.type = .video; b.src = "/old/b.mp4"
+        var c = Clip(); c.type = .video; c.src = "/old/a.mp4"
+        c.multicam = MulticamClipInfo(angles: [MulticamAngle(name: "A", clip: a, syncOffset: 0),
+                                               MulticamAngle(name: "B", clip: b, syncOffset: 0)],
+                                      activeAngle: 0, audioAngle: 0)
+        var t = Track(name: "映像"); t.clips = [c]
+        var p = Project()
+        p.tracks = [t]
+        var meta = MediaMetadata(); meta.rating = 5
+        p.mediaMetadata = ["/old/a.mp4": meta]
+        p.transcriptScripts = [TranscriptScript(src: "/old/a.mp4", sentences: [])]
+
+        let out = MediaRelinker.applying(["/old/a.mp4": "/new/a.mp4", "/old/b.mp4": "/new/b.mp4"], to: p)
+
+        let moved = out.tracks[0].clips[0]
+        XCTAssertEqual(moved.src, "/new/a.mp4")
+        XCTAssertEqual(moved.multicam?.angles[1].clip.src, "/new/b.mp4", "使っていないアングルも付け替える")
+        XCTAssertEqual(out.mediaMetadata["/new/a.mp4"]?.rating, 5)
+        XCTAssertNil(out.mediaMetadata["/old/a.mp4"])
+        XCTAssertEqual(out.transcriptScripts.first?.src, "/new/a.mp4")
+    }
 }
