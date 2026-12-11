@@ -22,6 +22,7 @@ public enum ScreenFitShapeKind: String, Codable, Sendable, CaseIterable {
     case polygon   // 多角形(3点以上)
     case mesh      // メッシュ(格子。meshCols × meshRows 点、行優先)
     case ellipse   // 丸・楕円(2点: 中心と、中心+(横半径, 縦半径))
+    case contour   // 任意の輪郭(3点以上の輪郭点列。辺・輪郭のあるものならどんな形でも)
 }
 
 /// 形のキーフレーム。`t` は土台クリップの頭からの秒。
@@ -87,6 +88,20 @@ public struct ScreenFitRegion: Equatable, Sendable, Identifiable {
     public var visible: Bool
     /// 追従で見失った時刻(土台クリップの頭からの秒)。見失い以降は最後の形で止める。
     public var lostAt: Double?
+    /// 輪郭の間引き(0〜1)。既定 0.3。大きいほど点が減って大まかな形になる。
+    /// 検出時の点列に効き、保存される点列そのものは間引き後のもの。
+    public var contourSimplify: Double?
+    /// 輪郭の滑らかさ(0〜1)。既定 0。描画と輪郭表示で点列を均す強さ。
+    public var contourSmooth: Double?
+    /// 当てはめ先の種類: "shape"(形・輪郭) / "face"(顔)。既定 "shape"。
+    /// 顔のとき shapeKind は quad で、点列は顔の回転矩形の4点(傾き込み)。
+    public var anchorKind: String = "shape"
+    /// 顔の範囲: "full"(顔全体) / "eyes"(目元) / "mouth"(口元) /
+    /// "upper"(上半分) / "lower"(下半分)。既定 "full"。anchorKind == "face" のときだけ効く。
+    public var faceRange: String = "full"
+    /// 顔への当て方: "material"(素材を当てる) / "mosaic"(モザイク) / "blur"(ぼかし)。
+    /// 既定 "material"。モザイク・ぼかしは当てる素材なしで土台のその範囲に掛ける。
+    public var faceEffect: String = "material"
     /// 検出元: "native"(OS機能) / "manual"(手動) / 外部AIの名前。仕様12 §11。
     /// 検出元によらず同じデータとして編集・保存できる。
     public var detectionSource: String?
@@ -123,6 +138,11 @@ public struct ScreenFitRegion: Equatable, Sendable, Identifiable {
     public var trackingSmoothnessOrDefault: Double { trackingSmoothness ?? 0.3 }
     public var sourceOffsetOrDefault: Double { sourceOffset ?? 0 }
     public var sourceSpeedOrDefault: Double { sourceSpeed ?? 1 }
+    public var contourSimplifyOrDefault: Double { contourSimplify ?? 0.3 }
+    public var contourSmoothOrDefault: Double { contourSmooth ?? 0 }
+    public var isFace: Bool { anchorKind == "face" }
+    /// 素材なしで土台へ掛ける顔の効果(モザイク/ぼかし)か。
+    public var isFaceEffectOnly: Bool { isFace && (faceEffect == "mosaic" || faceEffect == "blur") }
     public var meshColsOrDefault: Int { meshCols ?? 4 }
     public var meshRowsOrDefault: Int { meshRows ?? 4 }
 
@@ -132,7 +152,7 @@ public struct ScreenFitRegion: Equatable, Sendable, Identifiable {
         switch shapeKind {
         case .quad:
             return PlanarQuad(corners: points).isValid
-        case .polygon:
+        case .polygon, .contour:
             return points.count >= 3 && abs(ScreenFitMath.polygonArea(points)) > 1e-9
         case .mesh:
             return points.count == meshColsOrDefault * meshRowsOrDefault && points.count >= 4
@@ -164,6 +184,11 @@ public struct ScreenFitRegion: Equatable, Sendable, Identifiable {
         r.adjustScale = clamp(r.adjustScale, 0.1...10)
         r.adjustRotation = clamp(r.adjustRotation, -180...180)
         r.trackingSmoothness = clamp(r.trackingSmoothness, 0...1)
+        r.contourSimplify = clamp(r.contourSimplify, 0...1)
+        r.contourSmooth = clamp(r.contourSmooth, 0...1)
+        if !["shape", "face"].contains(r.anchorKind) { r.anchorKind = "shape" }
+        if !["full", "eyes", "mouth", "upper", "lower"].contains(r.faceRange) { r.faceRange = "full" }
+        if !["material", "mosaic", "blur"].contains(r.faceEffect) { r.faceEffect = "material" }
         r.sourceOffset = clamp(r.sourceOffset, -3600...3600)
         r.sourceSpeed = clamp(r.sourceSpeed, 0.05...20)
         if r.shapeKind == .mesh {
@@ -222,6 +247,7 @@ public struct ScreenFitRegion: Equatable, Sendable, Identifiable {
         "tintStrength", "reflection", "adjustX", "adjustY", "adjustScale",
         "adjustRotation", "trackingSmoothness", "sourceOffset", "sourceSpeed",
         "trackingEnabled", "visible", "lostAt", "detectionSource",
+        "contourSimplify", "contourSmooth", "anchorKind", "faceRange", "faceEffect",
     ]
 }
 
@@ -259,6 +285,11 @@ extension ScreenFitRegion: Codable {
         sourceOffset = l.double("sourceOffset")
         sourceSpeed = l.double("sourceSpeed")
         lostAt = l.double("lostAt")
+        contourSimplify = l.double("contourSimplify")
+        contourSmooth = l.double("contourSmooth")
+        anchorKind = l.string("anchorKind") ?? "shape"
+        faceRange = l.string("faceRange") ?? "full"
+        faceEffect = l.string("faceEffect") ?? "material"
         extra = l.extra()
         self = normalized
     }
@@ -298,6 +329,11 @@ extension ScreenFitRegion: Codable {
         if !r.visible { try c.encode(false, forKey: AnyKey("visible")) }
         try c.encodeIfPresent(r.lostAt, forKey: AnyKey("lostAt"))
         try c.encodeIfPresent(r.detectionSource, forKey: AnyKey("detectionSource"))
+        if let v = r.contourSimplify, v != 0.3 { try c.encode(v, forKey: AnyKey("contourSimplify")) }
+        if let v = r.contourSmooth, v != 0 { try c.encode(v, forKey: AnyKey("contourSmooth")) }
+        if r.anchorKind != "shape" { try c.encode(r.anchorKind, forKey: AnyKey("anchorKind")) }
+        if r.faceRange != "full" { try c.encode(r.faceRange, forKey: AnyKey("faceRange")) }
+        if r.faceEffect != "material" { try c.encode(r.faceEffect, forKey: AnyKey("faceEffect")) }
     }
 }
 
@@ -312,6 +348,32 @@ public struct ScreenFitCandidate: Equatable, Sendable, Identifiable {
     public var source: String
     public init(id: String, quad: PlanarQuad, confidence: Double, source: String) {
         self.id = id; self.quad = quad; self.confidence = confidence; self.source = source
+    }
+}
+
+/// 任意輪郭の自動認識の候補。points は輪郭点列(正規化・左上原点、間引き済み)。
+public struct ScreenFitContourCandidate: Equatable, Sendable, Identifiable {
+    public var id: String
+    public var points: [PlanePoint]
+    /// 信頼度(0〜1)。Vision の輪郭検出は信頼度を返さないので、面積と閉じ具合から付けた目安。
+    public var confidence: Double
+    public var source: String
+    public init(id: String, points: [PlanePoint], confidence: Double, source: String) {
+        self.id = id; self.points = points; self.confidence = confidence; self.source = source
+    }
+}
+
+/// 顔の自動認識の候補。points は顔の回転矩形の4点(左上・右上・右下・左下、傾き込み)。
+public struct ScreenFitFaceCandidate: Equatable, Sendable, Identifiable {
+    public var id: String
+    public var points: [PlanePoint]
+    public var confidence: Double
+    public var source: String
+    /// 顔の傾き(ラジアン)。取れなければ nil。
+    public var roll: Double?
+    public init(id: String, points: [PlanePoint], confidence: Double, source: String, roll: Double? = nil) {
+        self.id = id; self.points = points; self.confidence = confidence
+        self.source = source; self.roll = roll
     }
 }
 
@@ -496,6 +558,272 @@ public enum ScreenFitMath {
         guard wa >= -1e-9, wb >= -1e-9, wc >= -1e-9 else { return nil }
         return (wa, wb, wc)
     }
+
+    // MARK: 任意輪郭
+
+    /// 輪郭点列の間引き(Douglas–Peucker、閉じた輪郭として扱う)。
+    /// amount 0 でほぼそのまま(上限点数までの等間隔間引きだけ)、1 で大まかな形。
+    /// 返る点数は 3〜maxPoints。検出の生点列(数百〜千点超)を保存・追従できる数にする。
+    public static func simplifyContour(_ points: [PlanePoint], amount: Double,
+                                       maxPoints: Int = 64) -> [PlanePoint] {
+        // 連続する重複点を落とす
+        var pts: [PlanePoint] = []
+        for p in points where p.isFinite {
+            if let last = pts.last, hypot(p.x - last.x, p.y - last.y) < 1e-6 { continue }
+            pts.append(p)
+        }
+        if pts.count > 1, let f = pts.first, let l = pts.last,
+           hypot(f.x - l.x, f.y - l.y) < 1e-6 { pts.removeLast() }
+        guard pts.count >= 3 else { return pts }
+        let k = min(max(amount, 0), 1)
+        // 許容誤差: 0 で 0.0005、0.3(既定)で約 0.004、1 で 0.03(正規化座標)
+        var epsilon = 0.0005 + pow(k, 1.6) * 0.03
+        var result = douglasPeuckerClosed(pts, epsilon: epsilon)
+        // 上限を超えたら許容誤差を上げてやり直す
+        var tries = 0
+        while result.count > maxPoints, tries < 12 {
+            epsilon *= 1.6
+            result = douglasPeuckerClosed(pts, epsilon: epsilon)
+            tries += 1
+        }
+        if result.count > maxPoints {
+            result = resampleContour(result, count: maxPoints)
+        }
+        return result.count >= 3 ? result : pts
+    }
+
+    /// 閉じた輪郭の Douglas–Peucker。直径に近い2点を起点に2本の鎖へ割って各々間引く。
+    static func douglasPeuckerClosed(_ pts: [PlanePoint], epsilon: Double) -> [PlanePoint] {
+        let n = pts.count
+        guard n > 3 else { return pts }
+        // 重心から最も遠い点と、そこから最も遠い点を割れ目にする
+        let cx = pts.map(\.x).reduce(0, +) / Double(n)
+        let cy = pts.map(\.y).reduce(0, +) / Double(n)
+        var a = 0, best = -1.0
+        for i in pts.indices {
+            let d = hypot(pts[i].x - cx, pts[i].y - cy)
+            if d > best { best = d; a = i }
+        }
+        var b = a; best = -1
+        for i in pts.indices {
+            let d = hypot(pts[i].x - pts[a].x, pts[i].y - pts[a].y)
+            if d > best { best = d; b = i }
+        }
+        guard a != b else { return pts }
+        func chain(_ from: Int, _ to: Int) -> [PlanePoint] {
+            var out: [PlanePoint] = []
+            var i = from
+            while true {
+                out.append(pts[i])
+                if i == to { break }
+                i = (i + 1) % n
+            }
+            return out
+        }
+        let first = douglasPeucker(chain(a, b), epsilon: epsilon)
+        let second = douglasPeucker(chain(b, a), epsilon: epsilon)
+        // 両端が重なるので、2本目の両端を落としてつなぐ
+        return first + Array(second.dropFirst().dropLast())
+    }
+
+    static func douglasPeucker(_ pts: [PlanePoint], epsilon: Double) -> [PlanePoint] {
+        guard pts.count > 2 else { return pts }
+        var keep = [Bool](repeating: false, count: pts.count)
+        keep[0] = true; keep[pts.count - 1] = true
+        var stack: [(Int, Int)] = [(0, pts.count - 1)]
+        while let (lo, hi) = stack.popLast() {
+            guard hi > lo + 1 else { continue }
+            let a = pts[lo], b = pts[hi]
+            let dx = b.x - a.x, dy = b.y - a.y
+            let len = hypot(dx, dy)
+            var far = -1, farDist = epsilon
+            for i in (lo + 1)..<hi {
+                let d = len < 1e-12
+                    ? hypot(pts[i].x - a.x, pts[i].y - a.y)
+                    : abs(dy * pts[i].x - dx * pts[i].y + b.x * a.y - b.y * a.x) / len
+                if d > farDist { farDist = d; far = i }
+            }
+            if far >= 0 {
+                keep[far] = true
+                stack.append((lo, far)); stack.append((far, hi))
+            }
+        }
+        return zip(pts, keep).filter { $0.1 }.map { $0.0 }
+    }
+
+    /// 輪郭を弧長で等間隔に取り直す(追従の代表点や点数上限に使う)。
+    public static func resampleContour(_ points: [PlanePoint], count: Int) -> [PlanePoint] {
+        guard points.count >= 3, count >= 3 else { return points }
+        var lengths: [Double] = []
+        var total = 0.0
+        for i in points.indices {
+            let a = points[i], b = points[(i + 1) % points.count]
+            let d = hypot(b.x - a.x, b.y - a.y)
+            lengths.append(d); total += d
+        }
+        guard total > 1e-12 else { return points }
+        var out: [PlanePoint] = []
+        var seg = 0, segStart = 0.0
+        for k in 0..<count {
+            let target = total * Double(k) / Double(count)
+            while seg < points.count - 1, segStart + lengths[seg] < target {
+                segStart += lengths[seg]; seg += 1
+            }
+            let a = points[seg], b = points[(seg + 1) % points.count]
+            let f = lengths[seg] > 1e-12 ? min(max((target - segStart) / lengths[seg], 0), 1) : 0
+            out.append(PlanePoint(x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f))
+        }
+        return out
+    }
+
+    /// 輪郭の滑らかさ(Chaikin の角切り)。amount 0 でそのまま、1 で強く丸める。
+    /// 点数は増やさない(保存点列と描画の対応を保つため、同じ点数を返す)。
+    public static func smoothContour(_ points: [PlanePoint], amount: Double) -> [PlanePoint] {
+        let k = min(max(amount, 0), 1)
+        guard points.count >= 3, k > 0 else { return points }
+        // 近傍平均との混ぜ。強さで繰り返し回数を変える
+        var pts = points
+        let rounds = k < 0.34 ? 1 : (k < 0.67 ? 2 : 3)
+        let w = 0.06 + 0.16 * k   // 両隣への重み(強すぎると尖った形が潰れる)
+        for _ in 0..<rounds {
+            let n = pts.count
+            pts = (0..<n).map { i in
+                let prev = pts[(i + n - 1) % n], cur = pts[i], next = pts[(i + 1) % n]
+                return PlanePoint(x: cur.x * (1 - 2 * w) + (prev.x + next.x) * w,
+                                  y: cur.y * (1 - 2 * w) + (prev.y + next.y) * w)
+            }
+        }
+        return pts
+    }
+
+    /// 輪郭から推定した四隅(最小面積の外接回転矩形。左上・右上・右下・左下)。
+    /// 「奥行きに合わせる」を任意輪郭へ使うときの透視先。近似であることに注意。
+    public static func estimatedQuad(of points: [PlanePoint]) -> [PlanePoint]? {
+        let hull = convexHull(points)
+        guard hull.count >= 3 else {
+            guard let b = bounds(of: points) else { return nil }
+            return [PlanePoint(x: b.minX, y: b.minY), PlanePoint(x: b.maxX, y: b.minY),
+                    PlanePoint(x: b.maxX, y: b.maxY), PlanePoint(x: b.minX, y: b.maxY)]
+        }
+        var best: (area: Double, corners: [PlanePoint])?
+        for i in hull.indices {
+            let a = hull[i], b = hull[(i + 1) % hull.count]
+            let angle = atan2(b.y - a.y, b.x - a.x)
+            let cosA = cos(-angle), sinA = sin(-angle)
+            var minX = Double.greatestFiniteMagnitude, minY = Double.greatestFiniteMagnitude
+            var maxX = -Double.greatestFiniteMagnitude, maxY = -Double.greatestFiniteMagnitude
+            for p in hull {
+                let x = p.x * cosA - p.y * sinA, y = p.x * sinA + p.y * cosA
+                minX = min(minX, x); minY = min(minY, y)
+                maxX = max(maxX, x); maxY = max(maxY, y)
+            }
+            let area = (maxX - minX) * (maxY - minY)
+            if best == nil || area < best!.area {
+                let cosB = cos(angle), sinB = sin(angle)
+                func back(_ x: Double, _ y: Double) -> PlanePoint {
+                    PlanePoint(x: x * cosB - y * sinB, y: x * sinB + y * cosB)
+                }
+                best = (area, [back(minX, minY), back(maxX, minY), back(maxX, maxY), back(minX, maxY)])
+            }
+        }
+        guard var corners = best?.corners else { return nil }
+        // 左上から時計回りにそろえる(重心まわりの角度順にして、左上を先頭へ)
+        let cx = corners.map(\.x).reduce(0, +) / 4, cy = corners.map(\.y).reduce(0, +) / 4
+        corners.sort { atan2($0.y - cy, $0.x - cx) < atan2($1.y - cy, $1.x - cx) }
+        // atan2 昇順は左上(-135°付近)から始まる並びになるよう回す
+        if let start = corners.indices.min(by: { corners[$0].x + corners[$0].y < corners[$1].x + corners[$1].y }) {
+            corners = Array(corners[start...] + corners[..<start])
+        }
+        // 画面座標(y下)では角度昇順が時計回り。左上→右上→右下→左下になっているか面積の符号で確かめる
+        if polygonArea(corners) < 0 { corners = [corners[0], corners[3], corners[2], corners[1]] }
+        return corners
+    }
+
+    /// 凸包(Andrew の単調鎖)。反時計回り・始点の重複なし。
+    public static func convexHull(_ points: [PlanePoint]) -> [PlanePoint] {
+        let pts = points.filter { $0.isFinite }.sorted { $0.x != $1.x ? $0.x < $1.x : $0.y < $1.y }
+        guard pts.count >= 3 else { return pts }
+        func cross(_ o: PlanePoint, _ a: PlanePoint, _ b: PlanePoint) -> Double {
+            (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x)
+        }
+        var lower: [PlanePoint] = [], upper: [PlanePoint] = []
+        for p in pts {
+            while lower.count >= 2, cross(lower[lower.count - 2], lower[lower.count - 1], p) <= 0 {
+                lower.removeLast()
+            }
+            lower.append(p)
+        }
+        for p in pts.reversed() {
+            while upper.count >= 2, cross(upper[upper.count - 2], upper[upper.count - 1], p) <= 0 {
+                upper.removeLast()
+            }
+            upper.append(p)
+        }
+        lower.removeLast(); upper.removeLast()
+        return lower + upper
+    }
+
+    /// 輪郭候補の並び替えと重複除去。面積が小さすぎる・画面ほぼ全体のものは落とし、
+    /// 信頼度と面積で並べる。
+    public static func rankContourCandidates(_ candidates: [ScreenFitContourCandidate])
+        -> [ScreenFitContourCandidate] {
+        func score(_ c: ScreenFitContourCandidate) -> Double {
+            guard c.points.count >= 3 else { return -1 }
+            let area = abs(polygonArea(c.points))
+            guard area > 0.002, area < 0.92 else { return -1 }
+            return c.confidence * 2 + min(area, 0.6)
+        }
+        let sorted = candidates.filter { score($0) >= 0 }.sorted { score($0) > score($1) }
+        var kept: [ScreenFitContourCandidate] = []
+        for c in sorted {
+            guard let cb = bounds(of: c.points) else { continue }
+            let duplicate = kept.contains { k in
+                guard let kb = bounds(of: k.points) else { return false }
+                return abs(kb.minX - cb.minX) < 0.02 && abs(kb.minY - cb.minY) < 0.02
+                    && abs(kb.maxX - cb.maxX) < 0.02 && abs(kb.maxY - cb.maxY) < 0.02
+            }
+            if !duplicate { kept.append(c) }
+        }
+        return Array(kept.prefix(8))
+    }
+
+    // MARK: 顔
+
+    /// 顔の回転矩形4点から、顔の範囲(faceRange)の四角形を取り出す。
+    /// 顔矩形の中の位置(横 u・縦 v、どちらも 0〜1)を双線形で写すので傾きに沿う。
+    /// 範囲の目安: 目元は縦 0.28〜0.52、口元は 0.62〜0.90(顔検出枠の一般的な位置)。
+    public static func faceRangeQuad(points: [PlanePoint], range: String) -> [PlanePoint]? {
+        guard points.count == 4 else { return nil }
+        let (u0, v0, u1, v1): (Double, Double, Double, Double)
+        switch range {
+        case "eyes": (u0, v0, u1, v1) = (0.04, 0.28, 0.96, 0.52)
+        case "mouth": (u0, v0, u1, v1) = (0.10, 0.62, 0.90, 0.90)
+        case "upper": (u0, v0, u1, v1) = (0, 0, 1, 0.5)
+        case "lower": (u0, v0, u1, v1) = (0, 0.5, 1, 1)
+        default: return points   // full
+        }
+        func at(_ u: Double, _ v: Double) -> PlanePoint {
+            let top = PlanePoint(x: points[0].x + (points[1].x - points[0].x) * u,
+                                 y: points[0].y + (points[1].y - points[0].y) * u)
+            let bottom = PlanePoint(x: points[3].x + (points[2].x - points[3].x) * u,
+                                    y: points[3].y + (points[2].y - points[3].y) * u)
+            return PlanePoint(x: top.x + (bottom.x - top.x) * v,
+                              y: top.y + (bottom.y - top.y) * v)
+        }
+        return [at(u0, v0), at(u1, v0), at(u1, v1), at(u0, v1)]
+    }
+
+    /// 顔の枠(正規化・左上原点)と傾きから回転矩形の4点を作る。
+    /// roll はラジアン(正で顔が時計回りに傾く想定。Vision の roll は左下原点基準なので
+    /// 呼び出し側で符号を合わせて渡す)。
+    public static func faceQuad(rect: CGRect, roll: Double) -> [PlanePoint] {
+        let cx = Double(rect.midX), cy = Double(rect.midY)
+        let hw = Double(rect.width) / 2, hh = Double(rect.height) / 2
+        let cosR = cos(roll), sinR = sin(roll)
+        return [(-hw, -hh), (hw, -hh), (hw, hh), (-hw, hh)].map { (dx, dy) in
+            PlanePoint(x: cx + dx * cosR - dy * sinR, y: cy + dx * sinR + dy * cosR)
+        }
+    }
 }
 
 /// 当てはめ先の編集(純粋関数)。UI・プレビュードラッグ・追従の焼き込みで共用する。
@@ -519,6 +847,13 @@ public enum ScreenFitEditing {
             }
         case .ellipse:
             return [PlanePoint(x: 0.5, y: 0.5), PlanePoint(x: 0.72, y: 0.72)]
+        case .contour:
+            // 不規則な丸みのある形(輪郭点の手動調整の出発点)
+            return (0..<10).map { i in
+                let a = Double(i) / 10 * 2 * Double.pi - Double.pi / 2
+                let r = 0.22 + 0.04 * sin(Double(i) * 2.3)
+                return PlanePoint(x: 0.5 + r * cos(a), y: 0.5 + r * sin(a))
+            }
         }
     }
 
@@ -554,6 +889,51 @@ public enum ScreenFitEditing {
         return r.normalized
     }
 
+    /// 輪郭点を1つ足す(index の点と次の点の間)。全キーフレームへ同じ位置に足して
+    /// 点数をそろえる(補間が壊れないように)。輪郭・多角形用。
+    public static func insertingPoint(_ region: ScreenFitRegion, after index: Int) -> ScreenFitRegion {
+        var r = region
+        guard r.shapeKind == .contour || r.shapeKind == .polygon else { return region }
+        r.shapeKeyframes = r.shapeKeyframes.map { kf in
+            guard kf.points.indices.contains(index), kf.points.count < 128 else { return kf }
+            let a = kf.points[index], b = kf.points[(index + 1) % kf.points.count]
+            var pts = kf.points
+            pts.insert(PlanePoint(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2), at: index + 1)
+            return ScreenFitShapeKeyframe(t: kf.t, points: pts)
+        }
+        return r.normalized
+    }
+
+    /// 輪郭点を1つ消す。全キーフレームから同じ番号を消して点数をそろえる。3点未満にはしない。
+    public static func removingPoint(_ region: ScreenFitRegion, index: Int) -> ScreenFitRegion {
+        var r = region
+        guard r.shapeKind == .contour || r.shapeKind == .polygon else { return region }
+        r.shapeKeyframes = r.shapeKeyframes.map { kf in
+            guard kf.points.count > 3, kf.points.indices.contains(index) else { return kf }
+            var pts = kf.points
+            pts.remove(at: index)
+            return ScreenFitShapeKeyframe(t: kf.t, points: pts)
+        }
+        return r.normalized
+    }
+
+    /// 輪郭の細かさ(contourSimplify)を変えて点列を作り直す。
+    /// いまの形を間引いて点数を決め、全キーフレームをその点数へ等間隔に取り直す
+    /// (点数が時刻でばらつくと補間できないため)。手で直した点の位置は近似になる。
+    public static func resimplifyingContour(_ region: ScreenFitRegion, amount: Double,
+                                            at t: Double) -> ScreenFitRegion {
+        var r = region
+        r.contourSimplify = min(max(amount, 0), 1)
+        guard r.shapeKind == .contour, let current = r.shapePoints(at: t) else { return r.normalized }
+        let simplified = ScreenFitMath.simplifyContour(current, amount: amount)
+        guard simplified.count >= 3 else { return r.normalized }
+        r.shapeKeyframes = r.shapeKeyframes.map { kf in
+            ScreenFitShapeKeyframe(t: kf.t,
+                                   points: ScreenFitMath.resampleContour(kf.points, count: simplified.count))
+        }
+        return r.normalized
+    }
+
     /// 追従結果を焼き込む。`from` より前のキーフレームは残し、それ以降を差し替える。
     public static func applyingTracking(_ region: ScreenFitRegion,
                                         samples: [(t: Double, points: [PlanePoint])],
@@ -576,7 +956,8 @@ public enum ScreenFitAssignments {
     public static func forClip(_ clipId: String, in project: Project) -> [(base: Clip, region: ScreenFitRegion)] {
         var out: [(base: Clip, region: ScreenFitRegion)] = []
         for base in project.allClips {
-            for region in base.screenFitRegions ?? [] where region.assignedClipId == clipId {
+            for region in base.screenFitRegions ?? []
+            where region.assignedClipId == clipId && !region.isFaceEffectOnly {
                 out.append((base, region))
             }
         }

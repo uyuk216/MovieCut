@@ -283,6 +283,9 @@ final class ProjectModel: ObservableObject {
     /// 当てはめ(仕様12)の自動検出候補と、その土台クリップ。保存しない。
     @Published var screenFitCandidates: [ScreenFitCandidate] = []
     @Published var screenFitCandidateClipId: String? = nil
+    /// 当てはめ拡張: 任意輪郭・顔の自動認識候補。保存しない。
+    @Published var screenFitContourCandidates: [ScreenFitContourCandidate] = []
+    @Published var screenFitFaceCandidates: [ScreenFitFaceCandidate] = []
     /// インスペクタで開いている当てはめ先。保存しない。
     @Published var screenFitSelectedRegionId: String? = nil
     /// オブジェクトマスクの矩形指定の下書き(キャンバスに対する割合・左上原点。保存しない)。

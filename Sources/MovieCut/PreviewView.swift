@@ -76,6 +76,8 @@ struct PreviewView: NSViewRepresentable {
         }
         if model.screenFitCandidateClipId == c.id {
             target.screenFitCandidateOutlines = model.screenFitCandidates.map { $0.quad.corners }
+                + model.screenFitContourCandidates.map { $0.points }
+                + model.screenFitFaceCandidates.map { $0.points }
         }
         return target
     }
@@ -101,7 +103,13 @@ func previewScreenFitOutline(region: ScreenFitRegion, points: [PlanePoint]) -> [
             for r in (1..<(rows - 1)).reversed() { outline.append(points[r * cols]) }
             return outline
     case .quad, .polygon:
+        // 顔領域は顔の範囲の枠も見えるよう、範囲の四角形を輪郭にする
+        if region.isFace, let quad = ScreenFitMath.faceRangeQuad(points: points, range: region.faceRange) {
+            return quad
+        }
         return points
+    case .contour:
+        return ScreenFitMath.smoothContour(points, amount: region.contourSmoothOrDefault)
     }
 }
 

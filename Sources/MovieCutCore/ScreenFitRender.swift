@@ -14,6 +14,11 @@ import CoreGraphics
 // - メッシュ: 格子セルごとにホモグラフィで変形。
 // - 丸 + 形にくり抜く(clip): 歪めず楕円の輪郭で切り抜く。
 // - 丸 + 曲がりに合わせて巻く(wrap): 円柱/球面状に読み位置を進め、端が曲面に沿う。
+// - 任意輪郭(contour): 輪郭でくり抜くのが基本。方式は既存の quadMode / curveMode を流用し、
+//   優先順は 巻く(wrap) > 奥行きに合わせる(perspective、輪郭から推定した四隅へ透視) >
+//   見え方そのまま・くり抜く(flat/clip、外接範囲基準)。いずれも輪郭クリップ付きの近似。
+// - 顔(anchorKind=face): 素材は顔の範囲の四角形へ通常どおり当てはめる(呼び出し側が
+//   範囲の四点へ変換)。モザイク/ぼかしは `renderFaceEffect` で土台のその範囲へ掛ける。
 // 余白(fit の余り・余白幅)は透明/背景色/ぼかし(素材を小さくした絵)で埋める。
 // 縁のぼかし・明るさ・色味寄せ・反射は画素ごとに掛ける。
 
@@ -92,6 +97,99 @@ public enum ScreenFitRender {
         return ctx.makeImage()
     }
 
+    /// 顔のモザイク/ぼかし。土台の絵の、顔の範囲(faceRange)の四角形の中だけを
+    /// モザイクまたはぼかしにした、キャンバス大の透明な絵を返す(土台の上に重ねる)。
+    /// 当てる素材は不要。範囲の外は透明なので、土台の絵がそのまま見える。
+    public static func renderFaceEffect(base: CGImage, region: ScreenFitRegion,
+                                        points: [PlanePoint],
+                                        canvasWidth: Int, canvasHeight: Int) -> CGImage? {
+        guard canvasWidth > 0, canvasHeight > 0, region.isFaceEffectOnly,
+              let quad = ScreenFitMath.faceRangeQuad(points: points, range: region.faceRange),
+              PlanarQuad(corners: quad).isValid,
+              let sampler = PixelSampler(image: base) else { return nil }
+        let bbox = ScreenFitMath.bounds(of: quad) ?? (0, 0, 1, 1)
+        let w = canvasWidth, h = canvasHeight
+        // モザイクのブロックとぼかしの半径は、既存顔ぼかしの大きさ感(1080p基準)と
+        // 顔の大きさの両方で決める(小さいキャンバス・小さい顔でも効果が見えるように)
+        let faceBounds = ScreenFitMath.bounds(of: points) ?? bbox
+        let faceWidthPx = (faceBounds.maxX - faceBounds.minX) * Double(w)
+        let faceHeightPx = (faceBounds.maxY - faceBounds.minY) * Double(h)
+        let blockPx = max(4.0, FaceBlur.blockSize(strength: 0.7, scale: Double(h) / 1080),
+                          faceWidthPx / 8)
+        let blurRadiusPx = max(2.0, FaceBlur.sigma(strength: 0.7, scale: Double(h) / 1080),
+                               faceHeightPx * 0.10)
+        var dst = [UInt8](repeating: 0, count: w * h * 4)
+        let x0 = max(0, Int((bbox.minX * Double(w)).rounded(.down)))
+        let x1 = min(w - 1, Int((bbox.maxX * Double(w)).rounded(.up)))
+        let y0 = max(0, Int((bbox.minY * Double(h)).rounded(.down)))
+        let y1 = min(h - 1, Int((bbox.maxY * Double(h)).rounded(.up)))
+        guard x1 >= x0, y1 >= y0 else { return nil }
+        // 縁が硬く見えないよう、最低限の縁ぼかしを掛ける
+        let feather = max(region.featherOrDefault, 0.02)
+        for py in y0...y1 {
+            for px in x0...x1 {
+                let p = PlanePoint(x: (Double(px) + 0.5) / Double(w), y: (Double(py) + 0.5) / Double(h))
+                guard ScreenFitMath.pointInPolygon(p, quad) else { continue }
+                var alpha = region.opacityOrDefault
+                if feather > 0 {
+                    alpha *= min(max(edgeDistance(p, polygon: quad) / feather, 0), 1)
+                    if alpha <= 0 { continue }
+                }
+                let rgba: (Double, Double, Double, Double)
+                if region.faceEffect == "blur" {
+                    // 周囲を重み付きで平均する(ガウスぼかしの近似)
+                    var acc = (0.0, 0.0, 0.0, 0.0), weightSum = 0.0
+                    for oy in [-1.0, -0.5, 0.0, 0.5, 1.0] {
+                        for ox in [-1.0, -0.5, 0.0, 0.5, 1.0] {
+                            let weight = exp(-(ox * ox + oy * oy) * 1.5)
+                            let c = sampler.sample(
+                                u: min(max(p.x + ox * blurRadiusPx / Double(w), 0), 1),
+                                v: min(max(p.y + oy * blurRadiusPx / Double(h), 0), 1))
+                            acc.0 += c.0 * weight; acc.1 += c.1 * weight
+                            acc.2 += c.2 * weight; acc.3 += c.3 * weight
+                            weightSum += weight
+                        }
+                    }
+                    rgba = (acc.0 / weightSum, acc.1 / weightSum,
+                            acc.2 / weightSum, acc.3 / weightSum)
+                } else {
+                    // ブロック内の平均色で塗る(中心1点だと目などがそのまま残る)
+                    let bx = (Double(px) / blockPx).rounded(.down) * blockPx
+                    let by = (Double(py) / blockPx).rounded(.down) * blockPx
+                    var acc = (0.0, 0.0, 0.0, 0.0)
+                    for oy in [0.25, 0.5, 0.75] {
+                        for ox in [0.25, 0.5, 0.75] {
+                            let c = sampler.sample(
+                                u: min(max((bx + blockPx * ox) / Double(w), 0), 1),
+                                v: min(max((by + blockPx * oy) / Double(h), 0), 1))
+                            acc.0 += c.0; acc.1 += c.1; acc.2 += c.2; acc.3 += c.3
+                        }
+                    }
+                    rgba = (acc.0 / 9, acc.1 / 9, acc.2 / 9, acc.3 / 9)
+                }
+                write(&dst, at: (py * w + px) * 4, rgba: (rgba.0, rgba.1, rgba.2, 1), alpha: alpha)
+            }
+        }
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let ctx = CGContext(data: &dst, width: w, height: h, bitsPerComponent: 8,
+                                  bytesPerRow: w * 4, space: space,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        return ctx.makeImage()
+    }
+
+    /// 点から多角形の縁までの距離(正規化座標)。縁ぼかし用。
+    static func edgeDistance(_ p: PlanePoint, polygon: [PlanePoint]) -> Double {
+        var best = Double.greatestFiniteMagnitude
+        for i in polygon.indices {
+            let a = polygon[i], b = polygon[(i + 1) % polygon.count]
+            let dx = b.x - a.x, dy = b.y - a.y
+            let len2 = dx * dx + dy * dy
+            let f = len2 > 1e-18 ? min(max(((p.x - a.x) * dx + (p.y - a.y) * dy) / len2, 0), 1) : 0
+            best = min(best, hypot(p.x - (a.x + dx * f), p.y - (a.y + dy * f)))
+        }
+        return best
+    }
+
     /// 土台の絵の、領域の外接矩形の中の平均色(色味寄せ用)。粗く間引いて測る。
     public static func averageColor(of image: CGImage, region: ScreenFitRegion,
                                     points: [PlanePoint]) -> (r: Double, g: Double, b: Double)? {
@@ -159,6 +257,38 @@ public enum ScreenFitRender {
                     return (u, v, edgeDist(u: u, v: v))
                 }
                 return nil
+            }
+        case .contour:
+            // 任意輪郭: 輪郭でくり抜くのが基本。巻く > 奥行き > 見え方そのまま の優先順
+            // (quadMode / curveMode の流用。いずれも近似で、輪郭クリップは常に掛ける)。
+            let outline = ScreenFitMath.smoothContour(points, amount: region.contourSmoothOrDefault)
+            guard outline.count >= 3 else { return nil }
+            let ob = ScreenFitMath.bounds(of: outline) ?? bbox
+            let obw = max(ob.maxX - ob.minX, 1e-9), obh = max(ob.maxY - ob.minY, 1e-9)
+            let wrap = region.curveMode == "wrap"
+            let strength = region.curveStrengthOrDefault
+            var inv: [[Double]]?
+            if !wrap, region.quadMode == "perspective",
+               let corners = ScreenFitMath.estimatedQuad(of: outline) {
+                let unit = PlanarQuad(topLeft: PlanePoint(x: 0, y: 0), topRight: PlanePoint(x: 1, y: 0),
+                                      bottomRight: PlanePoint(x: 1, y: 1), bottomLeft: PlanePoint(x: 0, y: 1))
+                inv = PlanarMath.homography(from: PlanarQuad(corners: corners), to: unit)
+            }
+            return { p in
+                guard ScreenFitMath.pointInPolygon(p, outline) else { return nil }
+                let edge = edgeDistance(p, polygon: outline) / max(obw, obh)
+                if wrap {
+                    // 外接範囲の中心基準で曲面に巻く(楕円の巻きと同じ読み位置の進め方)
+                    let dx = (p.x - (ob.minX + obw / 2)) / (obw / 2)
+                    let dy = (p.y - (ob.minY + obh / 2)) / (obh / 2)
+                    let uv = ScreenFitMath.wrapUV(dx: dx, dy: dy, strength: strength)
+                    return (uv.u, uv.v, edge)
+                }
+                if let inv, let q = PlanarMath.apply(inv, to: p) {
+                    return (min(max(q.x, 0), 1), min(max(q.y, 0), 1), edge)
+                }
+                // 見え方そのまま収める / 形にくり抜く: 外接範囲基準で歪めない
+                return ((p.x - ob.minX) / obw, (p.y - ob.minY) / obh, edge)
             }
         case .mesh:
             let cols = region.meshColsOrDefault, rows = region.meshRowsOrDefault

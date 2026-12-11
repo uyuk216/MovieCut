@@ -249,6 +249,9 @@ public struct Renderer {
                             ctx.setBlendMode(blendMode.cgBlendMode)
                         }
                         drawClipStack(c, pose: pose, mask: mask, t: t, ctx: ctx, W: W, H: H, layerSourceOver: false)
+                        // 当てはめ拡張: 顔のモザイク/ぼかしは土台の描画直後にその範囲へ掛ける
+                        // (当てる素材は不要。プレビューも書き出しもこの経路で一致する)
+                        drawScreenFitFaceEffects(c, t: t, ctx: ctx, W: W, H: H)
                         if c.blendMode != nil { ctx.restoreGState() }
                         if mask != nil { ctx.restoreGState() }
                     }
@@ -680,6 +683,22 @@ public struct Renderer {
     }
 
     /// image / video / text を現在の alpha で描く。
+    /// 当てはめ拡張: 土台クリップの顔領域(モザイク/ぼかし)を土台の絵の上に重ねる。
+    /// 座標は他の当てはめと同じく「土台がキャンバスいっぱい」前提(既知の割り切り)。
+    func drawScreenFitFaceEffects(_ c: Clip, t: Double, ctx: CGContext, W: Double, H: Double) {
+        guard c.type == .image || c.type == .video,
+              let regions = c.screenFitRegions,
+              regions.contains(where: { $0.visible && $0.isFaceEffectOnly }),
+              let baseFrame = trackingFrame(of: c, at: t) else { return }
+        for region in regions where region.visible && region.isFaceEffectOnly {
+            guard let points = region.shapePoints(at: t - c.start),
+                  let overlay = ScreenFitRender.renderFaceEffect(
+                    base: baseFrame, region: region, points: points,
+                    canvasWidth: Int(W.rounded()), canvasHeight: Int(H.rounded())) else { continue }
+            drawCG(ctx, overlay, CGRect(x: 0, y: 0, width: W, height: H))
+        }
+    }
+
     /// 順序: 切り抜き → 反転 → 拡大 → (クリップの中心まわりに)回転 → (x, y) へ移動。何も変形しないクリップは従来と同じ描き方。
     func drawClipContent(_ c: Clip, pose: ClipPose, t: Double, ctx: CGContext, W: Double, H: Double, fastFade: Bool = false, fadeAlpha: Double = 1) {
         switch c.type {
@@ -730,7 +749,11 @@ public struct Renderer {
                 if !assignments.isEmpty {
                     for (base, region) in assignments where region.visible {
                         guard t >= base.start, t < base.start + base.duration,
-                              let points = region.shapePoints(at: t - base.start) else { continue }
+                              let shapePoints = region.shapePoints(at: t - base.start) else { continue }
+                        // 顔領域は顔の範囲(目元・口元など)の四角形へ素材を当てる
+                        let points = region.isFace
+                            ? (ScreenFitMath.faceRangeQuad(points: shapePoints, range: region.faceRange) ?? shapePoints)
+                            : shapePoints
                         var source = im
                         // 当てる素材の開始位置・再生速度の調整(領域ごと)
                         if c.type == .video, let src = c.src,

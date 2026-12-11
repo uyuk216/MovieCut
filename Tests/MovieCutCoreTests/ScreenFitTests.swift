@@ -327,3 +327,317 @@ final class ScreenFitTests: XCTestCase {
         XCTAssertLessThan(best, 0.01, "画面面候補の最大四隅誤差が大きすぎる: \(best)")
     }
 }
+
+// MARK: - 当てはめ拡張(任意輪郭・顔トラッカー)
+
+extension ScreenFitTests {
+    private func contourPoints() -> [PlanePoint] {
+        // 不規則な星型に近い輪郭
+        [(0.50, 0.15), (0.60, 0.38), (0.85, 0.35), (0.66, 0.52), (0.78, 0.80),
+         (0.50, 0.64), (0.22, 0.80), (0.34, 0.52), (0.15, 0.35), (0.40, 0.38)]
+            .map { PlanePoint(x: $0.0, y: $0.1) }
+    }
+
+    func testContourAndFaceKeysRoundTripAndDefaultsOmitted() throws {
+        var contour = ScreenFitEditing.newRegion(kind: .contour, name: "形1", at: 0,
+                                                 points: contourPoints())
+        contour.contourSimplify = 0.6
+        contour.contourSmooth = 0.4
+        contour.quadMode = "flat"
+        contour.curveMode = "wrap"
+        var face = ScreenFitEditing.newRegion(kind: .quad, name: "顔1", at: 0, points: [
+            PlanePoint(x: 0.35, y: 0.2), PlanePoint(x: 0.65, y: 0.2),
+            PlanePoint(x: 0.65, y: 0.7), PlanePoint(x: 0.35, y: 0.7),
+        ])
+        face.anchorKind = "face"
+        face.faceRange = "eyes"
+        face.faceEffect = "mosaic"
+        // 既定値の領域は新キーを書かない
+        let plain = ScreenFitEditing.newRegion(kind: .contour, name: "形2", at: 0,
+                                               points: contourPoints())
+        let plainJSON = String(decoding: try JSONEncoder().encode(plain), as: UTF8.self)
+        for key in ["contourSimplify", "contourSmooth", "anchorKind", "faceRange", "faceEffect"] {
+            XCTAssertFalse(plainJSON.contains(key), "既定値なのに \(key) が書かれている")
+        }
+        for region in [contour, face] {
+            let data = try JSONEncoder().encode(region)
+            let back = try JSONDecoder().decode(ScreenFitRegion.self, from: data)
+            XCTAssertEqual(back, region)
+            let again = try JSONDecoder().decode(ScreenFitRegion.self,
+                                                 from: JSONEncoder().encode(back))
+            XCTAssertEqual(again, back, "往復が安定していない")
+        }
+        let faceJSON = String(decoding: try JSONEncoder().encode(face), as: UTF8.self)
+        XCTAssertTrue(faceJSON.contains("\"anchorKind\":\"face\"") || faceJSON.contains("\"anchorKind\" : \"face\""))
+        XCTAssertTrue(faceJSON.contains("mosaic"))
+        // 知らないキーと新キーの共存
+        let json = #"{"id":"r2","name":"形","shapeKind":"contour","shapeKeyframes":[{"t":0,"points":[{"x":0.2,"y":0.2},{"x":0.8,"y":0.2},{"x":0.5,"y":0.8}]}],"contourSimplify":0.5,"futureKey":3}"#
+        let decoded = try JSONDecoder().decode(ScreenFitRegion.self, from: Data(json.utf8))
+        XCTAssertEqual(decoded.shapeKind, .contour)
+        XCTAssertEqual(decoded.contourSimplifyOrDefault, 0.5, accuracy: 1e-9)
+        XCTAssertTrue(String(decoding: try JSONEncoder().encode(decoded), as: UTF8.self)
+            .contains("futureKey"))
+        // 範囲外・不正値は整える
+        var bad = face
+        bad.faceRange = "nose"; bad.faceEffect = "sparkle"; bad.anchorKind = "dog"
+        bad.contourSimplify = 5
+        let normalized = bad.normalized
+        XCTAssertEqual(normalized.faceRange, "full")
+        XCTAssertEqual(normalized.faceEffect, "material")
+        XCTAssertEqual(normalized.anchorKind, "shape")
+        XCTAssertEqual(normalized.contourSimplifyOrDefault, 1, accuracy: 1e-9)
+    }
+
+    func testSimplifyAndSmoothContour() {
+        // 円周上の多点
+        let circle = (0..<360).map { i -> PlanePoint in
+            let a = Double(i) / 360 * 2 * Double.pi
+            return PlanePoint(x: 0.5 + 0.3 * cos(a), y: 0.5 + 0.3 * sin(a))
+        }
+        let fine = ScreenFitMath.simplifyContour(circle, amount: 0)
+        let coarse = ScreenFitMath.simplifyContour(circle, amount: 1)
+        XCTAssertLessThanOrEqual(fine.count, 64)
+        XCTAssertLessThan(coarse.count, fine.count)
+        XCTAssertGreaterThanOrEqual(coarse.count, 3)
+        // 間引いても面積が大きく崩れない
+        XCTAssertEqual(abs(ScreenFitMath.polygonArea(coarse)),
+                       abs(ScreenFitMath.polygonArea(circle)), accuracy: 0.03)
+        let smoothed = ScreenFitMath.smoothContour(contourPoints(), amount: 1)
+        XCTAssertEqual(smoothed.count, contourPoints().count)
+        XCTAssertEqual(ScreenFitMath.smoothContour(contourPoints(), amount: 0), contourPoints())
+        // 推定四隅は輪郭をほぼ包む
+        let quad = ScreenFitMath.estimatedQuad(of: contourPoints())
+        XCTAssertEqual(quad?.count, 4)
+        if let quad {
+            XCTAssertGreaterThan(abs(ScreenFitMath.polygonArea(quad)), 0.2)
+        }
+    }
+
+    func testContourPointInsertDeleteAndResimplify() {
+        var region = ScreenFitEditing.newRegion(kind: .contour, name: "形", at: 0,
+                                                points: contourPoints())
+        region.shapeKeyframes.append(ScreenFitShapeKeyframe(
+            t: 2, points: contourPoints().map { PlanePoint(x: $0.x + 0.05, y: $0.y) }))
+        let inserted = ScreenFitEditing.insertingPoint(region, after: 0)
+        XCTAssertEqual(inserted.shapeKeyframes.map { $0.points.count }, [11, 11])
+        let removed = ScreenFitEditing.removingPoint(inserted, index: 1)
+        XCTAssertEqual(removed.shapeKeyframes.map { $0.points.count }, [10, 10])
+        let resimplified = ScreenFitEditing.resimplifyingContour(region, amount: 1, at: 0)
+        XCTAssertEqual(resimplified.contourSimplifyOrDefault, 1, accuracy: 1e-9)
+        let counts = Set(resimplified.shapeKeyframes.map { $0.points.count })
+        XCTAssertEqual(counts.count, 1, "全キーフレームで点数がそろっていない")
+        XCTAssertNotNil(resimplified.shapePoints(at: 1), "補間できない")
+    }
+
+    func testRenderContourAllModes() throws {
+        let source = solidImage()
+        // clip(flat+clip) / flat / perspective / wrap の全方式で、輪郭内だけに絵が入る
+        let combos: [(String, String)] = [("flat", "clip"), ("perspective", "clip"),
+                                           ("flat", "wrap"), ("perspective", "wrap")]
+        for (quadMode, curveMode) in combos {
+            var region = ScreenFitEditing.newRegion(kind: .contour, name: "形", at: 0,
+                                                    points: contourPoints())
+            region.quadMode = quadMode
+            region.curveMode = curveMode
+            region.contourSmooth = 0.3
+            let points = try XCTUnwrap(region.shapePoints(at: 0))
+            let img = try XCTUnwrap(ScreenFitRender.render(
+                source: source, region: region, points: points,
+                canvasWidth: 100, canvasHeight: 100), "\(quadMode)/\(curveMode)")
+            XCTAssertGreaterThan(pixel(img, x: 50, y: 50).3, 0.9,
+                                 "\(quadMode)/\(curveMode): 輪郭の中央は素材で埋まる")
+            XCTAssertLessThan(pixel(img, x: 3, y: 3).3, 0.1,
+                              "\(quadMode)/\(curveMode): 輪郭の外は透明")
+            XCTAssertLessThan(pixel(img, x: 50, y: 8).3, 0.1,
+                              "\(quadMode)/\(curveMode): 輪郭の上は透明")
+        }
+    }
+
+    func testFaceRangeQuadAndRoll() {
+        let face = [PlanePoint(x: 0.3, y: 0.2), PlanePoint(x: 0.7, y: 0.2),
+                    PlanePoint(x: 0.7, y: 0.8), PlanePoint(x: 0.3, y: 0.8)]
+        XCTAssertEqual(ScreenFitMath.faceRangeQuad(points: face, range: "full"), face)
+        let eyes = ScreenFitMath.faceRangeQuad(points: face, range: "eyes")!
+        XCTAssertEqual(eyes[0].y, 0.2 + 0.6 * 0.28, accuracy: 1e-9)
+        XCTAssertEqual(eyes[2].y, 0.2 + 0.6 * 0.52, accuracy: 1e-9)
+        let mouth = ScreenFitMath.faceRangeQuad(points: face, range: "mouth")!
+        XCTAssertGreaterThan(mouth[0].y, eyes[2].y, "口元は目元より下")
+        let upper = ScreenFitMath.faceRangeQuad(points: face, range: "upper")!
+        let lower = ScreenFitMath.faceRangeQuad(points: face, range: "lower")!
+        XCTAssertEqual(upper[2].y, lower[0].y, accuracy: 1e-9)
+        // 傾き: roll 正で右側が下がる(時計回り)
+        let tilted = ScreenFitMath.faceQuad(
+            rect: CGRect(x: 0.3, y: 0.2, width: 0.4, height: 0.6), roll: 0.3)
+        XCTAssertGreaterThan(tilted[1].y, tilted[0].y)
+        XCTAssertEqual(tilted.count, 4)
+    }
+
+    func testRenderFaceMosaicAndBlur() throws {
+        // 細かい市松模様の土台。モザイク/ぼかしで顔範囲の中だけ模様が潰れる
+        let size = 100
+        let ctx = CGContext(data: nil, width: size, height: size, bitsPerComponent: 8,
+                            bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        for y in 0..<10 {
+            for x in 0..<10 {
+                let white = (x + y) % 2 == 0
+                ctx.setFillColor(CGColor(srgbRed: white ? 1 : 0, green: white ? 1 : 0,
+                                         blue: white ? 1 : 0, alpha: 1))
+                ctx.fill(CGRect(x: x * 10, y: y * 10, width: 10, height: 10))
+            }
+        }
+        let base = ctx.makeImage()!
+        let facePoints = [PlanePoint(x: 0.3, y: 0.2), PlanePoint(x: 0.7, y: 0.2),
+                          PlanePoint(x: 0.7, y: 0.8), PlanePoint(x: 0.3, y: 0.8)]
+        for effect in ["mosaic", "blur"] {
+            var region = ScreenFitEditing.newRegion(kind: .quad, name: "顔", at: 0,
+                                                    points: facePoints)
+            region.anchorKind = "face"
+            region.faceRange = "eyes"
+            region.faceEffect = effect
+            let img = try XCTUnwrap(ScreenFitRender.renderFaceEffect(
+                base: base, region: region, points: facePoints,
+                canvasWidth: size, canvasHeight: size), effect)
+            // 目元帯(縦 0.368〜0.512)の中は不透明、帯の外(口元・顔の外)は透明
+            XCTAssertGreaterThan(pixel(img, x: 50, y: 44).3, 0.9, "\(effect): 目元は効果が掛かる")
+            XCTAssertLessThan(pixel(img, x: 50, y: 75).3, 0.1, "\(effect): 口元には掛からない")
+            XCTAssertLessThan(pixel(img, x: 10, y: 44).3, 0.1, "\(effect): 顔の外には掛からない")
+            if effect == "blur" {
+                // 市松の白黒が混ざって灰色に近づく
+                let p = pixel(img, x: 45, y: 44)
+                XCTAssertTrue(p.0 > 0.05 && p.0 < 0.95, "ぼかしで模様が潰れているはず: \(p.0)")
+            } else {
+                // モザイクはブロックの中が一色になる(市松の境目をまたいでも同じ色)
+                let a = pixel(img, x: 46, y: 44), b = pixel(img, x: 49, y: 44)
+                XCTAssertEqual(a.0, b.0, accuracy: 0.01, "モザイクのブロック内は一色のはず")
+            }
+        }
+        // material は土台効果ではない
+        var material = ScreenFitEditing.newRegion(kind: .quad, name: "顔", at: 0, points: facePoints)
+        material.anchorKind = "face"
+        XCTAssertNil(ScreenFitRender.renderFaceEffect(base: base, region: material,
+                                                      points: facePoints,
+                                                      canvasWidth: size, canvasHeight: size))
+    }
+
+    /// Vision輪郭検出が合成の不規則多角形と曲線形を拾い、輪郭の誤差が小さいこと
+    /// (2026-12-11 実機プローブ: 多角形1480点・楕円392点の生点列を確認)。
+    func testVisionDetectsSyntheticContours() throws {
+        let W = 640, H = 480
+        let ctx = CGContext(data: nil, width: W, height: H, bitsPerComponent: 8,
+                            bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        ctx.setFillColor(CGColor(srgbRed: 0.9, green: 0.9, blue: 0.9, alpha: 1))
+        ctx.fill(CGRect(x: 0, y: 0, width: W, height: H))
+        let truth = contourPoints()
+        ctx.setFillColor(CGColor(srgbRed: 0.1, green: 0.3, blue: 0.8, alpha: 1))
+        ctx.beginPath()
+        for (i, p) in truth.enumerated() {
+            let pt = CGPoint(x: p.x * Double(W), y: (1 - p.y) * Double(H))
+            if i == 0 { ctx.move(to: pt) } else { ctx.addLine(to: pt) }
+        }
+        ctx.closePath(); ctx.fillPath()
+        // 曲線の形(楕円)も置く
+        ctx.setFillColor(CGColor(srgbRed: 0.8, green: 0.2, blue: 0.2, alpha: 1))
+        ctx.fillEllipse(in: CGRect(x: 0.03 * Double(W), y: 0.03 * Double(H),
+                                   width: 0.16 * Double(W), height: 0.22 * Double(H)))
+        let image = try XCTUnwrap(ctx.makeImage())
+
+        let cands = VisionContourProvider().contourCandidates(in: image)
+        XCTAssertFalse(cands.isEmpty, "Visionが輪郭を1件も拾わなかった")
+        // 真の多角形に一番近い候補: 外接矩形と面積の誤差で測る
+        let truthBounds = ScreenFitMath.bounds(of: truth)!
+        let truthArea = abs(ScreenFitMath.polygonArea(truth))
+        var best = Double.greatestFiniteMagnitude
+        for c in cands {
+            guard let b = ScreenFitMath.bounds(of: c.points) else { continue }
+            let err = max(abs(b.minX - truthBounds.minX), abs(b.minY - truthBounds.minY),
+                          abs(b.maxX - truthBounds.maxX), abs(b.maxY - truthBounds.maxY),
+                          abs(abs(ScreenFitMath.polygonArea(c.points)) - truthArea))
+            best = min(best, err)
+        }
+        print("[screenfit] contour candidates=\(cands.count) bestError=\(best) points=\(cands.map { $0.points.count })")
+        XCTAssertLessThan(best, 0.03, "多角形候補の誤差が大きすぎる: \(best)")
+        XCTAssertTrue(cands.allSatisfy { $0.points.count <= 64 && $0.points.count >= 3 })
+    }
+
+    /// 輪郭点が多い形の追従(代表点+補間)。動く不規則形を前後へ追う。
+    func testContourTrackingFollowsMovingShape() throws {
+        let size = 160
+        func frame(at t: Double) -> CGImage? {
+            let k = Int((t * 10).rounded())
+            let ctx = CGContext(data: nil, width: size, height: size, bitsPerComponent: 8,
+                                bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+            ctx.setFillColor(CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1))
+            ctx.fill(CGRect(x: 0, y: 0, width: size, height: size))
+            ctx.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
+            // 星型を右へ動かす(中心 x = 55 + 3k)
+            let cx = 55.0 + 3.0 * Double(k), cy = 80.0
+            ctx.beginPath()
+            for i in 0..<20 {
+                let a = Double(i) / 20 * 2 * Double.pi
+                let r = i % 2 == 0 ? 38.0 : 20.0
+                let pt = CGPoint(x: cx + r * cos(a), y: Double(size) - (cy + r * sin(a)))
+                if i == 0 { ctx.move(to: pt) } else { ctx.addLine(to: pt) }
+            }
+            ctx.closePath(); ctx.fillPath()
+            return ctx.makeImage()
+        }
+        // t=0.5(k=5、中心x=70)での輪郭点(24点=代表点方式になる数)
+        let s = Double(size)
+        let start = (0..<24).map { i -> PlanePoint in
+            let a = Double(i) / 24 * 2 * Double.pi
+            let r = (i % 2 == 0 ? 38.0 : 20.0)
+            return PlanePoint(x: (70 + r * cos(a)) / s, y: (80 + r * sin(a)) / s)
+        }
+        let run = try XCTUnwrap(ScreenFitTracking.collect(
+            duration: 1, anchorTime: 0.5, startPoints: start, shapeKind: .contour,
+            smoothness: 0, frame: frame))
+        XCTAssertGreaterThan(run.samples.count, 6)
+        let first = try XCTUnwrap(run.samples.first)
+        let last = try XCTUnwrap(run.samples.last)
+        func centerX(_ pts: [PlanePoint]) -> Double { pts.map(\.x).reduce(0, +) / Double(pts.count) }
+        XCTAssertLessThan(centerX(first.points), centerX(start) - 0.03)
+        XCTAssertGreaterThan(centerX(last.points), centerX(start) + 0.03)
+        print("[screenfit] contour tracking samples=\(run.samples.count) firstCenterX=\(centerX(first.points)) lastCenterX=\(centerX(last.points)) truthLast=\(85.0 / 160) lostAt=\(String(describing: run.lostAt))")
+        XCTAssertEqual(last.points.count, start.count)
+    }
+
+    /// 顔追従の再検出併用(偽の検出器で検証。Visionは合成顔を検出しないため)。
+    func testFaceTrackingWithRedetectionAndLoss() throws {
+        struct FakeFaces: ScreenFitFaceDetecting {
+            // 顔が右へ動く。t は画像の明るさでは分からないので、呼び出し回数で進める
+            final class Counter: @unchecked Sendable { var n = 0 }
+            let counter = Counter()
+            func faceCandidates(in image: CGImage) -> [ScreenFitFaceCandidate] {
+                counter.n += 1
+                let x = 0.30 + 0.01 * Double(counter.n)
+                return [ScreenFitFaceCandidate(id: "f", points: [
+                    PlanePoint(x: x, y: 0.25), PlanePoint(x: x + 0.25, y: 0.25),
+                    PlanePoint(x: x + 0.25, y: 0.65), PlanePoint(x: x, y: 0.65),
+                ], confidence: 0.9, source: "native")]
+            }
+        }
+        let size = 64
+        func frame(at t: Double) -> CGImage? {
+            if t > 1.6 { return nil }   // 後半はコマが取れない=見失い
+            let ctx = CGContext(data: nil, width: size, height: size, bitsPerComponent: 8,
+                                bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+            ctx.setFillColor(CGColor(srgbRed: 0.5, green: 0.5, blue: 0.5, alpha: 1))
+            ctx.fill(CGRect(x: 0, y: 0, width: size, height: size))
+            return ctx.makeImage()
+        }
+        let start = [PlanePoint(x: 0.31, y: 0.25), PlanePoint(x: 0.56, y: 0.25),
+                     PlanePoint(x: 0.56, y: 0.65), PlanePoint(x: 0.31, y: 0.65)]
+        let run = try XCTUnwrap(ScreenFitTracking.collectFaceForward(
+            duration: 2, from: 0, startPoints: start, smoothness: 0,
+            detector: FakeFaces(), frame: frame))
+        XCTAssertGreaterThan(run.samples.count, 5)
+        let last = try XCTUnwrap(run.samples.last)
+        XCTAssertGreaterThan(last.points[0].x, start[0].x + 0.05, "再検出で右へ追えている")
+        // コマが取れなくなった先は見失いで止まる(暴走しない)
+        XCTAssertNotNil(run.lostAt)
+    }
+}

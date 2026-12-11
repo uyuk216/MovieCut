@@ -14,7 +14,7 @@ struct ScreenFitSection: View {
             VStack(alignment: .leading, spacing: 6) {
                 InspectorSection(title: "当てはめ")
                 if let p = model.objectTrackingProgress {
-                    ProgressView(value: p) { Text(L10n.t("画面を探しています…")) }
+                    ProgressView(value: p) { Text(L10n.t("探しています…")) }
                     Button(L10n.t("中止")) { model.cancelObjectTracking() }
                 } else {
                     HStack(spacing: 8) {
@@ -24,15 +24,29 @@ struct ScreenFitSection: View {
                         .help(L10n.t("いまのコマから、テレビやモニターらしい四角形を候補として出します"))
                     }
                     HStack(spacing: 8) {
+                        Button(L10n.t("形を自動で見つける")) {
+                            model.detectScreenFitContourCandidates(clipId: clip.id)
+                        }
+                        .help(L10n.t("いまのコマから、辺や輪郭のある形を候補として出します。どんな形でも当てはめ先にできます"))
+                        Button(L10n.t("顔を自動で見つける")) {
+                            model.detectScreenFitFaceCandidates(clipId: clip.id)
+                        }
+                        .help(L10n.t("いまのコマから顔を候補として出します。選ぶと顔に追従する当てはめ先になります"))
+                    }
+                    .controlSize(.small)
+                    HStack(spacing: 8) {
                         Text(L10n.t("当てはめ先を追加")).font(.caption).foregroundStyle(.secondary)
                         Button(L10n.t("四角")) { model.addScreenFitRegion(kind: .quad, baseClipId: clip.id) }
                         Button(L10n.t("多角形")) { model.addScreenFitRegion(kind: .polygon, baseClipId: clip.id) }
                         Button(L10n.t("メッシュ")) { model.addScreenFitRegion(kind: .mesh, baseClipId: clip.id) }
                         Button(L10n.t("丸")) { model.addScreenFitRegion(kind: .ellipse, baseClipId: clip.id) }
+                        Button(L10n.t("輪郭")) { model.addScreenFitRegion(kind: .contour, baseClipId: clip.id) }
                     }
                     .controlSize(.small)
                 }
                 candidateList
+                contourCandidateList
+                faceCandidateList
                 regionList
                 if let region = selectedRegion {
                     regionDetail(region)
@@ -66,6 +80,48 @@ struct ScreenFitSection: View {
                     HStack(spacing: 8) {
                         Button(String(format: L10n.t("候補 %d"), index + 1)) {
                             model.addScreenFitRegion(candidate: candidate, baseClipId: clip.id)
+                        }
+                        Text(String(format: L10n.t("確からしさ %.0f%%"), candidate.confidence * 100))
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    .controlSize(.small)
+                }
+                Button(L10n.t("候補を消す")) { model.clearScreenFitCandidates() }
+                    .controlSize(.small)
+            }
+        }
+    }
+
+    @ViewBuilder private var contourCandidateList: some View {
+        if model.screenFitCandidateClipId == clip.id, !model.screenFitContourCandidates.isEmpty {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(L10n.t("形の候補（選ぶと当てはめ先になります）"))
+                    .font(.caption).foregroundStyle(.secondary)
+                ForEach(Array(model.screenFitContourCandidates.enumerated()), id: \.element.id) { index, candidate in
+                    HStack(spacing: 8) {
+                        Button(String(format: L10n.t("候補 %d"), index + 1)) {
+                            model.addScreenFitRegion(contourCandidate: candidate, baseClipId: clip.id)
+                        }
+                        Text(String(format: L10n.t("確からしさ %.0f%%・輪郭の点 %d"), candidate.confidence * 100, candidate.points.count))
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    .controlSize(.small)
+                }
+                Button(L10n.t("候補を消す")) { model.clearScreenFitCandidates() }
+                    .controlSize(.small)
+            }
+        }
+    }
+
+    @ViewBuilder private var faceCandidateList: some View {
+        if model.screenFitCandidateClipId == clip.id, !model.screenFitFaceCandidates.isEmpty {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(L10n.t("顔の候補（選ぶと当てはめ先になります）"))
+                    .font(.caption).foregroundStyle(.secondary)
+                ForEach(Array(model.screenFitFaceCandidates.enumerated()), id: \.element.id) { index, candidate in
+                    HStack(spacing: 8) {
+                        Button(String(format: L10n.t("候補 %d"), index + 1)) {
+                            model.addScreenFitRegion(faceCandidate: candidate, baseClipId: clip.id)
                         }
                         Text(String(format: L10n.t("確からしさ %.0f%%"), candidate.confidence * 100))
                             .font(.caption).foregroundStyle(.secondary)
@@ -123,6 +179,62 @@ struct ScreenFitSection: View {
                 }
                 .labelsHidden().controlSize(.small)
             }
+            if region.isFace {
+                HStack(spacing: 8) {
+                    Text(L10n.t("顔の範囲")).font(.caption)
+                    Picker("", selection: binding(region, { $0.faceRange }, { $0.faceRange = $1 },
+                                                   name: "顔の範囲")) {
+                        Text(L10n.t("顔全体")).tag("full")
+                        Text(L10n.t("目元")).tag("eyes")
+                        Text(L10n.t("口元")).tag("mouth")
+                        Text(L10n.t("上半分")).tag("upper")
+                        Text(L10n.t("下半分")).tag("lower")
+                    }
+                    .labelsHidden().controlSize(.small).frame(width: 120)
+                }
+                HStack(spacing: 8) {
+                    Text(L10n.t("顔への当て方")).font(.caption)
+                    Picker("", selection: binding(region, { $0.faceEffect }, { $0.faceEffect = $1 },
+                                                   name: "顔への当て方")) {
+                        Text(L10n.t("素材を当てる")).tag("material")
+                        Text(L10n.t("モザイク")).tag("mosaic")
+                        Text(L10n.t("ぼかし")).tag("blur")
+                    }
+                    .labelsHidden().controlSize(.small).frame(width: 140)
+                }
+                if region.isFaceEffectOnly {
+                    Text(L10n.t("モザイク・ぼかしは当てる素材なしで、土台のその範囲に掛かります。"))
+                        .font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            if region.shapeKind == .contour {
+                HStack(spacing: 8) {
+                    Text(L10n.t("形の合わせ方")).font(.caption)
+                    Picker("", selection: binding(region, { $0.quadMode }, { $0.quadMode = $1 },
+                                                   name: "形の合わせ方")) {
+                        Text(L10n.t("奥行きに合わせる")).tag("perspective")
+                        Text(L10n.t("見え方そのまま収める")).tag("flat")
+                    }
+                    .labelsHidden().controlSize(.small).frame(width: 190)
+                }
+                HStack(spacing: 8) {
+                    Text(L10n.t("輪郭の合わせ方")).font(.caption)
+                    Picker("", selection: binding(region, { $0.curveMode }, { $0.curveMode = $1 },
+                                                   name: "輪郭の合わせ方")) {
+                        Text(L10n.t("形にくり抜く")).tag("clip")
+                        Text(L10n.t("曲がりに合わせて巻く")).tag("wrap")
+                    }
+                    .labelsHidden().controlSize(.small).frame(width: 190)
+                }
+                if region.curveMode == "wrap" {
+                    numberRow("曲がりの強さ", region, { $0.curveStrengthOrDefault },
+                              { $0.curveStrength = $1 }, step: 0.05, range: 0...1)
+                }
+                contourSimplifyRow(region)
+                numberRow("輪郭の滑らかさ", region, { $0.contourSmoothOrDefault },
+                          { $0.contourSmooth = $1 }, step: 0.05, range: 0...1)
+            }
             HStack(spacing: 8) {
                 Text(L10n.t("収め方")).font(.caption)
                 Picker("", selection: binding(region, { $0.fitMode }, { $0.fitMode = $1 }, name: "収め方")) {
@@ -163,13 +275,19 @@ struct ScreenFitSection: View {
                 }
                 .disabled(!region.trackingEnabled || model.objectTrackingProgress != nil)
                 Button(L10n.t("検出をやり直す")) {
-                    model.detectScreenFitCandidates(clipId: clip.id)
+                    if region.isFace {
+                        model.detectScreenFitFaceCandidates(clipId: clip.id)
+                    } else if region.shapeKind == .contour {
+                        model.detectScreenFitContourCandidates(clipId: clip.id)
+                    } else {
+                        model.detectScreenFitCandidates(clipId: clip.id)
+                    }
                 }
                 .disabled(model.objectTrackingProgress != nil)
             }
             .controlSize(.small)
             if region.isLost(at: model.currentTime - clip.start) {
-                Text(L10n.t("ここは追従で見失った区間です。最後の形で止めています。四隅を合わせて「ここから再追従」してください。"))
+                Text(L10n.t("ここは追従で見失った区間です。最後の形で止めています。形を合わせて「ここから再追従」するか、「検出をやり直す」で見つけ直してください。"))
                     .font(.caption).foregroundStyle(.orange)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -234,7 +352,24 @@ struct ScreenFitSection: View {
                                  clamp: { min(max($0, -1), 2) },
                                  onCommit: { setPoint(region, index: index, x: point.x, y: $0) },
                                  onStep: { setPoint(region, index: index, x: point.x, y: $0) })
+                        if region.shapeKind == .contour || region.shapeKind == .polygon {
+                            Button(L10n.t("点を追加")) {
+                                model.updateScreenFitRegion(baseClipId: clip.id, regionId: region.id,
+                                                            name: "輪郭の点を追加") { r in
+                                    r = ScreenFitEditing.insertingPoint(r, after: index)
+                                }
+                            }
+                            .help(L10n.t("この点と次の点の間に点を足します"))
+                            Button(L10n.t("点を削除")) {
+                                model.updateScreenFitRegion(baseClipId: clip.id, regionId: region.id,
+                                                            name: "輪郭の点を削除") { r in
+                                    r = ScreenFitEditing.removingPoint(r, index: index)
+                                }
+                            }
+                            .disabled(points.count <= 3)
+                        }
                     }
+                    .controlSize(.small)
                 }
             }
         }
@@ -246,8 +381,31 @@ struct ScreenFitSection: View {
             return ["左上", "右上", "右下", "左下"][min(index, 3)]
         case .ellipse:
             return index == 0 ? "中心" : "半径の端"
-        case .polygon, .mesh:
+        case .polygon, .mesh, .contour:
             return "点\(index + 1)"
+        }
+    }
+
+    /// 輪郭の細かさ。変えると点列を作り直す(大きいほど点が減って大まかになる)。
+    @ViewBuilder private func contourSimplifyRow(_ region: ScreenFitRegion) -> some View {
+        HStack(spacing: 8) {
+            Text(L10n.t("輪郭の細かさ")).font(.caption).frame(width: 150, alignment: .leading)
+            NumField(value: region.contourSimplifyOrDefault, step: 0.05, decimals: 2,
+                     clamp: { min(max($0, 0), 1) },
+                     onCommit: { value in
+                         let t = model.currentTime - clip.start
+                         model.updateScreenFitRegion(baseClipId: clip.id, regionId: region.id,
+                                                     name: "輪郭の細かさ") { r in
+                             r = ScreenFitEditing.resimplifyingContour(r, amount: value, at: t)
+                         }
+                     },
+                     onStep: { value in
+                         let t = model.currentTime - clip.start
+                         model.updateScreenFitRegion(baseClipId: clip.id, regionId: region.id,
+                                                     name: "輪郭の細かさ") { r in
+                             r = ScreenFitEditing.resimplifyingContour(r, amount: value, at: t)
+                         }
+                     })
         }
     }
 

@@ -54,7 +54,65 @@ extension ProjectModel {
 
     func clearScreenFitCandidates() {
         screenFitCandidates = []
+        screenFitContourCandidates = []
+        screenFitFaceCandidates = []
         screenFitCandidateClipId = nil
+    }
+
+    /// 現在のコマから、辺・輪郭のある形を候補として出す(任意輪郭の自動認識)。
+    func detectScreenFitContourCandidates(clipId: String? = nil) {
+        guard !isLocked, objectTrackingProgress == nil,
+              let id = clipId ?? selectedClipId, let base = clip(id), canScreenFit(base) else { return }
+        let project = self.project, assets = self.assets, time = currentTime
+        let session = ObjectTrackingSession()
+        objectTrackingSession = session
+        objectTrackingProgress = 0
+        Task { @MainActor [weak self] in
+            let candidates = await Task.detached(priority: .userInitiated) { () -> [ScreenFitContourCandidate] in
+                let renderer = Renderer(project: project, assets: assets)
+                guard let frame = renderer.trackingFrame(of: base, at: time) else { return [] }
+                return VisionContourProvider().contourCandidates(in: frame)
+            }.value
+            guard let self else { return }
+            self.objectTrackingProgress = nil
+            self.objectTrackingSession = nil
+            if session.isCancelled { self.statusText = "検出を中止しました"; return }
+            self.screenFitCandidates = []
+            self.screenFitFaceCandidates = []
+            self.screenFitContourCandidates = candidates
+            self.screenFitCandidateClipId = base.id
+            self.statusText = candidates.isEmpty
+                ? "形の輪郭は見つかりませんでした。「当てはめ先を追加」で手動でも作れます"
+                : "形の候補を \(candidates.count) 件見つけました。選ぶと当てはめ先になります"
+        }
+    }
+
+    /// 現在のコマから顔を候補として出す(顔トラッカー)。
+    func detectScreenFitFaceCandidates(clipId: String? = nil) {
+        guard !isLocked, objectTrackingProgress == nil,
+              let id = clipId ?? selectedClipId, let base = clip(id), canScreenFit(base) else { return }
+        let project = self.project, assets = self.assets, time = currentTime
+        let session = ObjectTrackingSession()
+        objectTrackingSession = session
+        objectTrackingProgress = 0
+        Task { @MainActor [weak self] in
+            let candidates = await Task.detached(priority: .userInitiated) { () -> [ScreenFitFaceCandidate] in
+                let renderer = Renderer(project: project, assets: assets)
+                guard let frame = renderer.trackingFrame(of: base, at: time) else { return [] }
+                return VisionFaceCandidateDetector().faceCandidates(in: frame)
+            }.value
+            guard let self else { return }
+            self.objectTrackingProgress = nil
+            self.objectTrackingSession = nil
+            if session.isCancelled { self.statusText = "検出を中止しました"; return }
+            self.screenFitCandidates = []
+            self.screenFitContourCandidates = []
+            self.screenFitFaceCandidates = candidates
+            self.screenFitCandidateClipId = base.id
+            self.statusText = candidates.isEmpty
+                ? "顔は見つかりませんでした。顔がはっきり写るコマで試してください"
+                : "顔の候補を \(candidates.count) 件見つけました。選ぶと当てはめ先になります"
+        }
     }
 
     // MARK: 領域の追加・削除・更新
@@ -75,6 +133,39 @@ extension ProjectModel {
         }
     }
 
+    /// 輪郭候補を選んで当てはめ先にし、そのまま前後へ追従させる。
+    func addScreenFitRegion(contourCandidate: ScreenFitContourCandidate, baseClipId: String) {
+        guard let base = clip(baseClipId) else { return }
+        let count = (base.screenFitRegions?.count ?? 0) + 1
+        var region = ScreenFitEditing.newRegion(kind: .contour, name: "形\(count)",
+                                                at: currentTime - base.start,
+                                                points: contourCandidate.points,
+                                                detectionSource: contourCandidate.source)
+        region.assignedClipId = suggestedMaterial(for: base)?.id
+        appendScreenFitRegion(region, baseClipId: baseClipId)
+        clearScreenFitCandidates()
+        if region.trackingEnabled {
+            runScreenFitTracking(baseClipId: baseClipId, regionId: region.id, fromCurrent: false)
+        }
+    }
+
+    /// 顔候補を選んで顔の当てはめ先にし、そのまま前後へ追従させる。
+    func addScreenFitRegion(faceCandidate: ScreenFitFaceCandidate, baseClipId: String) {
+        guard let base = clip(baseClipId) else { return }
+        let count = (base.screenFitRegions?.count ?? 0) + 1
+        var region = ScreenFitEditing.newRegion(kind: .quad, name: "顔\(count)",
+                                                at: currentTime - base.start,
+                                                points: faceCandidate.points,
+                                                detectionSource: faceCandidate.source)
+        region.anchorKind = "face"
+        region.assignedClipId = suggestedMaterial(for: base)?.id
+        appendScreenFitRegion(region, baseClipId: baseClipId)
+        clearScreenFitCandidates()
+        if region.trackingEnabled {
+            runScreenFitTracking(baseClipId: baseClipId, regionId: region.id, fromCurrent: false)
+        }
+    }
+
     /// 手動で当てはめ先を追加する(中央の形から。ドラッグと数値で合わせる)。
     func addScreenFitRegion(kind: ScreenFitShapeKind, baseClipId: String) {
         guard let base = clip(baseClipId) else { return }
@@ -84,6 +175,7 @@ extension ProjectModel {
         case .polygon: label = "多角形"
         case .mesh: label = "メッシュ"
         case .ellipse: label = "丸"
+        case .contour: label = "輪郭"
         }
         let count = (base.screenFitRegions?.count ?? 0) + 1
         var region = ScreenFitEditing.newRegion(kind: kind, name: "\(label)\(count)",
@@ -150,6 +242,19 @@ extension ProjectModel {
                     DispatchQueue.main.async { [weak self] in
                         if self?.objectTrackingSession === session { self?.objectTrackingProgress = p }
                     }
+                }
+                if region.isFace {
+                    // 顔は再検出+点追従の併用(見失い後の再検出もここから)
+                    if fromCurrent {
+                        return ScreenFitTracking.collectFaceForward(
+                            duration: base.duration, from: anchor, startPoints: startPoints,
+                            smoothness: region.trackingSmoothnessOrDefault,
+                            frame: frame, progress: progress, shouldCancel: { session.isCancelled })
+                    }
+                    return ScreenFitTracking.collectFace(
+                        duration: base.duration, anchorTime: anchor, startPoints: startPoints,
+                        smoothness: region.trackingSmoothnessOrDefault,
+                        frame: frame, progress: progress, shouldCancel: { session.isCancelled })
                 }
                 if fromCurrent {
                     return ScreenFitTracking.collectForward(
