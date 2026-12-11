@@ -722,6 +722,41 @@ public struct Renderer {
                     im = cam
                 }
             }
+            // 当てはめ(仕様12): このクリップが当てはめ先へ割り当てられていたら、通常の描き方ではなく
+            // 領域の形へ変形して描く(複数領域に同じ素材も可)。非表示・形が使えない領域は描かず、
+            // 素材を浮かせない。プレビューも書き出しもこの経路を通るので絵は一致する。
+            if c.type == .image || c.type == .video {
+                let assignments = ScreenFitAssignments.forClip(c.id, in: project)
+                if !assignments.isEmpty {
+                    for (base, region) in assignments where region.visible {
+                        guard t >= base.start, t < base.start + base.duration,
+                              let points = region.shapePoints(at: t - base.start) else { continue }
+                        var source = im
+                        // 当てる素材の開始位置・再生速度の調整(領域ごと)
+                        if c.type == .video, let src = c.src,
+                           region.sourceOffsetOrDefault != 0 || region.sourceSpeedOrDefault != 1,
+                           let shifted = videoFrame(c, src: src,
+                                                    at: c.start + (t - c.start) * region.sourceSpeedOrDefault
+                                                        + region.sourceOffsetOrDefault) {
+                            source = shifted
+                        }
+                        var baseAverage: (r: Double, g: Double, b: Double)?
+                        if region.tintStrengthOrDefault > 0,
+                           let baseFrame = trackingFrame(of: base, at: t) {
+                            baseAverage = ScreenFitRender.averageColor(of: baseFrame, region: region, points: points)
+                        }
+                        guard let fitted = ScreenFitRender.render(source: source, region: region, points: points,
+                                                                  canvasWidth: Int(W.rounded()),
+                                                                  canvasHeight: Int(H.rounded()),
+                                                                  baseAverage: baseAverage) else { continue }
+                        ctx.saveGState()
+                        ctx.setAlpha(CGFloat(pose.opacity * region.opacityOrDefault))
+                        drawCG(ctx, fitted, CGRect(x: 0, y: 0, width: W, height: H))
+                        ctx.restoreGState()
+                    }
+                    return
+                }
+            }
             // 平面トラッキング(第7波): 追跡した四角形へコーナーピンで貼る(位置・拡大・回転は四角形が決める)。
             // 時刻が追跡の範囲外・見失い以降・四角形が使えないときは、通常の描き方のまま
             if c.type == .image || c.type == .video, let pt = c.planarTrack, let quad = pt.quad(at: t - c.start),

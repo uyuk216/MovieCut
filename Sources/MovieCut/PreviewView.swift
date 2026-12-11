@@ -65,8 +65,51 @@ struct PreviewView: NSViewRepresentable {
         target.meshRows = c.meshWarp?.rows ?? 0
         // ペンマスクの制御点(キャンバス割合・左上原点)。ペンでなければ空で、従来の表示と変わらない
         if let mask = c.mask, mask.shape == "pen" { target.penPoints = mask.points }
+        // 当てはめ(仕様12): 土台クリップの当てはめ先の輪郭と点の取っ手、検出候補の枠。
+        // 無ければ空で、従来の表示と変わらない
+        for region in c.screenFitRegions ?? [] where region.visible {
+            guard let points = region.shapePoints(at: time - c.start) else { continue }
+            target.screenFitOutlines.append(previewScreenFitOutline(region: region, points: points))
+            for (index, point) in points.enumerated() {
+                target.screenFitHandles.append(ScreenFitHandleRef(regionId: region.id, index: index, point: point))
+            }
+        }
+        if model.screenFitCandidateClipId == c.id {
+            target.screenFitCandidateOutlines = model.screenFitCandidates.map { $0.quad.corners }
+        }
         return target
     }
+}
+
+/// 当てはめ先の輪郭(キャンバス割合の点列)。楕円は近似の多角形、メッシュは外周。
+func previewScreenFitOutline(region: ScreenFitRegion, points: [PlanePoint]) -> [PlanePoint] {
+        switch region.shapeKind {
+        case .ellipse:
+            guard points.count == 2 else { return points }
+            let rx = abs(points[1].x - points[0].x), ry = abs(points[1].y - points[0].y)
+            return (0..<48).map { i in
+                let a = Double(i) / 48 * 2 * Double.pi
+                return PlanePoint(x: points[0].x + rx * cos(a), y: points[0].y + ry * sin(a))
+            }
+        case .mesh:
+            let cols = region.meshColsOrDefault, rows = region.meshRowsOrDefault
+            guard points.count == cols * rows, cols >= 2, rows >= 2 else { return points }
+            var outline: [PlanePoint] = []
+            for c in 0..<cols { outline.append(points[c]) }
+            for r in 1..<rows { outline.append(points[r * cols + cols - 1]) }
+            for c in (0..<(cols - 1)).reversed() { outline.append(points[(rows - 1) * cols + c]) }
+            for r in (1..<(rows - 1)).reversed() { outline.append(points[r * cols]) }
+            return outline
+    case .quad, .polygon:
+        return points
+    }
+}
+
+/// 当てはめ先の点の取っ手(どの領域の何番目の点か。位置はキャンバス割合)。
+struct ScreenFitHandleRef: Equatable {
+    var regionId: String
+    var index: Int
+    var point: PlanePoint
 }
 
 /// 主プレビューに出す擬似カメラロールの窓: クリップの表示枠内での窓の枠（キャンバスの画素）。
@@ -86,6 +129,12 @@ struct PreviewOverlayTarget: Equatable {
     var meshRows: Int = 0
     /// ペンマスクの制御点(キャンバス割合・左上原点)。空ならペンの表示は出ない。
     var penPoints: [MaskPoint] = []
+    /// 当てはめ先の輪郭(キャンバス割合の点列の列)。無ければ空。
+    var screenFitOutlines: [[PlanePoint]] = []
+    /// 当てはめ先の点の取っ手。無ければ空。
+    var screenFitHandles: [ScreenFitHandleRef] = []
+    /// 自動検出の候補の枠(四隅の列)。無ければ空。
+    var screenFitCandidateOutlines: [[PlanePoint]] = []
 }
 
 /// 描画要求をまとめる(古い要求は捨てて、最新だけ描く)。
@@ -166,6 +215,9 @@ final class PreviewCanvasView: NSView {
     /// ペンマスクの輪郭と取っ手(線レイヤーと塗りレイヤー)。
     private let penLineLayer = CAShapeLayer()
     private let penHandleLayer = CAShapeLayer()
+    /// 当てはめ先の輪郭・候補の枠(線レイヤー)と点の取っ手(塗りレイヤー)。
+    private let screenFitLineLayer = CAShapeLayer()
+    private let screenFitHandleLayer = CAShapeLayer()
     private(set) var overlay: PreviewOverlayTarget?
     struct ManipulationDrag {
         var kind: DirectManipulation.Kind
@@ -178,6 +230,8 @@ final class PreviewCanvasView: NSView {
         var warp: WarpKey.Kind? = nil
         /// ペンマスクの取っ手のドラッグのとき、どの点のどの部分か(それ以外では nil)。
         var pen: PenRef? = nil
+        /// 当てはめ先の点のドラッグのとき、その点(それ以外では nil)。
+        var screenFit: ScreenFitHandleRef? = nil
         /// 回転ドラッグのときの累積角度(半周を超えても連続させる)。回転以外では nil。
         var rotationAccumulator: RotationAccumulator? = nil
     }
@@ -276,6 +330,14 @@ final class PreviewCanvasView: NSView {
         penHandleLayer.strokeColor = NSColor(srgbRed: 0.75, green: 0.15, blue: 0.45, alpha: 1).cgColor
         penHandleLayer.lineWidth = 1.25
         penHandleLayer.isHidden = true
+        screenFitLineLayer.fillColor = nil
+        screenFitLineLayer.strokeColor = NSColor(srgbRed: 0.2, green: 0.9, blue: 0.45, alpha: 0.95).cgColor
+        screenFitLineLayer.lineWidth = 1.5
+        screenFitLineLayer.isHidden = true
+        screenFitHandleLayer.fillColor = NSColor.white.cgColor
+        screenFitHandleLayer.strokeColor = NSColor(srgbRed: 0.05, green: 0.55, blue: 0.25, alpha: 1).cgColor
+        screenFitHandleLayer.lineWidth = 1.25
+        screenFitHandleLayer.isHidden = true
         root.addSublayer(guideLayer)
         root.addSublayer(gridGuideLayer)
         matchGuideLayer.fillColor = nil
@@ -295,6 +357,8 @@ final class PreviewCanvasView: NSView {
         root.addSublayer(warpHandleLayer)
         root.addSublayer(penLineLayer)
         root.addSublayer(penHandleLayer)
+        root.addSublayer(screenFitLineLayer)
+        root.addSublayer(screenFitHandleLayer)
         NotificationCenter.default.addObserver(self, selector: #selector(guidesChanged), name: PreviewGuideStore.didChange, object: nil)
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -551,10 +615,12 @@ final class PreviewCanvasView: NSView {
             outlineLayer.isHidden = true; handleLayer.isHidden = true
             warpLineLayer.isHidden = true; warpHandleLayer.isHidden = true
             penLineLayer.isHidden = true; penHandleLayer.isHidden = true
+            screenFitLineLayer.isHidden = true; screenFitHandleLayer.isHidden = true
             return
         }
         redrawWarpHandles(o)
         redrawPenHandles(o)
+        redrawScreenFitHandles(o)
         let corners = o.box.corners.map { viewPoint($0, canvas: o.canvas) }
         let rot = viewPoint(o.box.rotationHandle, canvas: o.canvas)
         let top = viewPoint(CGPoint(x: (o.box.corners[0].x + o.box.corners[1].x) / 2, y: (o.box.corners[0].y + o.box.corners[1].y) / 2), canvas: o.canvas)
@@ -681,6 +747,47 @@ final class PreviewCanvasView: NSView {
         return nil
     }
 
+    /// 当てはめ先の輪郭・候補の枠と、点の取っ手を描く。無ければ両レイヤーを隠す。
+    private func redrawScreenFitHandles(_ o: PreviewOverlayTarget) {
+        guard !o.screenFitOutlines.isEmpty || !o.screenFitCandidateOutlines.isEmpty else {
+            CATransaction.begin(); CATransaction.setDisableActions(true)
+            screenFitLineLayer.isHidden = true; screenFitHandleLayer.isHidden = true
+            CATransaction.commit()
+            return
+        }
+        func vp(_ p: PlanePoint) -> CGPoint {
+            viewPoint(CGPoint(x: p.x * o.canvas.width, y: p.y * o.canvas.height), canvas: o.canvas)
+        }
+        let lines = CGMutablePath()
+        for outline in o.screenFitOutlines + o.screenFitCandidateOutlines where outline.count >= 2 {
+            lines.move(to: vp(outline[0]))
+            for p in outline.dropFirst() { lines.addLine(to: vp(p)) }
+            lines.closeSubpath()
+        }
+        let handles = CGMutablePath()
+        for handle in o.screenFitHandles {
+            let c = vp(handle.point)
+            handles.addEllipse(in: CGRect(x: c.x - 5, y: c.y - 5, width: 10, height: 10))
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        screenFitLineLayer.path = lines
+        screenFitHandleLayer.path = handles
+        screenFitLineLayer.isHidden = false; screenFitHandleLayer.isHidden = false
+        CATransaction.commit()
+    }
+
+    /// 当てはめ先の点の取っ手へのヒットテスト(キャンバスの画素)。
+    private func screenFitHitTest(_ p: CGPoint, target o: PreviewOverlayTarget) -> ScreenFitHandleRef? {
+        guard !o.screenFitHandles.isEmpty, o.canvas.width > 0, o.canvas.height > 0 else { return nil }
+        let r = hitRadius(canvas: o.canvas)
+        for handle in o.screenFitHandles {
+            let q = CGPoint(x: handle.point.x * o.canvas.width, y: handle.point.y * o.canvas.height)
+            if hypot(p.x - q.x, p.y - q.y) <= r { return handle }
+        }
+        return nil
+    }
+
     /// 取っ手に反応する半径をキャンバスの画素に直したもの。
     private func hitRadius(canvas: CGSize) -> Double {
         let f = frameLayer.frame
@@ -767,6 +874,13 @@ final class PreviewCanvasView: NSView {
             manipulation = ManipulationDrag(kind: .move, clipId: c.id, start: p, base: c, relTime: min(max(m.currentTime - c.start, 0), c.duration), name: "プレビューでペンマスク", pen: ref)
             return true
         }
+        // 当てはめ先の点が次に手前(掴んだら、その点を動かして形を合わせる)
+        if let ref = screenFitHitTest(p, target: o) {
+            m.beginGesture()
+            m.screenFitSelectedRegionId = ref.regionId
+            manipulation = ManipulationDrag(kind: .move, clipId: c.id, start: p, base: c, relTime: min(max(m.currentTime - c.start, 0), c.duration), name: "当てはめ先の形", screenFit: ref)
+            return true
+        }
         // 変形の取っ手が次に手前(掴んだら、その点・ピンを動かす。通常の移動・拡大・回転より優先)
         if let h = WarpDrag.hitTest(p, handles: o.warpHandles, box: o.box, radius: hitRadius(canvas: o.canvas)) {
             m.beginGesture()
@@ -823,7 +937,19 @@ final class PreviewCanvasView: NSView {
               let loc = ClipEditing.locate(d.clipId, in: base) else { return }
         var p = canvasPoint(v, canvas: o.canvas)
         let c: Clip
-        if let pref = d.pen {
+        if let ref = d.screenFit {
+            // ドラッグ開始時のクリップから毎回計算する(その時刻にキーフレームを打って形を直す)
+            var cc = d.base
+            if var regions = cc.screenFitRegions,
+               let i = regions.firstIndex(where: { $0.id == ref.regionId }),
+               o.canvas.width > 0, o.canvas.height > 0 {
+                let point = PlanePoint(x: p.x / o.canvas.width, y: p.y / o.canvas.height)
+                regions[i] = ScreenFitEditing.settingPoint(regions[i], index: ref.index, to: point,
+                                                           at: d.relTime, tolerance: m.keyTolerance)
+                cc.screenFitRegions = regions
+            }
+            c = cc
+        } else if let pref = d.pen {
             // ドラッグ開始時のクリップから毎回計算する(アンカーはハンドルごと、ハンドルは単独で動く)
             var cc = d.base
             if var mask = cc.mask, mask.shape == "pen", mask.points.indices.contains(pref.index), o.canvas.width > 0, o.canvas.height > 0 {

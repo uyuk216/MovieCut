@@ -280,6 +280,11 @@ final class ProjectModel: ObservableObject {
     var objectMaskSession: ObjectTrackingSession? = nil
     /// プレビューで対象をクリック指定する待ち状態のクリップ(nil なら待ち状態でない。保存しない)。
     @Published var objectMaskPickingClipId: String? = nil
+    /// 当てはめ(仕様12)の自動検出候補と、その土台クリップ。保存しない。
+    @Published var screenFitCandidates: [ScreenFitCandidate] = []
+    @Published var screenFitCandidateClipId: String? = nil
+    /// インスペクタで開いている当てはめ先。保存しない。
+    @Published var screenFitSelectedRegionId: String? = nil
     /// オブジェクトマスクの矩形指定の下書き(キャンバスに対する割合・左上原点。保存しない)。
     var objectMaskSeedRect = TrackRect(x: 0.35, y: 0.35, w: 0.3, h: 0.3)
     /// 声を作っている間のメッセージ(nil なら作っていない)。

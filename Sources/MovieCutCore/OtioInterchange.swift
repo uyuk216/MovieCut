@@ -234,7 +234,7 @@ public enum OtioExporter {
     static let reportedClipKeys: Set<String> = [
         "keyframes", "transitionIn", "transitionOut", "effects", "fadeIn", "fadeOut", "speedRamp", "reverse", "freeze", "audioFx",
         "channelMode", "stabilize", "duck", "mask", "objectMask", "hslMask", "meshWarp", "puppetWarp", "gradeNodes", "frameFlow",
-        "shotMatch", "rollingShutter", "lensCorrection", "planarTrack", "cameraTrack3D", "screenText", "pseudoCamera"]
+        "shotMatch", "rollingShutter", "lensCorrection", "planarTrack", "screenFitRegions", "cameraTrack3D", "screenText", "pseudoCamera"]
 
     /// 書き出しで保てず「落ちた要素」として報告する属性のラベルと、書き出す速度(ランプ・逆再生・フリーズは 1 倍で報告)。
     /// OTIO と AAF の書き出しが同じ物差しで報告するために共用する(第7波 項目10)。
@@ -262,6 +262,7 @@ public enum OtioExporter {
         if clip.shotMatch != nil { features.append("ショットマッチ") }
         if clip.rollingShutter != nil || clip.lensCorrection != nil { features.append("ローリングシャッター・レンズ補正") }
         if clip.planarTrack != nil || clip.cameraTrack3D != nil { features.append("平面・3Dカメラトラッキング") }
+        if clip.screenFitRegions?.isEmpty == false { features.append("当てはめ") }
         if clip.screenText != nil { features.append("画面内文字検出の結果") }
         if clip.pseudoCamera != nil { features.append("擬似カメラロール") }
         if !clip.extra.filter({ $0.key != "scriptSentenceId" }).isEmpty { features.append("クリップの未知の拡張情報") }
