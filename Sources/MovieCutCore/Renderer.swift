@@ -115,6 +115,10 @@ public struct Renderer {
     var compoundStack: [String] = []
     var drawsBackground = true
     var drawsPortraits = true
+    /// 当てはめ(仕様12)領域がプロジェクトに1つでもあるか。initで1回だけ判定し、
+    /// 領域の無い通常プロジェクトではクリップごとの割り当て走査を一切しない
+    /// (毎フレーム全クリップ走査の回帰を防ぐ。2026-12-13 Claude差分チェック指摘)。
+    let hasScreenFitRegions: Bool
 
     public init(project: Project, assets: RenderAssets, onStabilized: (() -> Void)? = nil, missingMediaPlaceholder: Bool = false, backend: RenderBackend = .auto, pluginEffectProviders: [any VideoEffectProviding] = [], previewFrameFallback: Bool = false) {
         self.project = project
@@ -124,6 +128,9 @@ public struct Renderer {
         self.backend = backend
         self.pluginEffectProviders = pluginEffectProviders
         self.previewFrameFallback = previewFrameFallback
+        self.hasScreenFitRegions = project.tracks.contains { track in
+            track.clips.contains { !($0.screenFitRegions ?? []).isEmpty }
+        }
     }
 
     /// プラグインプロバイダが担当するエフェクト識別子の集合(小文字化済み)。プロバイダが空なら空集合。
@@ -744,7 +751,7 @@ public struct Renderer {
             // 当てはめ(仕様12): このクリップが当てはめ先へ割り当てられていたら、通常の描き方ではなく
             // 領域の形へ変形して描く(複数領域に同じ素材も可)。非表示・形が使えない領域は描かず、
             // 素材を浮かせない。プレビューも書き出しもこの経路を通るので絵は一致する。
-            if c.type == .image || c.type == .video {
+            if hasScreenFitRegions, c.type == .image || c.type == .video {
                 let assignments = ScreenFitAssignments.forClip(c.id, in: project)
                 if !assignments.isEmpty {
                     for (base, region) in assignments where region.visible {

@@ -640,4 +640,22 @@ extension ScreenFitTests {
         // コマが取れなくなった先は見失いで止まる(暴走しない)
         XCTAssertNotNil(run.lostAt)
     }
+
+    /// 領域の無い通常プロジェクトでは割り当て走査をしない(性能回帰防止)。
+    /// Renderer が init で1回だけ判定するフラグの真偽を確認する。
+    func testRendererSkipsAssignmentScanWithoutRegions() {
+        var plain = Project()
+        var plainTrack = Track()
+        plainTrack.clips = [Clip()]
+        plain.tracks = [plainTrack]
+        XCTAssertFalse(Renderer(project: plain, assets: RenderAssets()).hasScreenFitRegions)
+
+        var base = Clip()
+        base.screenFitRegions = [quadRegion()]
+        var fitted = Project()
+        var fittedTrack = Track()
+        fittedTrack.clips = [base]
+        fitted.tracks = [fittedTrack]
+        XCTAssertTrue(Renderer(project: fitted, assets: RenderAssets()).hasScreenFitRegions)
+    }
 }
