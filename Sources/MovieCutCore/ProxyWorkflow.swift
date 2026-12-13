@@ -16,8 +16,7 @@ public enum ProxySources {
     /// 映像素材を、複合クリップの中・シーン定義の中まで集める。パス昇順、同じパスは contexts を合わせて 1 件にする。
     public static func collect(in p: Project) -> [ProxySourceInfo] {
         var found: [String: Set<ProxySourceContext>] = [:]
-        var visitedScenes: Set<String> = []
-        func walk(_ tracks: [Track], context: ProxySourceContext, extra: Set<ProxySourceContext>, stack: [String]) {
+        func walk(_ tracks: [Track], context: ProxySourceContext, extra: Set<ProxySourceContext>, stack: [String], sceneStack: [String]) {
             for tr in tracks {
                 for c in tr.clips {
                     if c.type == .video, !Multicam.allSources(of: c).isEmpty {
@@ -26,17 +25,19 @@ public enum ProxySources {
                     } else if c.type == .compound {
                         // 循環(同じ id の入れ子)と深すぎる入れ子は辿らない
                         guard stack.count < CompoundEditing.maxDepth, !stack.contains(c.id) else { continue }
-                        walk(c.tracks ?? [], context: .compound, extra: extra, stack: stack + [c.id])
+                        walk(c.tracks ?? [], context: .compound, extra: extra, stack: stack + [c.id], sceneStack: sceneStack)
                     } else if c.type == .scene {
-                        guard let sid = c.sceneId, !visitedScenes.contains(sid),
+                        // シーンは参照ごとの経路で辿る(全体で1回だけにすると、深い側を先に辿ったときに
+                        // 深さ予算の都合で届かなかった素材が、浅い側の参照からも集まらなくなる)。
+                        // 循環は今の経路に同じシーンがあるときだけ止める(自己・相互参照でも終わる)。
+                        guard let sid = c.sceneId, !sceneStack.contains(sid),
                               let sc = p.scenes.first(where: { $0.id == sid }) else { continue }
-                        visitedScenes.insert(sid)
-                        walk(sc.tracks, context: .scene, extra: extra.union([.scene]), stack: stack)
+                        walk(sc.tracks, context: .scene, extra: extra.union([.scene]), stack: stack, sceneStack: sceneStack + [sid])
                     }
                 }
             }
         }
-        walk(p.tracks, context: .topLevel, extra: [], stack: [])
+        walk(p.tracks, context: .topLevel, extra: [], stack: [], sceneStack: [])
         // グループ方式の角度の素材も集める(角度は映像クリップのコピーのため .topLevel とする)。
         for s in Multicam.groupSources(in: p) { found[s, default: []].formUnion([.topLevel]) }
         return found.keys.sorted().map { ProxySourceInfo(path: $0, contexts: found[$0] ?? []) }
