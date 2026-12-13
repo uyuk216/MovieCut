@@ -331,6 +331,8 @@ public enum ClipEditing {
         if let pc = clip.pseudoCamera { clip.pseudoCamera = pc.shiftedByHead(d) }
         if let pt = clip.planarTrack { clip.planarTrack = pt.shiftedByHead(d) }
         if let st = clip.screenText { clip.screenText = st.shiftedByHead(d) }
+        // 当てはめの形キーフレームも頭基準の時刻を持つので同じくずらす
+        if let regions = clip.screenFitRegions { clip.screenFitRegions = regions.map { $0.shiftedByHead(d) } }
         p.tracks[loc.track].clips[loc.index] = clip
         let guides = [sp].compactMap { $0 }.filter { abs($0 - clip.start) < 1e-9 }
         return Result(project: p, guides: guides)
@@ -407,6 +409,12 @@ public enum ClipEditing {
             let parts = st.split(at: cut)
             left.screenText = parts.left
             right.screenText = parts.right
+        }
+        // 当てはめの形キーフレームも頭基準の時刻を持つので同じく振り分ける
+        if let regions = clip.screenFitRegions {
+            let parts = regions.map { $0.split(at: cut) }
+            left.screenFitRegions = parts.map { $0.left }
+            right.screenFitRegions = parts.map { $0.right }
         }
         return (left, right)
     }
