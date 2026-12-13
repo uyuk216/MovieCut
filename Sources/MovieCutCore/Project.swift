@@ -976,7 +976,10 @@ public struct Clip: Codable, Equatable, Identifiable {
         // 当てはめ先: 読めない型は捨てずに書き戻す。空は未設定と同じ
         if let raw: JSONValue = l.value("screenFitRegions") {
             if let v: [ScreenFitRegion] = l.value("screenFitRegions") {
-                let regions = v.map { $0.normalized }.filter { $0.hasValidShape }
+                // 使える形が無い領域も保持する(無効な形・キーフレーム空)。
+                // 消すと Windows で保持した領域が Mac で開いて保存しただけで
+                // 失われる。描画は pointsAreValid のガードで描かない。
+                let regions = v.map { $0.normalized }
                 screenFitRegions = regions.isEmpty ? nil : regions
             } else { extra["screenFitRegions"] = raw }
         }

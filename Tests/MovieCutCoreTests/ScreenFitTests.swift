@@ -104,6 +104,75 @@ final class ScreenFitTests: XCTestCase {
         XCTAssertTrue(out.contains("futureKey"))
     }
 
+    /// 無効な形(交差四角・一直線多角形・2点輪郭・点数不足メッシュ・半径0丸・
+    /// キーフレーム空)は、開いて保存しても消えない(Windows と同じ「保持する」)。
+    /// 描画だけはガードで描かない。負半径の丸は有効な楕円として描ける。
+    func testInvalidShapesSurviveProjectRoundTrip() throws {
+        let json = #"""
+        {"width":1280,"height":720,"tracks":[{"id":"t1","clips":[
+          {"id":"base","type":"image","src":"base.png","start":0,"duration":2,
+           "screenFitRegions":[
+            {"id":"bowtie","name":"交差四角","shapeKind":"quad","assignedClipId":"mat",
+             "shapeKeyframes":[{"t":0,"points":[{"x":0.1,"y":0.1},{"x":0.3,"y":0.3},{"x":0.3,"y":0.1},{"x":0.1,"y":0.3}]},
+                               {"t":1,"points":[{"x":0.1,"y":0.1},{"x":0.3,"y":0.1},{"x":0.3,"y":0.3},{"x":0.1,"y":0.3}]}]},
+            {"id":"line","name":"一直線","shapeKind":"polygon","assignedClipId":"mat",
+             "shapeKeyframes":[{"t":0,"points":[{"x":0.4,"y":0.2},{"x":0.5,"y":0.2},{"x":0.6,"y":0.2}]}]},
+            {"id":"two","name":"2点輪郭","shapeKind":"contour","assignedClipId":"mat",
+             "shapeKeyframes":[{"t":0,"points":[{"x":0.7,"y":0.1},{"x":0.8,"y":0.3}]}]},
+            {"id":"meshbad","name":"点数不足","shapeKind":"mesh","meshCols":4,"meshRows":3,
+             "assignedClipId":"mat",
+             "shapeKeyframes":[{"t":0,"points":[{"x":0.1,"y":0.5},{"x":0.3,"y":0.5},{"x":0.3,"y":0.7},{"x":0.1,"y":0.7}]}]},
+            {"id":"ellipse0","name":"半径0","shapeKind":"ellipse","assignedClipId":"mat",
+             "shapeKeyframes":[{"t":0,"points":[{"x":0.5,"y":0.6},{"x":0.5,"y":0.6}]}]},
+            {"id":"ellipseneg","name":"負半径","shapeKind":"ellipse","assignedClipId":"mat",
+             "shapeKeyframes":[{"t":0,"points":[{"x":0.8,"y":0.6},{"x":0.7,"y":0.5}]}]},
+            {"id":"empty","name":"空","shapeKind":"quad","shapeKeyframes":[]}
+           ]}]}]}
+        """#
+        let project = try JSONDecoder().decode(Project.self, from: Data(json.utf8))
+        let regions = try XCTUnwrap(project.allClips.first?.screenFitRegions)
+        XCTAssertEqual(regions.map(\.id),
+                       ["bowtie", "line", "two", "meshbad", "ellipse0", "ellipseneg", "empty"],
+                       "無効な形の領域が読み込みで消えている")
+        XCTAssertEqual(regions[0].shapeKeyframes.count, 2, "無効なキーフレームが落ちている")
+        XCTAssertFalse(regions[0].pointsAreValid(regions[0].shapeKeyframes[0].points))
+        XCTAssertTrue(regions[0].pointsAreValid(regions[0].shapeKeyframes[1].points))
+        XCTAssertFalse(regions[4].hasValidShape)
+        XCTAssertTrue(regions[5].hasValidShape, "負半径の丸は有効")
+        // 保存→再読込でも同じ(往復が安定し、形が消えない)
+        let back = try JSONDecoder().decode(Project.self,
+                                            from: JSONEncoder().encode(project))
+        XCTAssertEqual(back.allClips.first?.screenFitRegions, regions)
+        // 無効な形は描かず、負半径の丸は描ける
+        let source = solidImage()
+        XCTAssertNil(ScreenFitRender.render(
+            source: source, region: regions[0],
+            points: regions[0].shapeKeyframes[0].points,
+            canvasWidth: 100, canvasHeight: 100))
+        let neg = try XCTUnwrap(ScreenFitRender.render(
+            source: source, region: regions[5],
+            points: regions[5].shapeKeyframes[0].points,
+            canvasWidth: 100, canvasHeight: 100))
+        XCTAssertGreaterThan(pixel(neg, x: 80, y: 60).3, 0.9, "負半径の丸の中心は素材で埋まる")
+    }
+
+    /// 顔の範囲の切り出し割合は Windows 版 faceRangePoints と同じ値に固定する
+    /// (目元 横0.04〜0.96・縦0.28〜0.52 / 口元 横0.10〜0.90・縦0.62〜0.90)。
+    func testFaceRangeFractionsMatchWindows() {
+        let face = [PlanePoint(x: 0, y: 0), PlanePoint(x: 1, y: 0),
+                    PlanePoint(x: 1, y: 1), PlanePoint(x: 0, y: 1)]
+        let eyes = ScreenFitMath.faceRangeQuad(points: face, range: "eyes")!
+        XCTAssertEqual(eyes[0].x, 0.04, accuracy: 1e-9)
+        XCTAssertEqual(eyes[0].y, 0.28, accuracy: 1e-9)
+        XCTAssertEqual(eyes[2].x, 0.96, accuracy: 1e-9)
+        XCTAssertEqual(eyes[2].y, 0.52, accuracy: 1e-9)
+        let mouth = ScreenFitMath.faceRangeQuad(points: face, range: "mouth")!
+        XCTAssertEqual(mouth[0].x, 0.10, accuracy: 1e-9)
+        XCTAssertEqual(mouth[0].y, 0.62, accuracy: 1e-9)
+        XCTAssertEqual(mouth[2].x, 0.90, accuracy: 1e-9)
+        XCTAssertEqual(mouth[2].y, 0.90, accuracy: 1e-9)
+    }
+
     // MARK: 形の評価・編集
 
     func testShapeInterpolationAndLostHold() {
