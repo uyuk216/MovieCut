@@ -220,7 +220,8 @@ public enum RoughCutValidation {
     /// 範囲からはみ出す区間は範囲内に丸めてから判定する。返り値は (残った区間, 落とした件数)。
     /// 並び順はプランのまま(先に来た区間を優先し、重なる後の区間を落とす)。
     public static func validate(_ segments: [RoughCutSegment], clips: [RoughCutSourceClip]) -> (kept: [RoughCutSegment], dropped: Int) {
-        let byId = Dictionary(uniqueKeysWithValues: clips.map { ($0.clipId, $0) })
+        // 同じ clipId が 2 件あっても落ちないよう、先に来た方を正とする(素材一覧の作り手は ID の一意性を保証しない)
+        let byId = Dictionary(clips.map { ($0.clipId, $0) }, uniquingKeysWith: { first, _ in first })
         var kept: [RoughCutSegment] = []
         var keptByClip: [String: [RoughCutSegment]] = [:]
         var dropped = 0

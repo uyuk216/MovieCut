@@ -91,7 +91,8 @@ struct AIRoughCutSheet: View {
     }
 
     private func planView(_ plan: RoughCutPlan) -> some View {
-        let labels = Dictionary(uniqueKeysWithValues: sources.map { ($0.clipId, $0.label) })
+        // 同じ clipId が 2 件あっても落ちないよう、先に来た方を正とする(Core の検証と同じ扱い)
+        let labels = Dictionary(sources.map { ($0.clipId, $0.label) }, uniquingKeysWith: { first, _ in first })
         return VStack(alignment: .leading, spacing: 6) {
             Text(String(format: L10n.t("プラン: 区間 %d 件・合計 %@"), plan.segments.count, ProjectModel.mediaTimeText(plan.totalDuration)))
                 .font(MCDesign.Font.subheadline)
