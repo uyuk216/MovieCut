@@ -711,6 +711,9 @@ public enum DiarizationPipeline {
         } onCancel: { flag.set() }
         try Task.checkCancellation()
         let diarized = engine.diarize(segments: segments, features: features, options: options)
+        // 分離計算は同期処理でキャンセルを見ないため、返す前にも確かめる。
+        // ここが無いと、取り消し済みの結果が呼び出し側(シート)に届いてしまう(夜間第4便・要確認2)。
+        try Task.checkCancellation()
         return Run(segments: segments, features: features, diarized: diarized)
     }
 

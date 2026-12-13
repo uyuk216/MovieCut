@@ -28,7 +28,7 @@ public extension Multicam {
             let s = refSource + angle.syncOffset
             let lo = angle.clip.offset
             let hi = angle.clip.offset + angle.clip.duration
-            guard s >= lo, s < hi, let src = angle.clip.src, !src.isEmpty else { continue }
+            guard s.isFinite, s >= lo, s < hi, let src = angle.clip.src, !src.isEmpty else { continue }
             if let sd = angle.clip.srcDuration, s >= sd { continue }
             out.append(AngleFrame(index: i, name: angle.name, src: src, sourceTime: s))
         }
@@ -45,7 +45,7 @@ public extension Multicam {
         var out: [AngleFrame] = []
         for (i, angle) in info.angles.enumerated() {
             let s = refSource + angle.syncOffset
-            guard s >= 0, let src = angle.clip.src, !src.isEmpty else { continue }
+            guard s.isFinite, s >= 0, let src = angle.clip.src, !src.isEmpty else { continue }
             if let sd = angle.clip.srcDuration, s >= sd { continue }
             out.append(AngleFrame(index: i, name: angle.name, src: src, sourceTime: s))
         }

@@ -367,4 +367,36 @@ final class SpeakerDiarizationTests: XCTestCase {
         XCTAssertTrue(SpeakerDiarizationInfo.limitationNotice.contains("簡易判定"))
         XCTAssertTrue(SpeakerDiarizationInfo.limitationNotice.contains("学習型の話者分離ではない"))
     }
+
+    // MARK: パイプラインのキャンセル(夜間第4便・要確認2)
+
+    /// 分離計算に入ったことを知らせ、テスト側が放すまで戻らないエンジン。
+    final class BlockingEngine: DiarizationEngine, @unchecked Sendable {
+        private let lock = NSLock()
+        private var enteredFlag = false
+        let release = DispatchSemaphore(value: 0)
+        var entered: Bool { lock.lock(); defer { lock.unlock() }; return enteredFlag }
+        func diarize(segments: [TranscriptSegment], features: [AcousticFeatures], options: DiarizationOptions) -> [DiarizedSegment] {
+            lock.lock(); enteredFlag = true; lock.unlock()
+            release.wait()
+            return segments.map { DiarizedSegment(segment: $0, speaker: 0) }
+        }
+    }
+
+    /// キャンセルが最後の分離計算の最中に届いても、結果を返さず CancellationError で止まること。
+    /// 結果が返ると、シート側が取り消し済みの古い結果を新しい実行の上に表示・適用できてしまう。
+    func testPipelineCancelDuringDiarizeThrows() async throws {
+        let fixture = try XCTUnwrap(Bundle.module.url(forResource: "aq_reimu", withExtension: "wav", subdirectory: "Fixtures")
+                                    ?? Bundle.module.url(forResource: "aq_reimu", withExtension: "wav"))
+        var clip = Clip()
+        clip.type = .audio; clip.src = fixture.path; clip.start = 0; clip.duration = 1.5
+        let engine = BlockingEngine()
+        let task = Task { try await DiarizationPipeline.run(clip: clip, transcriber: StubTranscriber([seg("a", 0, 1)]), engine: engine) }
+        for _ in 0..<200 where !engine.entered { try await Task.sleep(nanoseconds: 50_000_000) }
+        XCTAssertTrue(engine.entered, "分離計算に入った")
+        task.cancel()
+        engine.release.signal()
+        do { _ = try await task.value; XCTFail("キャンセル後は結果を返さないはず") } catch is CancellationError {}
+    }
+
 }
