@@ -309,6 +309,8 @@ public struct Character: Codable, Equatable, Identifiable {
     public var legacyKeys: Set<String> = Character.legacyPoseKeys
 
     public var extra: [String: JSONValue] = [:]
+    /// B-1(案B): 読み込み時に退避した既知キーの記録(ファイルには書かない。等しさにも入れない)
+    public var salvageTracker = ExtraSalvageTracker()
 
     static let legacyPoseKeys: Set<String> = ["imgClosed", "imgOpen", "x", "y", "scale", "flip", "alwaysShow"]
     static let knownKeys: Set<String> = ["id", "name", "engine", "speaker", "voice", "speed", "pitch", "intonation", "prePhonemeLength", "postPhonemeLength", "pauseLengthScale", "color", "imgClosed", "imgOpen", "imgBlink", "imgVowels", "expressions", "bounce", "rig", "subtitleColor", "x", "y", "scale", "flip", "alwaysShow"]
@@ -364,11 +366,19 @@ public struct Character: Codable, Equatable, Identifiable {
         alwaysShow = l.bool("alwaysShow") ?? alwaysShow
         legacyKeys = Set(l.c.allKeys.map(\.stringValue)).intersection(Self.legacyPoseKeys)
         extra = l.extra()
+        // 型が違って読めなかった項目は、捨てずにそのまま書き戻す(Project / Track / Clip と同じ B-1 案B)
+        for (key, ok) in [("speaker", speaker != nil), ("voice", voice != nil), ("speed", speed != nil), ("pitch", pitch != nil), ("intonation", intonation != nil), ("prePhonemeLength", prePhonemeLength != nil), ("postPhonemeLength", postPhonemeLength != nil), ("pauseLengthScale", pauseLengthScale != nil), ("imgClosed", imgClosed != nil), ("imgOpen", imgOpen != nil), ("imgBlink", imgBlink != nil), ("imgVowels", imgVowels != nil), ("expressions", expressions != nil), ("bounce", bounce != nil), ("rig", rig != nil), ("subtitleColor", subtitleColor != nil)] where !ok {
+            guard let raw: JSONValue = l.value(key) else { continue }
+            // 空の辞書は「未設定」へ寄せるのが仕様(imgVowels / expressions は空なら書かない)
+            if key == "imgVowels" || key == "expressions", case .object(let d) = raw, d.isEmpty { continue }
+            extra[key] = raw
+        }
+        salvageTracker.salvagedKeys = Set(extra.keys).intersection(Self.knownKeys)
     }
 
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: AnyKey.self)
-        for (k, v) in extra { try c.encode(v, forKey: AnyKey(k)) }
+        for (k, v) in salvageTracker.extraToWrite(extra: extra, probe: { var p = self; p.extra = [:]; return p }) { try c.encode(v, forKey: AnyKey(k)) }
         try c.encode(id, forKey: AnyKey("id"))
         try c.encode(name, forKey: AnyKey("name"))
         try c.encode(engine, forKey: AnyKey("engine"))
