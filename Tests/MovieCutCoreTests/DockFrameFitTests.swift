@@ -1,0 +1,87 @@
+import XCTest
+@testable import MovieCutCore
+
+/// 別ウインドウに出したパネルの保存フレームを、今の画面配置へ収め直す判定。
+/// 画面配置は実機(内蔵 + 縦置き外部 + 左の外部)の visibleFrame を使う。
+final class DockFrameFitTests: XCTestCase {
+
+    /// 内蔵ディスプレイ(メイン)。
+    private let mainVisible = DockScreenRect(x: 0, y: 63, width: 2294, height: 1378)
+    /// 縦置きの外部ディスプレイ(右)。
+    private let portraitVisible = DockScreenRect(x: 2294, y: 0, width: 1200, height: 1920)
+    /// 左の外部ディスプレイ。
+    private let leftVisible = DockScreenRect(x: -2560, y: 50, width: 2560, height: 1440)
+    private var allVisible: [DockScreenRect] { [mainVisible, portraitVisible, leftVisible] }
+
+    private func fit(_ f: DockScreenRect) -> DockScreenRect {
+        DockFrameFit.fitted(f, visibleFrames: allVisible, mainVisible: mainVisible)
+    }
+
+    func testFullyVisibleFrameIsUntouched() {
+        let f = DockScreenRect(x: 100, y: 100, width: 300, height: 760)
+        XCTAssertTrue(DockFrameFit.isSufficientlyVisible(f, visibleFrames: allVisible))
+        XCTAssertEqual(fit(f), f, "十分見えているフレームは一切触らない")
+    }
+
+    func testFrameStraddlingTwoScreensIsUntouched() {
+        // 実際に保存されていたプロパティのフレーム(内蔵と縦置き外部にまたがる)。今の配置では全部見えている
+        let f = DockScreenRect(x: 1853, y: 230, width: 1135, height: 677)
+        XCTAssertTrue(DockFrameFit.isSufficientlyVisible(f, visibleFrames: allVisible))
+        XCTAssertEqual(fit(f), f)
+    }
+
+    func testFrameParkedHalfOffRightEdgeIsUntouched() {
+        // 右端に半分寄せて置くのは普通の使い方(7 割以上見えていて、タイトルバーも掴める)
+        let f = DockScreenRect(x: 2000, y: 200, width: 400, height: 300)
+        XCTAssertTrue(DockFrameFit.isSufficientlyVisible(f, visibleFrames: allVisible))
+        XCTAssertEqual(fit(f), f)
+    }
+
+    func testCompletelyOffScreenFrameIsCenteredIntoMainScreen() {
+        // 配置が変わって、どの画面にも無い場所を指しているフレーム
+        let f = DockScreenRect(x: 1853, y: 2300, width: 1135, height: 677)
+        XCTAssertFalse(DockFrameFit.isSufficientlyVisible(f, visibleFrames: allVisible))
+        let r = fit(f)
+        XCTAssertEqual(r.width, f.width, "大きさは保つ")
+        XCTAssertEqual(r.height, f.height)
+        XCTAssertNotNil(r.intersection(mainVisible))
+        XCTAssertEqual(r.intersection(mainVisible)?.area, r.area, "メイン画面の中に全部入る")
+        XCTAssertEqual(r.x, mainVisible.x + (mainVisible.width - r.width) / 2, "重なりが無ければ中央")
+        XCTAssertEqual(r.y, mainVisible.y + (mainVisible.height - r.height) / 2)
+    }
+
+    func testMostlyOffScreenFrameIsClampedIntoMainScreenKeepingSize() {
+        // 上端から少しだけ覗いているフレーム: 大きさを保って内側へ寄せる
+        let f = DockScreenRect(x: 100, y: 1400, width: 400, height: 300)
+        XCTAssertFalse(DockFrameFit.isSufficientlyVisible(f, visibleFrames: allVisible))
+        let r = fit(f)
+        XCTAssertEqual(r.width, f.width)
+        XCTAssertEqual(r.height, f.height)
+        XCTAssertEqual(r.intersection(mainVisible)?.area, r.area, "メイン画面の中に全部入る")
+        XCTAssertEqual(r.maxY, mainVisible.maxY, "上端が画面の上端に付く")
+        XCTAssertEqual(r.x, f.x, "入っていた横位置は保つ")
+    }
+
+    func testOversizedFrameIsShrunkToMainScreen() {
+        let f = DockScreenRect(x: 0, y: 0, width: 3000, height: 2000)
+        let r = fit(f)
+        XCTAssertEqual(r.width, mainVisible.width, "メイン画面より大きいものは画面の大きさまで切り詰める")
+        XCTAssertEqual(r.height, mainVisible.height)
+        XCTAssertEqual(r.intersection(mainVisible)?.area, r.area)
+    }
+
+    func testFrameWithTitleBarAboveScreenIsPulledBackIn() {
+        // 面積の 8 割は見えているが、上端(タイトルバー)が画面の上にはみ出して掴めない
+        let f = DockScreenRect(x: 100, y: 1200, width: 400, height: 300)
+        XCTAssertFalse(DockFrameFit.isSufficientlyVisible(f, visibleFrames: allVisible),
+                       "タイトルバーが見えないものは「十分見えている」にしない")
+        let r = fit(f)
+        XCTAssertEqual(r.maxY, mainVisible.maxY, "上端が画面の中に戻る")
+        XCTAssertEqual(r.x, f.x, "横位置は保つ")
+    }
+
+    func testEmptyVisibleFramesNeverClaimsVisible() {
+        let f = DockScreenRect(x: 0, y: 0, width: 300, height: 300)
+        XCTAssertFalse(DockFrameFit.isSufficientlyVisible(f, visibleFrames: []))
+    }
+}

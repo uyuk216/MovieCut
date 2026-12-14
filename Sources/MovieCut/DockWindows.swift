@@ -59,12 +59,15 @@ final class DockTearOffTracker {
     private weak var model: ProjectModel?
     private let place: (DockPanel, NSPoint) -> Void
     private let tearOff: (DockPanel) -> Void
+    /// 切り離したまま離したときに、ウインドウが見える場所にあるか確かめてもらう。
+    private let fit: (DockPanel) -> Void
 
-    init(store: DockStore, model: ProjectModel, place: @escaping (DockPanel, NSPoint) -> Void, tearOff: @escaping (DockPanel) -> Void) {
+    init(store: DockStore, model: ProjectModel, place: @escaping (DockPanel, NSPoint) -> Void, tearOff: @escaping (DockPanel) -> Void, fit: @escaping (DockPanel) -> Void) {
         self.store = store
         self.model = model
         self.place = place
         self.tearOff = tearOff
+        self.fit = fit
     }
 
     func begin(_ p: DockPanel) {
@@ -100,9 +103,13 @@ final class DockTearOffTracker {
                 place(p, NSPoint(x: cursor.x - grab.x, y: cursor.y + grab.y))
             }
         } else {
+            let floatingBeforeRelease: DockPanel? = { if case .floating(let p) = machine.phase { return p }; return nil }()
             let outer = overMain ? Self.outerEdge(of: mainWindow, at: cursor) : nil
             if case .redock(let p, let e) = machine.release(overMainWindow: overMain, outer: outer) {
                 store.redock(p, outer: e)
+            } else if let p = floatingBeforeRelease {
+                // 外で離したので切り離したままにする。ただしドロップ位置の大半が画面の外なら、見える場所へ収める
+                fit(p)
             }
             cancel()
             DockDrag.current = nil
@@ -141,7 +148,8 @@ final class DockWindowManager {
         self.presents = presents
         tearOffTracker = DockTearOffTracker(store: store, model: model,
                                             place: { [weak self] p, origin in self?.windows[p]?.setFrameTopLeftPoint(origin) },
-                                            tearOff: { p in store.detach(p) })
+                                            tearOff: { p in store.detach(p) },
+                                            fit: { [weak self] p in self?.ensureVisible(p) })
         dragObserver = NotificationCenter.default.addObserver(forName: DockDrag.didBegin, object: nil, queue: .main) { [weak self] note in
             MainActor.assumeIsolated {
                 guard let self, self.model?.window?.isKeyWindow == true,
@@ -184,7 +192,12 @@ final class DockWindowManager {
         w.contentView = NSHostingView(rootView: DockPanelWindowRoot(model: model, panel: p, store: store))
         if presents {
             w.setFrameAutosaveName("MovieCut.dock.\(p.rawValue)")
-            if !w.setFrameUsingName(w.frameAutosaveName) { w.center() }
+            if w.setFrameUsingName(w.frameAutosaveName) {
+                // 保存フレームは保存したときの画面配置の座標のまま戻る。配置が変わっていると画面の外を指すので、開く前に収める
+                Self.applyFrameFit(w)
+            } else {
+                w.center()
+            }
         }
         windows[p] = w
         let nc = NotificationCenter.default
@@ -221,6 +234,20 @@ final class DockWindowManager {
         forget(p)
     }
 
+    /// 別ウインドウのパネルが画面の外に大半出ていたら、メイン画面の中へ収める(保存フレームの復元時と、切り離しのドロップ時)。
+    private func ensureVisible(_ p: DockPanel) {
+        guard let w = windows[p] else { return }
+        Self.applyFrameFit(w)
+    }
+
+    private static func applyFrameFit(_ w: NSWindow) {
+        guard let main = NSScreen.main ?? NSScreen.screens.first else { return }
+        let fitted = DockFrameFit.fitted(DockScreenRect(w.frame),
+                                         visibleFrames: NSScreen.screens.map { DockScreenRect($0.visibleFrame) },
+                                         mainVisible: DockScreenRect(main.visibleFrame))
+        if fitted.nsRect != w.frame { w.setFrame(fitted.nsRect, display: false) }
+    }
+
     /// 書類を閉じるとき。ドッキングへは戻さない(配置はそのまま)。
     func closeAll() {
         cancellable = nil
@@ -243,4 +270,11 @@ extension ProjectModel {
     var isDocumentKeyWindow: Bool {
         window?.isKeyWindow == true || MainActor.assumeIsolated { dockWindows?.hasKeyWindow == true }
     }
+}
+
+private extension DockScreenRect {
+    init(_ r: NSRect) {
+        self.init(x: Double(r.origin.x), y: Double(r.origin.y), width: Double(r.size.width), height: Double(r.size.height))
+    }
+    var nsRect: NSRect { NSRect(x: x, y: y, width: width, height: height) }
 }
