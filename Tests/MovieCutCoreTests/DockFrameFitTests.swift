@@ -30,6 +30,18 @@ final class DockFrameFitTests: XCTestCase {
         XCTAssertEqual(fit(f), f)
     }
 
+    func testIncidentFrameIsNotVisibleWhenJudgedAgainstMainScreenOnly() {
+        // 2026-12-15 の実機報告のフレーム(内蔵と縦置き外部にまたがり、大半が縦置き側)。
+        // 全画面の合算では「見えている」になるが、書類のある画面(内蔵)だけで判定すると見えていない扱いになり、
+        // 復元時に内蔵の中へ収め直される。縦置き側は席から見えないため、これが復元の正しい判定。
+        let f = DockScreenRect(x: 1853, y: 230, width: 1135, height: 677)
+        XCTAssertFalse(DockFrameFit.isSufficientlyVisible(f, visibleFrames: [mainVisible]))
+        let fitted = DockFrameFit.fitted(f, visibleFrames: [mainVisible], mainVisible: mainVisible)
+        XCTAssertEqual(fitted.width, f.width, "大きさは変えない")
+        XCTAssertEqual(fitted.height, f.height)
+        XCTAssertTrue(mainVisible.intersection(fitted)?.area == fitted.area, "内蔵の見える範囲に全部入る")
+    }
+
     func testFrameParkedHalfOffRightEdgeIsUntouched() {
         // 右端に半分寄せて置くのは普通の使い方(7 割以上見えていて、タイトルバーも掴める)
         let f = DockScreenRect(x: 2000, y: 200, width: 400, height: 300)

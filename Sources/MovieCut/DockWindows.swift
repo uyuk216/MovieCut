@@ -250,10 +250,15 @@ final class DockWindowManager {
         // 収め先は書類のある画面を優先する(NSScreen.main はキーウインドウのある画面で、書類の画面とは限らない)
         guard let target = (model?.window?.screen ?? NSScreen.main ?? NSScreen.screens.first)?.visibleFrame else { return }
         let frame = DockScreenRect(w.frame)
-        let visibles = NSScreen.screens.map { DockScreenRect($0.visibleFrame) }
+        let targetRect = DockScreenRect(target)
+        // 復元時の「見えている」判定は書類のある画面だけで行う。全画面の合算で判定すると、席から見えない
+        // ディスプレイ(縦置きの常時表示用など)に大半が出たフレームを「見えている」と言ってしまい、
+        // 開いた本人にはパネルが消えたように見える(2026-12-15 の実機報告)。
+        // ドロップ時は本人がドラッグして置いた場所なので、全画面のどこかでタイトルバーが掴めればそのままにする。
+        let visibles = titleOnly ? NSScreen.screens.map { DockScreenRect($0.visibleFrame) } : [targetRect]
         let fitted = titleOnly
-            ? DockFrameFit.fittedIfTitleBarHidden(frame, visibleFrames: visibles, mainVisible: DockScreenRect(target))
-            : DockFrameFit.fitted(frame, visibleFrames: visibles, mainVisible: DockScreenRect(target))
+            ? DockFrameFit.fittedIfTitleBarHidden(frame, visibleFrames: visibles, mainVisible: targetRect)
+            : DockFrameFit.fitted(frame, visibleFrames: visibles, mainVisible: targetRect)
         if fitted.nsRect != w.frame { w.setFrame(fitted.nsRect, display: false) }
     }
 
