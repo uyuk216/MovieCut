@@ -16,6 +16,10 @@ public enum ProxySources {
     /// 映像素材を、複合クリップの中・シーン定義の中まで集める。パス昇順、同じパスは contexts を合わせて 1 件にする。
     public static func collect(in p: Project) -> [ProxySourceInfo] {
         var found: [String: Set<ProxySourceContext>] = [:]
+        // シーン辿りのメモ化: 同じシーンを同じ条件(複合スタック・extra・経路上のシーン集合)で
+        // 辿った結果は同じなので、増えた分(delta)だけ覚えて再利用する。共有参照が
+        // ダイヤモンド状に重なると辿り直しが指数的に膨らむため、その防止も兼ねる。
+        var sceneMemo: [String: [String: Set<ProxySourceContext>]] = [:]
         func walk(_ tracks: [Track], context: ProxySourceContext, extra: Set<ProxySourceContext>, stack: [String], sceneStack: [String]) {
             for tr in tracks {
                 for c in tr.clips {
@@ -32,7 +36,21 @@ public enum ProxySources {
                         // 循環は今の経路に同じシーンがあるときだけ止める(自己・相互参照でも終わる)。
                         guard let sid = c.sceneId, !sceneStack.contains(sid),
                               let sc = p.scenes.first(where: { $0.id == sid }) else { continue }
+                        let memoKey = ([sid] + stack + sceneStack.sorted()
+                                       + [extra.contains(.topLevel) ? "t" : "", extra.contains(.compound) ? "c" : "", extra.contains(.scene) ? "s" : ""])
+                            .joined(separator: "\u{1}")
+                        if let delta = sceneMemo[memoKey] {
+                            for (path, ctxs) in delta { found[path, default: []].formUnion(ctxs) }
+                            continue
+                        }
+                        let before = found
                         walk(sc.tracks, context: .scene, extra: extra.union([.scene]), stack: stack, sceneStack: sceneStack + [sid])
+                        var delta: [String: Set<ProxySourceContext>] = [:]
+                        for (path, ctxs) in found {
+                            let added = ctxs.subtracting(before[path] ?? [])
+                            if !added.isEmpty { delta[path] = added }
+                        }
+                        sceneMemo[memoKey] = delta
                     }
                 }
             }

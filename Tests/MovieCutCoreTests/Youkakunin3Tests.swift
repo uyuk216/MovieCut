@@ -77,4 +77,25 @@ final class Youkakunin3Tests: XCTestCase {
         let r = OpticalFlowInterpolator.warp(bm, by: .constant(width: 2, height: 2, dx: 0, dy: 0))
         XCTAssertNil(r)
     }
+
+    /// 共有参照のダイヤモンド(各シーンが次のシーンを2回参照する鎖)でも、辿り直しが指数的に膨らまず終わる。
+    func testDiamondSceneChainTerminatesQuickly() {
+        var scenes: [SceneDefinition] = []
+        for i in 0..<22 {
+            if i == 21 {
+                scenes.append(scene("S\(i)", [clip("vlast", .video, src: "/m/last.mp4")]))
+            } else {
+                scenes.append(scene("S\(i)", [sceneClip("r1-\(i)", "S\(i + 1)"), sceneClip("r2-\(i)", "S\(i + 1)")]))
+            }
+        }
+        let p = project([sceneClip("top", "S0")], scenes: scenes)
+        XCTAssertEqual(ProxySources.videoPaths(in: p), ["/m/last.mp4"])
+    }
+
+    /// warp: フローのデータが短いときも nil を返す(範囲外を読みに行かない)。
+    func testWarpShortFlowDataReturnsNil() {
+        let bm = OpticalFlowInterpolator.Bitmap(width: 2, height: 2, bytes: [UInt8](repeating: 0, count: 16))
+        let r = OpticalFlowInterpolator.warp(bm, by: FlowField(width: 2, height: 2, data: [0, 0, 0]))
+        XCTAssertNil(r)
+    }
 }
