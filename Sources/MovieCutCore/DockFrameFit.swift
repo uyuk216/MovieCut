@@ -50,14 +50,17 @@ public enum DockFrameFit {
             && isTitleBarSufficientlyVisible(frame, visibleFrames: visibleFrames)
     }
 
-    /// タイトルバーの帯(上端 `titleBarHeight`)の横幅の半分以上が、どこかの画面の見える範囲に入っているか。
+    /// タイトルバーの帯(上端 `titleBarHeight`)が掴める位置にあるか。
+    /// 帯が縦に半分以上見えている画面についてだけ横幅を数え、その合計が横幅の半分以上なら true。
+    /// 縦の重なりを見ないと、帯が 1px だけ画面端に重なった状態を「掴める」と言ってしまう(レビュー2 B1)。
     /// タイトルバーさえ掴めれば、利用者はウインドウを動かして全体を画面へ戻せる。
     public static func isTitleBarSufficientlyVisible(_ frame: DockScreenRect, visibleFrames: [DockScreenRect]) -> Bool {
         guard frame.width > 0, frame.height > 0, !visibleFrames.isEmpty else { return false }
         let title = titleStrip(of: frame)
+        let minStripHeight = title.height * visibleFraction
         var width: Double = 0
         for v in visibleFrames {
-            if let i = title.intersection(v) { width += i.width }
+            if let i = title.intersection(v), i.height >= minStripHeight { width += i.width }
         }
         return width >= frame.width * visibleFraction
     }

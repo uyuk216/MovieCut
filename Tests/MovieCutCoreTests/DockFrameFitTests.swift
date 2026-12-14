@@ -43,10 +43,30 @@ final class DockFrameFitTests: XCTestCase {
     }
 
     func testFrameParkedHalfOffRightEdgeIsUntouched() {
-        // 右端に半分寄せて置くのは普通の使い方(7 割以上見えていて、タイトルバーも掴める)
+        // 右端に寄せて置くのは普通の使い方。復元の判定(書類のある画面だけ)でも、
+        // 内蔵に 7 割以上見えていてタイトルバーも掴めるので触らない。
+        // (全画面合算だと縦置き側まで含めて 100% になり、前提にならないので [mainVisible] で判定する)
         let f = DockScreenRect(x: 2000, y: 200, width: 400, height: 300)
-        XCTAssertTrue(DockFrameFit.isSufficientlyVisible(f, visibleFrames: allVisible))
-        XCTAssertEqual(fit(f), f)
+        XCTAssertTrue(DockFrameFit.isSufficientlyVisible(f, visibleFrames: [mainVisible]))
+        XCTAssertEqual(DockFrameFit.fitted(f, visibleFrames: [mainVisible], mainVisible: mainVisible), f)
+    }
+
+    func testTitleBarBarelyPeekingOverTopIsNotGrabbable() {
+        // レビュー2 B1: 帯が内蔵の上端に 3px だけ重なる(maxY=1466、内蔵の見える上端は 1441)。
+        // 横幅は全部入っていても、縦に半分以上見えていない帯は掴めないので「見えている」と言わない。
+        let f = DockScreenRect(x: 100, y: 1166, width: 300, height: 300)
+        XCTAssertFalse(DockFrameFit.isTitleBarSufficientlyVisible(f, visibleFrames: allVisible))
+        XCTAssertFalse(DockFrameFit.isSufficientlyVisible(f, visibleFrames: allVisible))
+        let fitted = DockFrameFit.fittedIfTitleBarHidden(f, visibleFrames: allVisible, mainVisible: mainVisible)
+        XCTAssertNotEqual(fitted, f, "掴めないドロップは画面の中へ収める")
+    }
+
+    func testExactlyHalfOnMainScreenCountsAsVisibleOnRestore() {
+        // 復元経路の境界: 書類のある画面に面積・タイトルバー幅ともちょうど半分なら「見えている」。
+        let f = DockScreenRect(x: 2144, y: 200, width: 300, height: 300)
+        XCTAssertTrue(DockFrameFit.isTitleBarSufficientlyVisible(f, visibleFrames: [mainVisible]))
+        XCTAssertTrue(DockFrameFit.isSufficientlyVisible(f, visibleFrames: [mainVisible]))
+        XCTAssertEqual(DockFrameFit.fitted(f, visibleFrames: [mainVisible], mainVisible: mainVisible), f)
     }
 
     func testCompletelyOffScreenFrameIsCenteredIntoMainScreen() {
