@@ -158,14 +158,20 @@ public struct ScreenFitRegion: Equatable, Sendable, Identifiable {
             return points.count == meshColsOrDefault * meshRowsOrDefault && points.count >= 4
         case .ellipse:
             guard points.count == 2 else { return false }
+            // 半径の符号は問わない(中心の左上へドラッグした丸も同じ楕円)。
+            // Windows 版 pointsAreValid の fabs 判定とそろえる。
             let rx = points[1].x - points[0].x, ry = points[1].y - points[0].y
-            return rx > 1e-6 && ry > 1e-6
+            return abs(rx) > 1e-6 && abs(ry) > 1e-6
         }
     }
 
     public var hasValidShape: Bool { shapeKeyframes.contains { pointsAreValid($0.points) } }
 
-    /// 値の整え(読み込み・保存の前)。範囲外は抑え、壊れたキーフレームは落とす。
+    /// 値の整え(読み込み・保存の前)。範囲外は抑える。幾何学的に無効な
+    /// キーフレーム(角を対辺の向こうへドラッグした四角など)は落とさず保持し、
+    /// 描画側のガード(`pointsAreValid`)で描かない。落とすと、Windows で保持した
+    /// 形が Mac で開いて保存しただけで消える(両 OS で「保持する」にそろえた)。
+    /// 非有限の時刻・点だけは保存できないので落とす。
     public var normalized: ScreenFitRegion {
         var r = self
         func clamp(_ v: Double?, _ range: ClosedRange<Double>) -> Double? {
@@ -201,7 +207,7 @@ public struct ScreenFitRegion: Equatable, Sendable, Identifiable {
         if !["transparent", "color", "blur"].contains(r.marginMode) { r.marginMode = "transparent" }
         if let l = r.lostAt, !(l.isFinite && l >= 0) { r.lostAt = nil }
         r.shapeKeyframes = r.shapeKeyframes
-            .filter { $0.t.isFinite && $0.t >= 0 && r.pointsAreValid($0.points) }
+            .filter { $0.t.isFinite && $0.t >= 0 && $0.points.allSatisfy(\.isFinite) }
             .map { kf in
                 ScreenFitShapeKeyframe(t: kf.t, points: kf.points.map {
                     PlanePoint(x: min(max($0.x, -1), 2), y: min(max($0.y, -1), 2))
