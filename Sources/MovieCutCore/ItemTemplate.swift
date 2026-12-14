@@ -148,7 +148,7 @@ public struct ItemTemplate: Codable, Equatable, Identifiable, Sendable {
         target.speed = s.speed; target.reverse = s.reverse; target.keepPitch = s.keepPitch; target.rampKeepPitch = s.rampKeepPitch; target.freeze = s.freeze
         target.speedRamp = s.speedRamp; target.frameBlend = s.frameBlend; target.frameFlow = s.frameFlow
         target.audioFx = s.audioFx; target.pan = s.pan
-        target.textStyle = s.textStyle; target.textAnim = s.textAnim; target.bubble = s.bubble
+        target.textStyle = s.textStyle; target.textAnim = s.textAnim; target.textAnimOut = s.textAnimOut; target.textAnimLoop = s.textAnimLoop; target.bubble = s.bubble
         target.counter = s.counter; target.duck = s.duck; target.visualizer = s.visualizer
         target.figure = s.figure; target.mask = s.mask; target.blendMode = s.blendMode
         target.stabilize = s.stabilize; target.stabilizeRoll = s.stabilizeRoll

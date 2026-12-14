@@ -465,8 +465,8 @@ public enum TextStyleEditing {
     /// 文字のアニメーションを設定する(kind が none なら外す)。
     @discardableResult
     public static func setAnim(_ c: inout Clip, kind: TextAnimKind, duration: Double? = nil, speed: Double? = nil) -> Bool {
-        // 文字クリップと、字幕(ボイス)。字幕はその場に固定なので、スクロールは使えない
-        guard c.type == .text || (c.type == .voice && !kind.isScroll) else { return false }
+        // 文字クリップと、字幕(ボイス)。字幕はその場に固定なので、スクロールは使えない。ループ専用の種類は入場に付けない
+        guard !kind.isLoopOnly, c.type == .text || (c.type == .voice && !kind.isScroll) else { return false }
         let new: TextAnim?
         if kind == .none { new = nil } else {
             var a = c.textAnim ?? TextAnim(kind: kind.rawValue)
@@ -492,6 +492,89 @@ public enum TextStyleEditing {
         return true
     }
 
+    // MARK: 退場・ループ・単位・方向
+
+    /// 付け先ごとのアニメーションを読む。
+    public static func anim(_ c: Clip, phase: TextAnimPhase) -> TextAnim? {
+        switch phase {
+        case .entrance: return c.textAnim
+        case .exit: return c.textAnimOut
+        case .loop: return c.textAnimLoop
+        }
+    }
+
+    private static func setAnimField(_ c: inout Clip, phase: TextAnimPhase, _ v: TextAnim?) {
+        switch phase {
+        case .entrance: c.textAnim = v
+        case .exit: c.textAnimOut = v
+        case .loop: c.textAnimLoop = v
+        }
+    }
+
+    /// 種類の付け先ごとの可否(スクロールは入場だけ、ループ専用の種類はループだけ)。
+    public static func kindAllowed(_ kind: TextAnimKind, phase: TextAnimPhase, type: ClipType) -> Bool {
+        if kind == .none { return true }
+        switch phase {
+        case .entrance:
+            guard !kind.isLoopOnly else { return false }
+            return type == .text || (type == .voice && !kind.isScroll)
+        case .exit:
+            guard !kind.isLoopOnly, !kind.isScroll else { return false }
+            return type == .text || type == .voice
+        case .loop:
+            guard kind.isLoopOnly else { return false }
+            return type == .text || type == .voice
+        }
+    }
+
+    /// 付け先を指定してアニメーションを設定する(kind が none なら外す)。ループの長さは周期として範囲に収める。
+    @discardableResult
+    public static func setAnim(_ c: inout Clip, phase: TextAnimPhase, kind: TextAnimKind, duration: Double? = nil, speed: Double? = nil) -> Bool {
+        guard kindAllowed(kind, phase: phase, type: c.type) else { return false }
+        let new: TextAnim?
+        if kind == .none { new = nil } else {
+            var a = anim(c, phase: phase) ?? TextAnim(kind: kind.rawValue)
+            a.kind = kind.rawValue
+            if kind.isScroll { a.perChar = nil }
+            if let d = duration { a.duration = phase == .loop ? TextAnim.clampPeriod(d) : TextAnim.clampDuration(d) }
+            if let v = speed { let s = TextAnim.clampSpeed(v); a.speed = s == TextAnim.defaultSpeed ? nil : s }
+            new = a
+        }
+        guard new != anim(c, phase: phase) else { return false }
+        setAnimField(&c, phase: phase, new)
+        return true
+    }
+
+    /// 付け先を指定して、ずらしの間隔(秒)を設定する(nil で全体が一度に動く状態へ戻す)。
+    @discardableResult
+    public static func setPerChar(_ c: inout Clip, phase: TextAnimPhase, _ interval: Double?) -> Bool {
+        guard c.type == .text || c.type == .voice, var a = anim(c, phase: phase), let k = a.known, k != .none, !k.isScroll else { return false }
+        a.perChar = interval.map { TextAnim.clampPerChar($0) }
+        guard a != anim(c, phase: phase) else { return false }
+        setAnimField(&c, phase: phase, a)
+        return true
+    }
+
+    /// ずらしの単位を設定する(nil で単位キーを消す = perChar があれば文字単位の扱い)。
+    @discardableResult
+    public static func setUnit(_ c: inout Clip, phase: TextAnimPhase, _ unit: TextAnimUnit?) -> Bool {
+        guard c.type == .text || c.type == .voice, var a = anim(c, phase: phase), let k = a.known, k != .none, !k.isScroll else { return false }
+        a.unit = unit?.rawValue
+        guard a != anim(c, phase: phase) else { return false }
+        setAnimField(&c, phase: phase, a)
+        return true
+    }
+
+    /// スライドの方向を設定する(nil で方向キーを消す = 左から)。
+    @discardableResult
+    public static func setDirection(_ c: inout Clip, phase: TextAnimPhase, _ direction: String?) -> Bool {
+        guard c.type == .text || c.type == .voice, var a = anim(c, phase: phase), a.known == .slide else { return false }
+        a.direction = direction
+        guard a != anim(c, phase: phase) else { return false }
+        setAnimField(&c, phase: phase, a)
+        return true
+    }
+
     /// 縦書きの切り替え(文字クリップと字幕)。
     @discardableResult
     public static func setVertical(_ c: inout Clip, _ on: Bool) -> Bool {
@@ -502,7 +585,7 @@ public enum TextStyleEditing {
 // MARK: - 文字のアニメーション
 
 public enum TextAnimKind: String, CaseIterable, Sendable {
-    case none, typewriter, pop, shake, scrollUp, scrollLeft, fadeIn
+    case none, typewriter, pop, shake, fadeIn, slide, bounce, zoom, scrollUp, scrollLeft, blink, sway, pulse
 
     public var label: String {
         switch self {
@@ -511,13 +594,39 @@ public enum TextAnimKind: String, CaseIterable, Sendable {
         case .pop: return "ポップ"
         case .shake: return "シェイク"
         case .fadeIn: return "フェードイン"
+        case .slide: return "スライド"
+        case .bounce: return "バウンス"
+        case .zoom: return "ズーム"
         case .scrollUp: return "スクロール（上へ）"
         case .scrollLeft: return "スクロール（左へ）"
+        case .blink: return "点滅"
+        case .sway: return "揺れ"
+        case .pulse: return "鼓動"
         }
     }
 
     /// クレジット(上へ流す)・テロップ帯(左へ流す)。長さではなく速さで動き、クリップの終わりまで流れ続ける。
     public var isScroll: Bool { self == .scrollUp || self == .scrollLeft }
+    /// ループ専用の種類(入場・退場には使わない)。
+    public var isLoopOnly: Bool { self == .blink || self == .sway || self == .pulse }
+}
+
+/// アニメーションの付け先(入場・退場・ループ)。
+public enum TextAnimPhase: Sendable {
+    case entrance, exit, loop
+}
+
+/// ずらして動かすときの単位。perChar(単位ごとの遅れ)と組み合わせて使う。
+public enum TextAnimUnit: String, CaseIterable, Sendable {
+    case char, word, line
+
+    public var label: String {
+        switch self {
+        case .char: return "1文字ずつ"
+        case .word: return "単語ごと"
+        case .line: return "行ごと"
+        }
+    }
 }
 
 /// 文字クリップの頭から `duration` 秒かけて動くアニメーション(スクロールは速さで、クリップの終わりまで)。知らない種類は文字列のまま残し、描くときは何もしない。
@@ -528,8 +637,12 @@ public struct TextAnim: Codable, Equatable, Sendable {
     public var speed: Double?
     /// 1 文字ずつ動かすときの、文字ごとの遅れ(秒)。無ければ全体が一度に動く。スクロールでは使わない。
     public var perChar: Double?
+    /// ずらしの単位("char" | "word" | "line")。無ければ、perChar があるとき "char"(従来どおり)。
+    public var unit: String?
+    /// スライドの来る方向("left" | "right" | "up" | "down")。無ければ "left"。slide 以外では使わない。
+    public var direction: String?
     public var extra: [String: JSONValue] = [:]
-    static let knownKeys: Set<String> = ["kind", "duration", "speed", "perChar"]
+    static let knownKeys: Set<String> = ["kind", "duration", "speed", "perChar", "unit", "direction"]
     public static let defaultDuration = 1.0
     public static let defaultSpeed = 0.1
 
@@ -541,6 +654,8 @@ public struct TextAnim: Codable, Equatable, Sendable {
         duration = l.double("duration")
         speed = l.double("speed")
         perChar = l.double("perChar")
+        unit = l.string("unit")
+        direction = l.string("direction")
         extra = l.extra()
     }
 
@@ -551,6 +666,8 @@ public struct TextAnim: Codable, Equatable, Sendable {
         try c.encodeIfPresent(duration, forKey: AnyKey("duration"))
         try c.encodeIfPresent(speed, forKey: AnyKey("speed"))
         try c.encodeIfPresent(perChar, forKey: AnyKey("perChar"))
+        try c.encodeIfPresent(unit, forKey: AnyKey("unit"))
+        try c.encodeIfPresent(direction, forKey: AnyKey("direction"))
     }
 
     public var known: TextAnimKind? { TextAnimKind(rawValue: kind) }
@@ -565,6 +682,33 @@ public struct TextAnim: Codable, Equatable, Sendable {
     public static func clampPerChar(_ v: Double) -> Double { TextStyle.clamp(v, 0.01...1, defaultPerChar) }
     public static func clampDuration(_ d: Double) -> Double { TextStyle.clamp(d, 0.1...30, defaultDuration) }
     public static func clampSpeed(_ v: Double) -> Double { TextStyle.clamp(v, 0.01...1, defaultSpeed) }
+
+    /// ずらしの単位(文字列が正しいときだけ)。知らない文字列は nil(全体または文字単位として扱う)。
+    public var unitOrNil: TextAnimUnit? { unit.flatMap { TextAnimUnit(rawValue: $0) } }
+    /// 実際にずらす単位。perChar(単位ごとの遅れ)が無ければ nil = 全体が一度に動く。
+    public var staggerUnit: TextAnimUnit? {
+        guard perCharOrNil != nil else { return nil }
+        return unitOrNil ?? .char
+    }
+    /// スライドの来る方向。キー無し・知らない値は "left"(左から)。
+    public var directionOrDefault: String {
+        guard let d = direction, ["left", "right", "up", "down"].contains(d) else { return "left" }
+        return d
+    }
+    /// ループの周期(秒)。duration を流用するが、下限は点滅の光過敏への配慮で入場の長さより大きく取る。
+    public static let defaultPeriod = 1.2
+    public static func clampPeriod(_ v: Double) -> Double { TextStyle.clamp(v, 0.4...30, defaultPeriod) }
+    public var periodOrDefault: Double { Self.clampPeriod(duration ?? Self.defaultPeriod) }
+    /// 動きで基準位置からずれる最大量(フォントサイズ比)。描画範囲の余白を決めるのに使う。
+    public var maxDisplacement: Double {
+        switch known {
+        case .slide: return 3
+        case .bounce: return 2
+        case .shake: return 0.08
+        case .sway: return 0.05
+        default: return 0
+        }
+    }
 }
 
 /// ある時刻でのアニメーションの状態。
@@ -621,7 +765,69 @@ public enum TextAnimMath {
         return (amp * unit(0x1234_5671), amp * unit(0x7654_3211))
     }
 
+    /// スライド: direction の側から定位置へ滑り込む( easeOutCubic )。距離はフォントサイズの 3 倍。
+    public static func slideOffset(rel: Double, duration: Double, direction: String, size: Double) -> (dx: Double, dy: Double) {
+        guard duration > 0, rel.isFinite else { return (0, 0) }
+        let u = min(max(rel / duration, 0), 1)
+        let rest = pow(1 - u, 3) * size * 3
+        switch direction {
+        case "right": return (rest, 0)
+        case "up": return (0, -rest)
+        case "down": return (0, rest)
+        default: return (-rest, 0)  // left
+        }
+    }
+
+    public static func easeOutBounce(_ x: Double) -> Double {
+        let n1 = 7.5625, d1 = 2.75
+        if x < 1 / d1 { return n1 * x * x }
+        if x < 2 / d1 { let y = x - 1.5 / d1; return n1 * y * y + 0.75 }
+        if x < 2.5 / d1 { let y = x - 2.25 / d1; return n1 * y * y + 0.9375 }
+        let y = x - 2.625 / d1; return n1 * y * y + 0.984375
+    }
+
+    /// バウンス: 上(フォントサイズの 2 倍)から落ちて跳ねる。終わりでは 0。
+    public static func bounceDy(rel: Double, duration: Double, size: Double) -> Double {
+        guard duration > 0, rel.isFinite else { return 0 }
+        let u = min(max(rel / duration, 0), 1)
+        return -size * 2 * (1 - easeOutBounce(u))
+    }
+
+    /// ズームの拡大率(0 ではなく下限 0.001 から。変換行列が潰れないように)。
+    public static func zoomScale(rel: Double, duration: Double) -> Double {
+        guard duration > 0, rel.isFinite else { return 1 }
+        let u = min(max(rel / duration, 0), 1)
+        return max(0.001, 1 - pow(1 - u, 3))
+    }
+
     // MARK: 1 文字ずつ
+
+    /// 局所時刻 r(その単位が動き始めてからの秒)での状態。r < 0 は「まだ始まっていない」。
+    static func evalLocal(_ a: TextAnim, r: Double, size: Double, salt: UInt64) -> (state: TextAnimState, hidden: Bool) {
+        var s = TextAnimState()
+        guard let kind = a.known, kind != .none, !kind.isScroll, !kind.isLoopOnly else { return (s, false) }
+        let d = a.durationOrDefault
+        if r < 0 { return (s, kind != .shake) }
+        guard r < d else { return (s, false) }
+        s.active = true
+        switch kind {
+        case .typewriter: break
+        case .pop: s.scale = popScale(rel: r, duration: d)
+        case .fadeIn: s.alpha = min(max(r / d, 0), 1)
+        case .shake:
+            let o = shakeOffset(rel: r, duration: d, amplitude: size * 0.08, salt: salt)
+            s.dx = o.dx; s.dy = o.dy
+        case .slide:
+            let o = slideOffset(rel: r, duration: d, direction: a.directionOrDefault, size: size)
+            s.dx = o.dx; s.dy = o.dy
+        case .bounce: s.dy = bounceDy(rel: r, duration: d, size: size)
+        case .zoom:
+            s.scale = zoomScale(rel: r, duration: d)
+            s.alpha = min(max(r / d, 0), 1)
+        case .none, .scrollUp, .scrollLeft, .blink, .sway, .pulse: s.active = false
+        }
+        return (s, false)
+    }
 
     /// 1 文字ずつ動かす設定のとき、全文字が動き終わるまでの秒(長さ + (文字数 − 1) × 間隔)。
     public static func perCharTotal(_ a: TextAnim, count: Int) -> Double {
@@ -639,23 +845,130 @@ public enum TextAnimMath {
     /// `index` 番目(0 始まり、改行を除く)の文字の、時刻 rel での状態。文字ごとに間隔ぶん遅れて始まる。
     /// 始まる前は(シェイク以外)見えない。`visible` は使わず、見えるかどうかを `hidden` で返す。
     public static func charState(_ a: TextAnim, index: Int, rel: Double, size: Double) -> (state: TextAnimState, hidden: Bool) {
-        var s = TextAnimState()
-        guard let g = a.perCharOrNil, let kind = a.known, kind != .none, !kind.isScroll else { return (s, false) }
-        let d = a.durationOrDefault
-        let r = rel - Double(index) * g
-        if r < 0 { return (s, kind != .shake) }
-        guard r < d else { return (s, false) }
-        s.active = true
-        switch kind {
-        case .typewriter: break
-        case .pop: s.scale = popScale(rel: r, duration: d)
-        case .fadeIn: s.alpha = min(max(r / d, 0), 1)
-        case .shake:
-            let o = shakeOffset(rel: r, duration: d, amplitude: size * 0.08, salt: UInt64(index + 1))
-            s.dx = o.dx; s.dy = o.dy
-        case .none, .scrollUp, .scrollLeft: s.active = false
+        guard let g = a.perCharOrNil else { return (TextAnimState(), false) }
+        return evalLocal(a, r: rel - Double(index) * g, size: size, salt: UInt64(index + 1))
+    }
+
+    // MARK: 単位(単語・行)ずらし
+
+    static func isWordSeparator(_ ch: Swift.Character) -> Bool {
+        ch == " " || ch == "　" || "、。・！？!?".contains(String(ch))
+    }
+
+    /// 改行を除いた文字ごとに、属する単位の番号を返す(文字の並び順と同じ長さ)。
+    /// word: 空白と句読点が区切りで、区切り文字は直前の単語に含める。line: 改行で区切る。
+    public static func unitIndices(text: String, unit: TextAnimUnit) -> [Int] {
+        var out: [Int] = []
+        switch unit {
+        case .char:
+            var i = 0
+            for ch in text where ch != "\n" { out.append(i); i += 1 }
+        case .line:
+            var line = 0
+            for ch in text {
+                if ch == "\n" { line += 1 } else { out.append(line) }
+            }
+        case .word:
+            var word = 0
+            var boundary = false
+            for ch in text {
+                if ch == "\n" { boundary = true; continue }
+                if isWordSeparator(ch) { out.append(word); boundary = true; continue }
+                if boundary { word += 1; boundary = false }
+                out.append(word)
+            }
         }
-        return (s, false)
+        return out
+    }
+
+    /// 単位の総数(空の文は 0)。
+    public static func unitCount(text: String, unit: TextAnimUnit) -> Int {
+        (unitIndices(text: text, unit: unit).max() ?? -1) + 1
+    }
+
+    /// 単位ずらしのとき、全単位が動き終わるまでの秒(長さ + (単位数 − 1) × 間隔)。
+    public static func unitTotal(_ a: TextAnim, unitCount: Int) -> Double {
+        guard let g = a.perCharOrNil, a.known != nil else { return a.durationOrDefault }
+        return a.durationOrDefault + (unitCount > 1 ? Double(unitCount - 1) : 0) * g
+    }
+
+    /// 単位ずらしの動きがまだ続いている(描画のキャッシュを使えない)。
+    public static func unitActive(_ a: TextAnim, unitCount: Int, rel: Double) -> Bool {
+        guard a.perCharOrNil != nil, let k = a.known, k != .none, !k.isScroll, !k.isLoopOnly, rel.isFinite else { return false }
+        return rel < unitTotal(a, unitCount: unitCount)
+    }
+
+    /// `unitIndex` 番目の単位の、時刻 rel での状態(入場)。
+    public static func unitState(_ a: TextAnim, unitIndex: Int, rel: Double, size: Double) -> (state: TextAnimState, hidden: Bool) {
+        guard let g = a.perCharOrNil else { return (TextAnimState(), false) }
+        return evalLocal(a, r: rel - Double(unitIndex) * g, size: size, salt: UInt64(unitIndex + 1))
+    }
+
+    /// 退場の単位ごとの状態。最後の単位から先に消える(時間反転どおり)。
+    /// `relEnd` はクリップの終わりまでの残り秒。
+    public static func unitStateOut(_ a: TextAnim, unitIndex: Int, unitCount: Int, relEnd: Double, size: Double) -> (state: TextAnimState, hidden: Bool) {
+        let s = TextAnimState()
+        guard a.perCharOrNil != nil, let kind = a.known, kind != .none, !kind.isScroll, !kind.isLoopOnly else { return (s, false) }
+        let d = a.durationOrDefault
+        // 時間反転: 入場で i 番目に現れた単位は、退場では relEnd − i×間隔 を入場の時刻として引く(最後の単位から消える)
+        let relIn = relEnd - Double(unitIndex) * (a.perCharOrNil ?? 0)
+        if relIn >= d { return (s, false) }   // まだその単位の退場が始まっていない(表示中)
+        // 終わった単位の扱いは evalLocal に任せる(シェイクは終わっても見えたまま。他は消える)
+        return evalLocal(a, r: relIn, size: size, salt: UInt64(unitIndex + 1))
+    }
+
+    /// 退場の単位ずらしがまだ続いている。
+    public static func unitOutActive(_ a: TextAnim, unitCount: Int, relEnd: Double) -> Bool {
+        guard a.perCharOrNil != nil, let k = a.known, k != .none, !k.isScroll, !k.isLoopOnly, relEnd.isFinite else { return false }
+        return relEnd < unitTotal(a, unitCount: unitCount)
+    }
+
+    // MARK: 退場・ループ・合成
+
+    /// 退場の全体の状態。入場の状態を relEnd(終わりまでの残り秒)で引く時間反転。
+    public static func stateOut(_ a: TextAnim, text: String, relEnd: Double, size: Double) -> TextAnimState {
+        guard let kind = a.known, kind != .none, !kind.isScroll, !kind.isLoopOnly else { return TextAnimState() }
+        return state(a, text: text, rel: relEnd, size: size)
+    }
+
+    /// ループの全体の状態。active は立てない(ビットマップのまま、貼り付け変換で済ませるため)。
+    public static func loopState(_ a: TextAnim, rel: Double, size: Double) -> TextAnimState {
+        var s = TextAnimState()
+        guard let kind = a.known, kind.isLoopOnly, rel.isFinite, rel >= 0 else { return s }
+        let period = a.periodOrDefault
+        switch kind {
+        case .blink:
+            let p = rel.truncatingRemainder(dividingBy: period) / period
+            let tri = p < 0.5 ? p * 2 : (1 - p) * 2
+            s.alpha = 1 - 0.85 * tri
+        case .sway:
+            s.dx = sin(2 * Double.pi * rel / period) * size * 0.05
+        case .pulse:
+            s.scale = 1 + 0.08 * sin(2 * Double.pi * rel / period)
+        default: break
+        }
+        return s
+    }
+
+    /// ループの単位ごとの状態(位相を単位ごとにずらす)。再描画が要るので active を立てる。
+    public static func loopUnitState(_ a: TextAnim, unitIndex: Int, rel: Double, size: Double) -> TextAnimState {
+        var s = loopState(a, rel: rel + Double(unitIndex) * (a.perCharOrNil ?? 0), size: size)
+        if a.known?.isLoopOnly == true, rel.isFinite, rel >= 0 { s.active = true }
+        return s
+    }
+
+    /// 状態の合成(alpha・scale は掛け算、ずれは足し算、visible は小さい方、active はどれか1つでも)。
+    public static func merged(_ list: [TextAnimState]) -> TextAnimState {
+        var s = TextAnimState()
+        for o in list {
+            s.alpha *= o.alpha
+            s.scale *= o.scale
+            s.dx += o.dx; s.dy += o.dy
+            s.shiftX += o.shiftX; s.shiftY += o.shiftY
+            if let v = o.visible { s.visible = s.visible.map { min($0, v) } ?? v }
+            s.active = s.active || o.active
+        }
+        return s
     }
 
     public static func state(_ a: TextAnim, text: String, rel: Double, size: Double) -> TextAnimState {
@@ -682,7 +995,14 @@ public enum TextAnimMath {
         case .shake:
             let o = shakeOffset(rel: rel, duration: d, amplitude: size * 0.08)
             s.dx = o.dx; s.dy = o.dy
-        case .none, .scrollUp, .scrollLeft:
+        case .slide:
+            let o = slideOffset(rel: rel, duration: d, direction: a.directionOrDefault, size: size)
+            s.dx = o.dx; s.dy = o.dy
+        case .bounce: s.dy = bounceDy(rel: rel, duration: d, size: size)
+        case .zoom:
+            s.scale = zoomScale(rel: rel, duration: d)
+            s.alpha = min(max(rel / d, 0), 1)
+        case .none, .scrollUp, .scrollLeft, .blink, .sway, .pulse:
             s.active = false
         }
         return s
@@ -701,13 +1021,17 @@ public struct TextLook: Codable, Equatable, Sendable {
     public var bubble: Bubble?
     /// 登場アニメーション(フェードイン・タイプライター・ポップなど)。無いときは今のアニメーションを変えない。
     public var anim: TextAnim?
-    public init(color: String? = nil, outline: String? = nil, font: String? = nil, style: TextStyle? = nil, bubble: Bubble? = nil, anim: TextAnim? = nil) {
-        self.color = color; self.outline = outline; self.font = font; self.style = style; self.bubble = bubble; self.anim = anim
+    /// 退場アニメーション。無いときは今の退場を変えない。
+    public var animOut: TextAnim?
+    /// ループアニメーション。無いときは今のループを変えない。
+    public var animLoop: TextAnim?
+    public init(color: String? = nil, outline: String? = nil, font: String? = nil, style: TextStyle? = nil, bubble: Bubble? = nil, anim: TextAnim? = nil, animOut: TextAnim? = nil, animLoop: TextAnim? = nil) {
+        self.color = color; self.outline = outline; self.font = font; self.style = style; self.bubble = bubble; self.anim = anim; self.animOut = animOut; self.animLoop = animLoop
     }
 
     /// クリップの、いまの見た目。
     public init(of c: Clip) {
-        self.init(color: c.color, outline: c.outline, font: c.font, style: c.textStyle, bubble: c.bubble, anim: c.textAnim)
+        self.init(color: c.color, outline: c.outline, font: c.font, style: c.textStyle, bubble: c.bubble, anim: c.textAnim, animOut: c.textAnimOut, animLoop: c.textAnimLoop)
     }
 
     /// クリップへ当てる(色・縁は上書き、書体は指定があるときだけ、装飾は丸ごと入れ替え)。変えたときだけ true。
@@ -721,6 +1045,8 @@ public struct TextLook: Codable, Equatable, Sendable {
         c.textStyle = (s?.isEmpty ?? true) ? nil : s
         c.bubble = bubble?.normalized
         if let a = anim { c.textAnim = a }
+        if let a = animOut { c.textAnimOut = a }
+        if let a = animLoop { c.textAnimLoop = a }
         return c != before
     }
 }

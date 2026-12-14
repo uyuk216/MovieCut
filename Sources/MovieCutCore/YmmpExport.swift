@@ -403,7 +403,7 @@ public enum YmmpExporter {
             if let fx = clip.audioFx, !fx.isEmpty { drop("音声エフェクト", "YMM4 の音声エフェクト形式への変換が未対応のため") }
             if clip.transitionIn != nil || clip.transitionOut != nil { drop("トランジション", "YMM4 への変換が未対応のため") }
             if clip.textStyle != nil { drop("文字の装飾(影・箱・グラデーション等)", "YMM4 への変換が未対応のため") }
-            if clip.textAnim != nil { drop("文字アニメーション", "YMM4 への変換が未対応のため") }
+            if clip.textAnim != nil || clip.textAnimOut != nil || clip.textAnimLoop != nil { drop("文字アニメーション", "YMM4 への変換が未対応のため") }
             if !clip.ruby.isEmpty { drop("ルビ \(clip.ruby.count) 件", "YMM4 への変換が未対応のため") }
             if clip.bubble != nil { drop("吹き出し", "MovieCut 独自機能のため") }
             if clip.counter != nil || clip.valueRef != nil { drop("カウンター/値の表示", "MovieCut 独自機能のため") }

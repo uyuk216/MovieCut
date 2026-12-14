@@ -486,44 +486,90 @@ struct TextStyleInspector: View {
     // MARK: アニメーション
 
     @ViewBuilder private func animationSection(_ c: Clip) -> some View {
-        let kind = c.textAnim?.known ?? .none
-        InspectorSubsection("inspector.textStyle.animation") {
+        animPhaseSection(c, phase: .entrance, sectionId: "inspector.textStyle.animation")
+        animPhaseSection(c, phase: .exit, sectionId: "inspector.textStyle.animationOut")
+        animPhaseSection(c, phase: .loop, sectionId: "inspector.textStyle.animationLoop")
+    }
+
+    /// 入場・退場・ループ共通のアニメーション欄。
+    @ViewBuilder private func animPhaseSection(_ c: Clip, phase: TextAnimPhase, sectionId: String) -> some View {
+        let a = TextStyleEditing.anim(c, phase: phase)
+        let kind = a?.known ?? .none
+        InspectorSubsection(sectionId) {
         InspectorField(label: L10n.t("種類")) {
-            Picker("", selection: Binding(get: { c.textAnim == nil ? TextAnimKind.none.rawValue : c.textAnim!.kind },
-                                          set: { v in model.setTextAnim(TextAnimKind(rawValue: v) ?? .none, clipId: clipId) })) {
-                ForEach(TextAnimKind.allCases.filter { c.type == .text || !$0.isScroll }, id: \.rawValue) { Text($0.label).tag($0.rawValue) }
-                if let a = c.textAnim, a.known == nil { Text(String(format: L10n.t("（未対応: %@）"), a.kind)).tag(a.kind) }
+            Picker("", selection: Binding(get: { a == nil ? TextAnimKind.none.rawValue : a!.kind },
+                                          set: { v in model.setTextAnimPhase(phase, kind: TextAnimKind(rawValue: v) ?? .none, clipId: clipId) })) {
+                ForEach(animKindChoices(c, phase: phase), id: \.rawValue) { Text($0.label).tag($0.rawValue) }
+                if let a, a.known == nil { Text(String(format: L10n.t("（未対応: %@）"), a.kind)).tag(a.kind) }
             }
             .labelsHidden()
         }
-        if kind.isScroll {
+        if phase == .entrance, kind.isScroll {
             InspectorField(label: L10n.t("速さ（/秒）")) {
-                NumField(value: c.textAnim?.speedOrDefault ?? TextAnim.defaultSpeed, step: 0.01, decimals: 2, clamp: { TextAnim.clampSpeed($0) },
+                NumField(value: a?.speedOrDefault ?? TextAnim.defaultSpeed, step: 0.01, decimals: 2, clamp: { TextAnim.clampSpeed($0) },
                          onCommit: { model.setTextAnim(kind, speed: $0, clipId: clipId) },
                          onStep: { model.coalescedTextAnimSpeed($0, clipId: clipId) })
             }
             Text(L10n.t("画面の高さ（上へ）・幅（左へ）に対する割合。クリップの終わりまで流れます。位置は基準の位置から、下端（右端）の外へ入ります。")).font(MCDesign.Font.subheadline).foregroundStyle(.secondary)
         } else if kind != .none {
-            InspectorField(label: L10n.t("長さ（秒）")) {
-                NumField(value: c.textAnim?.durationOrDefault ?? 1, step: 0.1, decimals: 2, clamp: { TextAnim.clampDuration($0) },
-                         onCommit: { model.setTextAnim(kind, duration: $0, clipId: clipId) },
-                         onStep: { model.coalescedTextAnimDuration($0, clipId: clipId) })
+            InspectorField(label: L10n.t(phase == .loop ? "周期（秒）" : "長さ（秒）")) {
+                NumField(value: phase == .loop ? (a?.periodOrDefault ?? TextAnim.defaultPeriod) : (a?.durationOrDefault ?? 1), step: 0.1, decimals: 2,
+                         clamp: { phase == .loop ? TextAnim.clampPeriod($0) : TextAnim.clampDuration($0) },
+                         onCommit: { model.setTextAnimPhase(phase, kind: kind, duration: $0, clipId: clipId) },
+                         onStep: { model.coalescedTextAnimPhaseDuration(phase, $0, clipId: clipId) })
             }
-            Toggle(L10n.t("1文字ずつ動かす"), isOn: Binding(get: { c.textAnim?.perCharOrNil != nil },
-                                                   set: { on in model.setTextAnimPerChar(on ? TextAnim.defaultPerChar : nil, clipId: clipId) }))
+            if kind == .slide {
+                InspectorField(label: L10n.t("方向")) {
+                    Picker("", selection: Binding(get: { a?.directionOrDefault ?? "left" },
+                                                  set: { v in model.setTextAnimDirection(phase, v, clipId: clipId) })) {
+                        Text(L10n.t("左から")).tag("left")
+                        Text(L10n.t("右から")).tag("right")
+                        Text(L10n.t("上から")).tag("up")
+                        Text(L10n.t("下から")).tag("down")
+                    }
+                    .labelsHidden()
+                }
+            }
+            Toggle(L10n.t("ずらして動かす"), isOn: Binding(get: { a?.perCharOrNil != nil },
+                                                   set: { on in model.setTextAnimStagger(phase, on ? TextAnim.defaultPerChar : nil, clipId: clipId) }))
                 .toggleStyle(.checkbox).font(MCDesign.Font.callout).disabled(model.isLocked)
-            if let g = c.textAnim?.perCharOrNil {
-                InspectorField(label: L10n.t("文字の間隔（秒）")) {
+            if let g = a?.perCharOrNil {
+                InspectorField(label: L10n.t("単位")) {
+                    Picker("", selection: Binding(get: { a?.staggerUnit ?? .char },
+                                                  set: { v in model.setTextAnimUnit(phase, v, clipId: clipId) })) {
+                        ForEach(TextAnimUnit.allCases, id: \.self) { Text($0.label).tag($0) }
+                    }
+                    .labelsHidden()
+                }
+                InspectorField(label: L10n.t("間隔（秒）")) {
                     NumField(value: g, step: 0.01, decimals: 2, clamp: { TextAnim.clampPerChar($0) },
-                             onCommit: { model.setTextAnimPerChar($0, clipId: clipId) },
-                             onStep: { model.coalescedTextAnimPerChar($0, clipId: clipId) })
+                             onCommit: { model.setTextAnimStagger(phase, $0, clipId: clipId) },
+                             onStep: { model.coalescedTextAnimStagger(phase, $0, clipId: clipId) })
                 }
                 .padding(.leading, 10)
-                Text(L10n.t("1 文字ごとに、この間隔だけ遅れて同じ動きを始めます（縦書きでは上の文字から）。")).font(MCDesign.Font.subheadline).foregroundStyle(.secondary)
+                Text(L10n.t("単位ごとに、この間隔だけ遅れて同じ動きを始めます（縦書きでは文字単位・上の文字から）。退場は最後の単位から消えます。")).font(MCDesign.Font.subheadline).foregroundStyle(.secondary)
             } else {
-                Text(L10n.t("クリップの頭からこの長さだけ動きます。")).font(MCDesign.Font.subheadline).foregroundStyle(.secondary)
+                Text(animPhaseNote(phase)).font(MCDesign.Font.subheadline).foregroundStyle(.secondary)
             }
         }
+        }
+    }
+
+    private func animKindChoices(_ c: Clip, phase: TextAnimPhase) -> [TextAnimKind] {
+        TextAnimKind.allCases.filter { k in
+            switch phase {
+            case .entrance: return !k.isLoopOnly && (c.type == .text || !k.isScroll)
+            case .exit: return !k.isLoopOnly && !k.isScroll
+            case .loop: return k == .none || k.isLoopOnly
+            }
+        }
+    }
+
+    private func animPhaseNote(_ phase: TextAnimPhase) -> String {
+        switch phase {
+        case .entrance: return L10n.t("クリップの頭からこの長さだけ動きます。")
+        case .exit: return L10n.t("クリップの終わりに向けて、この長さだけ逆向きに動いて消えます（バウンス・ポップは逆再生の見た目になります）。")
+        case .loop: return L10n.t("クリップの間ずっと、周期で繰り返します。")
         }
     }
 }

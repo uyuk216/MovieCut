@@ -639,6 +639,10 @@ public struct Clip: Codable, Equatable, Identifiable {
     public var textStyle: TextStyle? = nil
     /// 文字のアニメーション(タイプライター・ポップ・シェイク)。無いときはファイルに書かない。
     public var textAnim: TextAnim? = nil
+    /// 文字の退場アニメーション(入場の時間反転)。無いときはファイルに書かない。
+    public var textAnimOut: TextAnim? = nil
+    /// 文字のループアニメーション(点滅・揺れ・鼓動)。無いときはファイルに書かない。
+    public var textAnimLoop: TextAnim? = nil
     /// 吹き出し(文字クリップ)。無いときはファイルに書かない(B-2)。
     public var bubble: Bubble? = nil
     /// カウントダウン(文字クリップ)。無いときはファイルに書かない。`text` の後ろに残りの数を続ける。
@@ -738,7 +742,7 @@ public struct Clip: Codable, Equatable, Identifiable {
     /// B-1(案B): 読み込み時に退避した既知キーの記録(ファイルには書かない。等しさにも入れない)
     public var salvageTracker = ExtraSalvageTracker()
 
-    static let knownKeys: Set<String> = ["id", "type", "voicevoxAccent", "subtitleText", "tachieId", "mouthDrive", "speakingOnly", "followsProjectEnd", "playsAnimation", "start", "duration", "offset", "src", "srcDuration", "x", "y", "scale", "opacity", "volume", "blur", "text", "fontSize", "color", "outline", "font", "charId", "subtitle", "w", "h", "strength", "shape", "blurMode", "bokehShape", "mosaicSize", "rotation", "flipH", "flipV", "crop", "keyframes", "transitionIn", "transitionOut", "effects", "fadeIn", "fadeOut", "fadeCurve", "speed", "reverse", "keepPitch", "rampKeepPitch", "freeze", "speedRamp", "frameBlend", "frameFlow", "audioFx", "pan", "channelMode", "textStyle", "textAnim", "bubble", "counter", "valueRef", "duck", "visualizer", "stabilize", "stabilizeRoll", "rollingShutter", "lensCorrection", "tracks", "sceneId", "mask", "meshWarp", "puppetWarp", "blendMode", "group", "ruby", "charDecor", "figure", "note", "locked", "muted", "disabled", "treatAsVoice", "audioCategory", "tracking", "pseudoCamera", "planarTrack", "screenFitRegions", "cameraTrack3D", "screenText", "objectMask", "hslMask", "inputColorSpace", "gradeNodes", "shotMatch"]
+    static let knownKeys: Set<String> = ["id", "type", "voicevoxAccent", "subtitleText", "tachieId", "mouthDrive", "speakingOnly", "followsProjectEnd", "playsAnimation", "start", "duration", "offset", "src", "srcDuration", "x", "y", "scale", "opacity", "volume", "blur", "text", "fontSize", "color", "outline", "font", "charId", "subtitle", "w", "h", "strength", "shape", "blurMode", "bokehShape", "mosaicSize", "rotation", "flipH", "flipV", "crop", "keyframes", "transitionIn", "transitionOut", "effects", "fadeIn", "fadeOut", "fadeCurve", "speed", "reverse", "keepPitch", "rampKeepPitch", "freeze", "speedRamp", "frameBlend", "frameFlow", "audioFx", "pan", "channelMode", "textStyle", "textAnim", "textAnimOut", "textAnimLoop", "bubble", "counter", "valueRef", "duck", "visualizer", "stabilize", "stabilizeRoll", "rollingShutter", "lensCorrection", "tracks", "sceneId", "mask", "meshWarp", "puppetWarp", "blendMode", "group", "ruby", "charDecor", "figure", "note", "locked", "muted", "disabled", "treatAsVoice", "audioCategory", "tracking", "pseudoCamera", "planarTrack", "screenFitRegions", "cameraTrack3D", "screenText", "objectMask", "hslMask", "inputColorSpace", "gradeNodes", "shotMatch"]
 
     public init() {}
 
@@ -898,6 +902,12 @@ public struct Clip: Codable, Equatable, Identifiable {
         }
         if let raw: JSONValue = l.value("textAnim") {
             if let v: TextAnim = l.value("textAnim") { textAnim = v } else { extra["textAnim"] = raw }
+        }
+        if let raw: JSONValue = l.value("textAnimOut") {
+            if let v: TextAnim = l.value("textAnimOut") { textAnimOut = v } else { extra["textAnimOut"] = raw }
+        }
+        if let raw: JSONValue = l.value("textAnimLoop") {
+            if let v: TextAnim = l.value("textAnimLoop") { textAnimLoop = v } else { extra["textAnimLoop"] = raw }
         }
         if let raw: JSONValue = l.value("bubble") {
             if let v: Bubble = l.value("bubble") { bubble = v } else { extra["bubble"] = raw }
@@ -1160,6 +1170,8 @@ public struct Clip: Codable, Equatable, Identifiable {
         if let m = channelMode, m != .downmix { try c.encode(m.rawValue, forKey: AnyKey("channelMode")) }
         try c.encodeIfPresent(textStyle, forKey: AnyKey("textStyle"))
         try c.encodeIfPresent(textAnim, forKey: AnyKey("textAnim"))
+        try c.encodeIfPresent(textAnimOut, forKey: AnyKey("textAnimOut"))
+        try c.encodeIfPresent(textAnimLoop, forKey: AnyKey("textAnimLoop"))
         try c.encodeIfPresent(bubble, forKey: AnyKey("bubble"))
         try c.encodeIfPresent(counter, forKey: AnyKey("counter"))
         try c.encodeIfPresent(valueRef, forKey: AnyKey("valueRef"))

@@ -821,35 +821,58 @@ public struct Renderer {
             let shown = c.displayText(at: t, in: project)
             // 文字制御タグがあるときは、タグを文字として数えない(アニメーション・カラオケはプレーンな文で数える)
             let animText = TextMarkup.plainIfTagged(shown, baseSize: size, baseLetterSpacing: style?.letterSpacingOrDefault ?? 0)
-            // 文字のアニメーション(頭の数秒だけ。終わったあとは静止した文字と同じ速い道)
+            // 文字のアニメーション(入場・退場・ループの合成。終わったあとは静止した文字と同じ速い道)
             var pose = pose
             var visible: Int?
             var animating = false
             var restoreAlpha = false
             var charAnim: CharAnimSpec?
             defer { if restoreAlpha { ctx.restoreGState() } }
-            if let a = c.textAnim, a.perCharOrNil != nil {
-                // 1 文字ずつ動かす: 全体の動きは付けず、文字ごとの状態で描く
-                if TextAnimMath.perCharActive(a, count: animText.filter { $0 != "\n" }.count, rel: t - c.start) {
-                    animating = true
-                    charAnim = CharAnimSpec(anim: a, rel: t - c.start, baseAlpha: fadeAlpha)
-                }
-            } else if let a = c.textAnim {
-                let st = TextAnimMath.state(a, text: animText, rel: t - c.start, size: size)
-                if st.active {
-                    animating = true
+            let rel = t - c.start
+            let relEnd = c.start + c.duration - t
+            // ずらしのある動きは単位ごとに描く(入場・退場・ループそれぞれ)。
+            // 縦書きでは単位表を作らず文字単位に落ちるので、動きの窓の判定も文字数で数える
+            let vertical = style?.verticalOrDefault ?? false
+            func effUnitCount(_ u: TextAnimUnit) -> Int {
+                vertical ? animText.filter { $0 != "\n" }.count : TextAnimMath.unitCount(text: animText, unit: u)
+            }
+            var spec = CharAnimSpec(rel: rel, relEnd: relEnd, baseAlpha: fadeAlpha)
+            var useChars = false
+            if let a = c.textAnim, let u = a.staggerUnit, TextAnimMath.unitActive(a, unitCount: effUnitCount(u), rel: rel) { spec.inAnim = a; useChars = true }
+            if let a = c.textAnimOut, let u = a.staggerUnit, TextAnimMath.unitOutActive(a, unitCount: effUnitCount(u), relEnd: relEnd) { spec.outAnim = a; useChars = true }
+            if let a = c.textAnimLoop, a.known?.isLoopOnly == true, a.staggerUnit != nil { spec.loopAnim = a; useChars = true }
+            // ずらしの無い動きは全体で合成する。ループ分は pose に混ぜず、描画の直前に ctx 変換で受ける(キャッシュを保つため)
+            var whole: [TextAnimState] = []
+            if let a = c.textAnim, a.staggerUnit == nil { whole.append(TextAnimMath.state(a, text: animText, rel: rel, size: size)) }
+            if let a = c.textAnimOut, a.staggerUnit == nil { whole.append(TextAnimMath.stateOut(a, text: animText, relEnd: relEnd, size: size)) }
+            let st = TextAnimMath.merged(whole)
+            var loopSt = TextAnimState()
+            if let a = c.textAnimLoop, a.staggerUnit == nil { loopSt = TextAnimMath.loopState(a, rel: rel, size: size) }
+            if st.active { animating = true }
+            let totalAlpha = st.alpha * loopSt.alpha
+            if useChars {
+                animating = true
+                spec.baseAlpha = fadeAlpha * totalAlpha
+                charAnim = spec
+                visible = st.visible
+                if st.scale != 1 { pose.scale *= st.scale }
+                if st.dx != 0 || st.dy != 0 { pose.x += st.dx / W; pose.y += st.dy / H }
+                if st.shiftX != 0 || st.shiftY != 0 { pose.x += st.shiftX; pose.y += st.shiftY }
+            } else {
+                if st.visible != nil || st.scale != 1 || st.dx != 0 || st.dy != 0 || st.shiftX != 0 || st.shiftY != 0 {
                     visible = st.visible
                     if st.scale != 1 { pose.scale *= st.scale }
-                    if st.alpha != 1 {
-                        // 文字全体の濃さ(フェードイン): 呼び出し側の濃さ(fadeAlpha)に掛ける
-                        ctx.saveGState(); ctx.setAlpha(CGFloat(fadeAlpha * st.alpha)); restoreAlpha = true
-                    }
                     if st.dx != 0 || st.dy != 0 { pose.x += st.dx / W; pose.y += st.dy / H }
                     if st.shiftX != 0 || st.shiftY != 0 { pose.x += st.shiftX; pose.y += st.shiftY }
                 }
+                if totalAlpha != 1 {
+                    // 文字全体の濃さ: 呼び出し側の濃さ(fadeAlpha)に掛ける
+                    ctx.saveGState(); ctx.setAlpha(CGFloat(fadeAlpha * totalAlpha)); restoreAlpha = true
+                }
             }
             // 吹き出し(任意): 文字の後ろに、キャンバス基準で描く(文字の回転には従わない)
-            if c.bubble != nil { drawBubble(c, x: pose.x * W, y: pose.y * H, scale: pose.scale, W: W, H: H, ctx: ctx) }
+            // 吹き出しはループのずれ・拡大にも追従させる(文字の土台なので一緒に動く)
+            if c.bubble != nil { drawBubble(c, x: pose.x * W + loopSt.dx, y: pose.y * H + loopSt.dy, scale: pose.scale * loopSt.scale, W: W, H: H, ctx: ctx) }
             // 位置・拡大・回転が動く文字は、位置ごとにキャッシュしても使い回せないので直接描く
             let geometryAnimated = c.hasKeyframes && ["x", "y", "scale", "rotation"].contains { Animation.isAnimated($0, in: c) }
             // カラオケ字幕: 話している部分(先頭から)を色を変えて重ね描きする。終わったあとは全部その色。
@@ -857,15 +880,27 @@ public struct Renderer {
             let hlStyle = Renderer.highlightPassStyle(style)
             if pose.isPlain(c) {
                 let plainCacheable = !geometryAnimated && !pose.transitionMoves && !animating && (pose.opacity >= 1 || blurred)
+                // ループのずれ・拡大はビットマップの鍵に入らないよう、描画全体を ctx で動かす
+                let loopMoved = loopSt.dx != 0 || loopSt.dy != 0 || loopSt.scale != 1
+                if loopMoved {
+                    ctx.saveGState()
+                    ctx.translateBy(x: CGFloat(pose.x * W + loopSt.dx), y: CGFloat(pose.y * H + loopSt.dy))
+                    if loopSt.scale != 1 { ctx.scaleBy(x: CGFloat(loopSt.scale), y: CGFloat(loopSt.scale)) }
+                    ctx.translateBy(x: CGFloat(-pose.x * W), y: CGFloat(-pose.y * H))
+                }
                 drawText(shown, x: pose.x * W, y: pose.y * H, size: size, color: c.colorOrDefault, font: c.fontOrDefault, outline: c.outlineOrDefault, ctx: ctx,
                          cacheable: plainCacheable, style: style, visible: visible, charAnim: charAnim, ruby: c.ruby, charDecor: c.charDecor, decorBody: c.text ?? "")
                 if let n = hlVisible, n > 0, let hl = style?.highlight {
                     drawText(shown, x: pose.x * W, y: pose.y * H, size: size, color: hl.colorOrDefault, font: c.fontOrDefault, outline: c.outlineOrDefault, ctx: ctx,
                              cacheable: plainCacheable, style: hlStyle, visible: n, ruby: c.ruby, charDecor: c.charDecor, decorBody: c.text ?? "", decorColors: false)
                 }
+                if loopMoved { ctx.restoreGState() }
             } else {
                 ctx.saveGState()
+                // ループのずれはキャンバス軸で足す(pose の回転・反転に従わせない。字幕側と揃える)
+                if loopSt.dx != 0 || loopSt.dy != 0 { ctx.translateBy(x: CGFloat(loopSt.dx), y: CGFloat(loopSt.dy)) }
                 pose.concat(c, ctx: ctx, W: W, H: H)
+                if loopSt.scale != 1 { ctx.scaleBy(x: CGFloat(loopSt.scale), y: CGFloat(loopSt.scale)) }
                 var ox = 0.0, oy = 0.0
                 if let crop = c.crop, !crop.isEmpty {
                     // 切り抜きは、描いた文字の枠(幅 = 一番長い行、高さ = 行数 × 行間)に対して
@@ -1001,8 +1036,13 @@ public struct Renderer {
             let b0 = textBlockSize(c.displayText(at: t, in: project), size: textSize, font: c.fontOrDefault, style: c.textStyle, ruby: c.ruby)
             stretchOverflow = st.strengthOrDefault * (Double(hypot(b0.width, b0.height)) + spanOverflow)
         }
-        // 文字は縁が枠の外へ出る
-        let pad = c.type == .text ? textSize * 0.2 + (c.textStyle?.overflow ?? 0) + ((c.textStyle?.lineOverflow(size: textSize) ?? 0) + spanOverflow + stretchOverflow) * max(1, pose.scale) + (c.textAnim == nil ? 0 : textSize * 0.15) : 0
+        // 文字は縁が枠の外へ出る。アニメーションの余白は、入場・退場・ループのうち一番大きく動くものに合わせる
+        var animPad = 0.0
+        if c.type == .text {
+            let disps = [c.textAnim, c.textAnimOut, c.textAnimLoop].compactMap { $0?.maxDisplacement }
+            if !disps.isEmpty { animPad = textSize * (0.15 + (disps.max() ?? 0)) }
+        }
+        let pad = c.type == .text ? textSize * 0.2 + (c.textStyle?.overflow ?? 0) + ((c.textStyle?.lineOverflow(size: textSize) ?? 0) + spanOverflow + stretchOverflow) * max(1, pose.scale) + animPad : 0
         return CGRect(x: pose.x * Double(project.width) - bw / 2 - pad, y: pose.y * Double(project.height) - bh / 2 - pad, width: bw + 2 * pad, height: bh + 2 * pad)
     }
 

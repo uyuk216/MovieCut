@@ -82,6 +82,67 @@ extension ProjectModel {
         coalescedClipProperty({ _ = TextStyleEditing.setAnim(&$0, kind: k, speed: v) }, name: "スクロールの速さの変更", clipId: clipId)
     }
 
+    // MARK: 退場・ループ・単位・方向
+
+    private func animPhaseName(_ phase: TextAnimPhase) -> String {
+        switch phase {
+        case .entrance: return "文字アニメーション"
+        case .exit: return "退場アニメーション"
+        case .loop: return "ループアニメーション"
+        }
+    }
+
+    /// 付け先(入場・退場・ループ)を指定して種類を設定する。
+    @discardableResult
+    func setTextAnimPhase(_ phase: TextAnimPhase, kind: TextAnimKind, duration: Double? = nil, clipId: String? = nil) -> Bool {
+        guard let c = styleTarget(clipId) else { return false }
+        var probe = c
+        guard TextStyleEditing.setAnim(&probe, phase: phase, kind: kind, duration: duration) else { return false }
+        setClipProperty({ _ = TextStyleEditing.setAnim(&$0, phase: phase, kind: kind, duration: duration) }, name: "\(animPhaseName(phase)): \(kind.label)", clipId: c.id)
+        return true
+    }
+
+    /// 付け先を指定して、ずらしの間隔を設定する(nil で全体が一度に)。
+    @discardableResult
+    func setTextAnimStagger(_ phase: TextAnimPhase, _ v: Double?, clipId: String? = nil) -> Bool {
+        guard let c = styleTarget(clipId) else { return false }
+        var probe = c
+        guard TextStyleEditing.setPerChar(&probe, phase: phase, v) else { return false }
+        setClipProperty({ _ = TextStyleEditing.setPerChar(&$0, phase: phase, v) }, name: v == nil ? "ずらしを外す" : "ずらして動かす", clipId: c.id)
+        return true
+    }
+
+    func coalescedTextAnimStagger(_ phase: TextAnimPhase, _ v: Double, clipId: String? = nil) {
+        guard styleTarget(clipId) != nil else { return }
+        coalescedClipProperty({ _ = TextStyleEditing.setPerChar(&$0, phase: phase, v) }, name: "ずらしの間隔の変更", clipId: clipId)
+    }
+
+    /// 付け先を指定して長さ(ループでは周期)を設定する(連続編集用)。
+    func coalescedTextAnimPhaseDuration(_ phase: TextAnimPhase, _ d: Double, clipId: String? = nil) {
+        guard let c = styleTarget(clipId), let a = TextStyleEditing.anim(c, phase: phase), let k = a.known, k != .none else { return }
+        coalescedClipProperty({ _ = TextStyleEditing.setAnim(&$0, phase: phase, kind: k, duration: d) }, name: phase == .loop ? "ループの周期の変更" : "文字アニメーションの長さの変更", clipId: clipId)
+    }
+
+    /// ずらしの単位(1文字ずつ・単語ごと・行ごと)。
+    @discardableResult
+    func setTextAnimUnit(_ phase: TextAnimPhase, _ u: TextAnimUnit?, clipId: String? = nil) -> Bool {
+        guard let c = styleTarget(clipId) else { return false }
+        var probe = c
+        guard TextStyleEditing.setUnit(&probe, phase: phase, u) else { return false }
+        setClipProperty({ _ = TextStyleEditing.setUnit(&$0, phase: phase, u) }, name: "ずらしの単位: \(u?.label ?? "1文字ずつ")", clipId: c.id)
+        return true
+    }
+
+    /// スライドの方向。
+    @discardableResult
+    func setTextAnimDirection(_ phase: TextAnimPhase, _ d: String?, clipId: String? = nil) -> Bool {
+        guard let c = styleTarget(clipId) else { return false }
+        var probe = c
+        guard TextStyleEditing.setDirection(&probe, phase: phase, d) else { return false }
+        setClipProperty({ _ = TextStyleEditing.setDirection(&$0, phase: phase, d) }, name: "スライドの方向", clipId: c.id)
+        return true
+    }
+
     // MARK: スタイル
 
     /// 保存したスタイル(組み込み + 保存)を当てる(1 回の Undo)。

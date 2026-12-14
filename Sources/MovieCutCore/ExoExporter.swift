@@ -336,7 +336,7 @@ public enum ExoExporter {
             if let fx = clip.audioFx, !fx.isEmpty { drop("音声エフェクト", "exo の音声エフェクト形式への変換が未対応のため") }
             if clip.transitionIn != nil || clip.transitionOut != nil { drop("トランジション", "exo への変換が未対応のため") }
             if clip.textStyle != nil { drop("文字の装飾(影・箱・グラデーション等)", "太字・斜体以外は exo への変換が未対応のため") }
-            if clip.textAnim != nil { drop("文字アニメーション", "exo への変換が未対応のため") }
+            if clip.textAnim != nil || clip.textAnimOut != nil || clip.textAnimLoop != nil { drop("文字アニメーション", "exo への変換が未対応のため") }
             if !clip.ruby.isEmpty { drop("ルビ \(clip.ruby.count) 件", "exo への変換が未対応のため") }
             if clip.reverse == true { drop("逆再生", "exo のオブジェクトには逆再生の指定が無いため") }
             if clip.speedRamp != nil { drop("速度ランプ", "exo への変換が未対応のため(一定速度として書き出し)") }
