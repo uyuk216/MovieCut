@@ -149,7 +149,7 @@ final class DockWindowManager {
         tearOffTracker = DockTearOffTracker(store: store, model: model,
                                             place: { [weak self] p, origin in self?.windows[p]?.setFrameTopLeftPoint(origin) },
                                             tearOff: { p in store.detach(p) },
-                                            fit: { [weak self] p in self?.ensureVisible(p) })
+                                            fit: { [weak self] p in self?.ensureTitleBarVisible(p) })
         dragObserver = NotificationCenter.default.addObserver(forName: DockDrag.didBegin, object: nil, queue: .main) { [weak self] note in
             MainActor.assumeIsolated {
                 guard let self, self.model?.window?.isKeyWindow == true,
@@ -194,7 +194,7 @@ final class DockWindowManager {
             w.setFrameAutosaveName("MovieCut.dock.\(p.rawValue)")
             if w.setFrameUsingName(w.frameAutosaveName) {
                 // 保存フレームは保存したときの画面配置の座標のまま戻る。配置が変わっていると画面の外を指すので、開く前に収める
-                Self.applyFrameFit(w)
+                applyFrameFit(w)
             } else {
                 w.center()
             }
@@ -234,17 +234,26 @@ final class DockWindowManager {
         forget(p)
     }
 
-    /// 別ウインドウのパネルが画面の外に大半出ていたら、メイン画面の中へ収める(保存フレームの復元時と、切り離しのドロップ時)。
-    private func ensureVisible(_ p: DockPanel) {
-        guard let w = windows[p] else { return }
-        Self.applyFrameFit(w)
+    /// 保存フレームの復元時: 面積もタイトルバーも十分見えていないフレームを、書類のある画面の中へ収める。
+    private func applyFrameFit(_ w: NSWindow) {
+        applyFit(w, titleOnly: false)
     }
 
-    private static func applyFrameFit(_ w: NSWindow) {
-        guard let main = NSScreen.main ?? NSScreen.screens.first else { return }
-        let fitted = DockFrameFit.fitted(DockScreenRect(w.frame),
-                                         visibleFrames: NSScreen.screens.map { DockScreenRect($0.visibleFrame) },
-                                         mainVisible: DockScreenRect(main.visibleFrame))
+    /// 切り離しを書類の外で離したとき: タイトルバーが掴める位置にあれば、離した場所のままにする。
+    /// 掴めないときだけ画面の中へ収める(下にはみ出して置くのは普通の使い方なので、面積では判定しない)。
+    private func ensureTitleBarVisible(_ p: DockPanel) {
+        guard let w = windows[p] else { return }
+        applyFit(w, titleOnly: true)
+    }
+
+    private func applyFit(_ w: NSWindow, titleOnly: Bool) {
+        // 収め先は書類のある画面を優先する(NSScreen.main はキーウインドウのある画面で、書類の画面とは限らない)
+        guard let target = (model?.window?.screen ?? NSScreen.main ?? NSScreen.screens.first)?.visibleFrame else { return }
+        let frame = DockScreenRect(w.frame)
+        let visibles = NSScreen.screens.map { DockScreenRect($0.visibleFrame) }
+        let fitted = titleOnly
+            ? DockFrameFit.fittedIfTitleBarHidden(frame, visibleFrames: visibles, mainVisible: DockScreenRect(target))
+            : DockFrameFit.fitted(frame, visibleFrames: visibles, mainVisible: DockScreenRect(target))
         if fitted.nsRect != w.frame { w.setFrame(fitted.nsRect, display: false) }
     }
 

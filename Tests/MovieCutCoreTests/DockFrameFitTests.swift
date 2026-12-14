@@ -80,6 +80,46 @@ final class DockFrameFitTests: XCTestCase {
         XCTAssertEqual(r.x, f.x, "横位置は保つ")
     }
 
+    func testExactlyHalfVisibleCountsAsVisible() {
+        // 半分ちょうどは「見えている」扱い(境界を固定する)
+        let f = DockScreenRect(x: 0, y: -137, width: 400, height: 400)
+        XCTAssertTrue(DockFrameFit.isSufficientlyVisible(f, visibleFrames: [mainVisible]),
+                      "面積がちょうど半分なら収め直さない")
+        XCTAssertEqual(DockFrameFit.fitted(f, visibleFrames: [mainVisible], mainVisible: mainVisible), f)
+    }
+
+    // MARK: 離した位置の判定(タイトルバーだけを見る)
+
+    func testDroppedLowWithGrabbableTitleBarIsUntouchedByTitleFit() {
+        // プロパティ(高さ 760)をメイン画面の中段で離した形: 見えているのは面積の約 41% だが、
+        // タイトルバーは掴めるので、離した瞬間に別の場所へ飛ばしてはいけない
+        let f = DockScreenRect(x: 500, y: -383, width: 300, height: 760)
+        XCTAssertFalse(DockFrameFit.isSufficientlyVisible(f, visibleFrames: allVisible),
+                       "面積では「十分見えている」にならない")
+        XCTAssertTrue(DockFrameFit.isTitleBarSufficientlyVisible(f, visibleFrames: allVisible))
+        XCTAssertEqual(DockFrameFit.fittedIfTitleBarHidden(f, visibleFrames: allVisible, mainVisible: mainVisible), f,
+                       "タイトルバーが掴めるなら離した場所のまま")
+    }
+
+    func testDroppedOnSecondaryScreenIsNotYankedToMainByTitleFit() {
+        // 副画面(縦置き外部)の下にはみ出して離した形: 面積は約 38% しか見えていないがタイトルバーは掴める。
+        // メイン画面へ飛ばさない
+        let f = DockScreenRect(x: 2500, y: -400, width: 330, height: 640)
+        XCTAssertFalse(DockFrameFit.isSufficientlyVisible(f, visibleFrames: allVisible))
+        XCTAssertTrue(DockFrameFit.isTitleBarSufficientlyVisible(f, visibleFrames: allVisible))
+        XCTAssertEqual(DockFrameFit.fittedIfTitleBarHidden(f, visibleFrames: allVisible, mainVisible: mainVisible), f)
+    }
+
+    func testTitleFitPullsInFrameWhoseTitleBarIsHidden() {
+        // タイトルバーが画面の上にはみ出して掴めないものは、離した位置の判定でも収める
+        let f = DockScreenRect(x: 100, y: 1200, width: 400, height: 300)
+        XCTAssertFalse(DockFrameFit.isTitleBarSufficientlyVisible(f, visibleFrames: allVisible))
+        let r = DockFrameFit.fittedIfTitleBarHidden(f, visibleFrames: allVisible, mainVisible: mainVisible)
+        XCTAssertEqual(r.maxY, mainVisible.maxY, "上端が画面の中に戻る")
+        XCTAssertTrue(DockFrameFit.isTitleBarSufficientlyVisible(r, visibleFrames: allVisible),
+                      "収めた後はタイトルバーを掴める")
+    }
+
     func testEmptyVisibleFramesNeverClaimsVisible() {
         let f = DockScreenRect(x: 0, y: 0, width: 300, height: 300)
         XCTAssertFalse(DockFrameFit.isSufficientlyVisible(f, visibleFrames: []))

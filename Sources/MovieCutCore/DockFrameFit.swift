@@ -43,15 +43,37 @@ public enum DockFrameFit {
     public static func isSufficientlyVisible(_ frame: DockScreenRect, visibleFrames: [DockScreenRect]) -> Bool {
         guard frame.width > 0, frame.height > 0, !visibleFrames.isEmpty else { return false }
         var visibleArea: Double = 0
-        var titleVisibleWidth: Double = 0
-        let title = DockScreenRect(x: frame.x, y: frame.maxY - min(titleBarHeight, frame.height),
-                                   width: frame.width, height: min(titleBarHeight, frame.height))
         for v in visibleFrames {
             if let i = frame.intersection(v) { visibleArea += i.area }
-            if let i = title.intersection(v) { titleVisibleWidth += i.width }
         }
         return visibleArea >= frame.area * visibleFraction
-            && titleVisibleWidth >= frame.width * visibleFraction
+            && isTitleBarSufficientlyVisible(frame, visibleFrames: visibleFrames)
+    }
+
+    /// タイトルバーの帯(上端 `titleBarHeight`)の横幅の半分以上が、どこかの画面の見える範囲に入っているか。
+    /// タイトルバーさえ掴めれば、利用者はウインドウを動かして全体を画面へ戻せる。
+    public static func isTitleBarSufficientlyVisible(_ frame: DockScreenRect, visibleFrames: [DockScreenRect]) -> Bool {
+        guard frame.width > 0, frame.height > 0, !visibleFrames.isEmpty else { return false }
+        let title = titleStrip(of: frame)
+        var width: Double = 0
+        for v in visibleFrames {
+            if let i = title.intersection(v) { width += i.width }
+        }
+        return width >= frame.width * visibleFraction
+    }
+
+    /// タイトルバーを掴めるなら `frame` をそのまま返す。掴めなければ `fitted` でメイン画面の中へ収める。
+    /// 切り離したパネルを離した位置の判定用。下にはみ出して置くのは普通の使い方で、ドラッグ中もそうなっているので、
+    /// 離した瞬間に面積で判定して別の場所へ飛ばすことはしない(掴めるかどうかだけを見る)。
+    public static func fittedIfTitleBarHidden(_ frame: DockScreenRect, visibleFrames: [DockScreenRect], mainVisible: DockScreenRect) -> DockScreenRect {
+        if isTitleBarSufficientlyVisible(frame, visibleFrames: visibleFrames) { return frame }
+        return fitted(frame, visibleFrames: visibleFrames, mainVisible: mainVisible)
+    }
+
+    /// 上端のタイトルバーの帯。
+    private static func titleStrip(of frame: DockScreenRect) -> DockScreenRect {
+        let h = min(titleBarHeight, max(frame.height, 0))
+        return DockScreenRect(x: frame.x, y: frame.maxY - h, width: frame.width, height: h)
     }
 
     /// 十分見えていれば `frame` をそのまま返す。そうでなければ `mainVisible` の中へ収めた矩形を返す。
