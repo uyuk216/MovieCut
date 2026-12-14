@@ -149,7 +149,8 @@ public enum OpticalFlowInterpolator {
     /// B を、動き `flow`(A→B)で A の側へ戻した画像: 出力(p) = B(p + flow(p))。
     static func warp(_ b: Bitmap, by flow: FlowField) -> CGImage? {
         let W = b.width, H = b.height
-        guard flow.width == W, flow.height == H else { return nil }
+        guard W > 0, H > 0, b.bytes.count >= W * H * 4,
+              flow.width == W, flow.height == H, flow.data.count >= W * H * 2 else { return nil }
         var out = [UInt8](repeating: 0, count: W * H * 4)
         b.bytes.withUnsafeBufferPointer { bp in
             out.withUnsafeMutableBufferPointer { op in
