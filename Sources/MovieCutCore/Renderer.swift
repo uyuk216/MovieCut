@@ -871,7 +871,8 @@ public struct Renderer {
                 }
             }
             // 吹き出し(任意): 文字の後ろに、キャンバス基準で描く(文字の回転には従わない)
-            if c.bubble != nil { drawBubble(c, x: pose.x * W, y: pose.y * H, scale: pose.scale, W: W, H: H, ctx: ctx) }
+            // 吹き出しはループのずれ・拡大にも追従させる(文字の土台なので一緒に動く)
+            if c.bubble != nil { drawBubble(c, x: pose.x * W + loopSt.dx, y: pose.y * H + loopSt.dy, scale: pose.scale * loopSt.scale, W: W, H: H, ctx: ctx) }
             // 位置・拡大・回転が動く文字は、位置ごとにキャッシュしても使い回せないので直接描く
             let geometryAnimated = c.hasKeyframes && ["x", "y", "scale", "rotation"].contains { Animation.isAnimated($0, in: c) }
             // カラオケ字幕: 話している部分(先頭から)を色を変えて重ね描きする。終わったあとは全部その色。
@@ -896,8 +897,9 @@ public struct Renderer {
                 if loopMoved { ctx.restoreGState() }
             } else {
                 ctx.saveGState()
-                pose.concat(c, ctx: ctx, W: W, H: H)
+                // ループのずれはキャンバス軸で足す(pose の回転・反転に従わせない。字幕側と揃える)
                 if loopSt.dx != 0 || loopSt.dy != 0 { ctx.translateBy(x: CGFloat(loopSt.dx), y: CGFloat(loopSt.dy)) }
+                pose.concat(c, ctx: ctx, W: W, H: H)
                 if loopSt.scale != 1 { ctx.scaleBy(x: CGFloat(loopSt.scale), y: CGFloat(loopSt.scale)) }
                 var ox = 0.0, oy = 0.0
                 if let crop = c.crop, !crop.isEmpty {
