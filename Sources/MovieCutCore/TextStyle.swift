@@ -913,7 +913,7 @@ public enum TextAnimMath {
         // 時間反転: 入場で i 番目に現れた単位は、退場では relEnd − i×間隔 を入場の時刻として引く(最後の単位から消える)
         let relIn = relEnd - Double(unitIndex) * (a.perCharOrNil ?? 0)
         if relIn >= d { return (s, false) }   // まだその単位の退場が始まっていない(表示中)
-        if relIn < 0 { return (s, true) }     // その単位の退場は終わった(非表示)
+        // 終わった単位の扱いは evalLocal に任せる(シェイクは終わっても見えたまま。他は消える)
         return evalLocal(a, r: relIn, size: size, salt: UInt64(unitIndex + 1))
     }
 

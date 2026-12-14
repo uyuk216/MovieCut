@@ -140,6 +140,17 @@ final class TextAnimationTests: XCTestCase {
         XCTAssertGreaterThan(r0.state.alpha, r2.state.alpha)
     }
 
+    func testExitShakeStaysVisible() {
+        // シェイクは入場でも「始まる前から見える」ので、退場が終わった単位も見えたまま
+        let a = anim("shake", ["duration": 0.4, "perChar": 0.1])
+        let r = TextAnimMath.unitStateOut(a, unitIndex: 2, unitCount: 3, relEnd: 0.05, size: 100)
+        XCTAssertFalse(r.hidden)
+        // フェードは終わった単位から消える
+        let f = anim("fadeIn", ["duration": 0.4, "perChar": 0.1])
+        let rf = TextAnimMath.unitStateOut(f, unitIndex: 2, unitCount: 3, relEnd: 0.05, size: 100)
+        XCTAssertTrue(rf.hidden)
+    }
+
     // MARK: ループ
 
     func testLoopStates() {

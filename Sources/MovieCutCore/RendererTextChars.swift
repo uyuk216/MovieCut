@@ -182,12 +182,17 @@ extension Renderer {
         var scale = 1.0, alpha = 1.0, dx = 0.0, dy = 0.0, moving = false
         let rel = t - c.start
         let relEnd = c.start + c.duration - t
-        // ずらしのある動きは単位ごとに描く(字幕ではスクロールを使わない)
+        // ずらしのある動きは単位ごとに描く(字幕ではスクロールを使わない)。
+        // 縦書きでは単位表を作らず文字単位に落ちるので、動きの窓の判定も文字数で数える
+        let vertical = style?.verticalOrDefault ?? false
+        func effUnitCount(_ u: TextAnimUnit) -> Int {
+            vertical ? animText.filter { $0 != "\n" }.count : TextAnimMath.unitCount(text: animText, unit: u)
+        }
         var spec = CharAnimSpec(rel: rel, relEnd: relEnd)
         var useChars = false
-        if let a = c.textAnim, !(a.known?.isScroll ?? false), let u = a.staggerUnit, TextAnimMath.unitActive(a, unitCount: TextAnimMath.unitCount(text: animText, unit: u), rel: rel) { spec.inAnim = a; useChars = true }
-        if let a = c.textAnimOut, let u = a.staggerUnit, TextAnimMath.unitOutActive(a, unitCount: TextAnimMath.unitCount(text: animText, unit: u), relEnd: relEnd) { spec.outAnim = a; useChars = true }
-        if let a = c.textAnimLoop, a.staggerUnit != nil { spec.loopAnim = a; useChars = true }
+        if let a = c.textAnim, !(a.known?.isScroll ?? false), let u = a.staggerUnit, TextAnimMath.unitActive(a, unitCount: effUnitCount(u), rel: rel) { spec.inAnim = a; useChars = true }
+        if let a = c.textAnimOut, let u = a.staggerUnit, TextAnimMath.unitOutActive(a, unitCount: effUnitCount(u), relEnd: relEnd) { spec.outAnim = a; useChars = true }
+        if let a = c.textAnimLoop, a.known?.isLoopOnly == true, a.staggerUnit != nil { spec.loopAnim = a; useChars = true }
         // ずらしの無い動きは全体で合成する(位置は座標ではなく ctx の平行移動で受ける。キャッシュの鍵を保つため)
         var whole: [TextAnimState] = []
         if let a = c.textAnim, !(a.known?.isScroll ?? false), a.staggerUnit == nil { whole.append(TextAnimMath.state(a, text: animText, rel: rel, size: size)) }
