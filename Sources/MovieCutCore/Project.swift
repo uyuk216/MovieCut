@@ -372,6 +372,10 @@ public struct Character: Codable, Equatable, Identifiable {
             // 空の辞書は「未設定」へ寄せるのが仕様(imgVowels / expressions は空なら書かない)
             if key == "imgVowels" || key == "expressions", case .object(let d) = raw, d.isEmpty { continue }
             extra[key] = raw
+            // imgClosed / imgOpen は、値が無いときに legacyKeys の作法で null を書く。
+            // 退避した値を null で上書きして消さないよう、退避したときは null 書きの対象から外す
+            // (probe も null を書かなくなるため、退避が droppedKeys で落とされず書き戻る)。
+            if key == "imgClosed" || key == "imgOpen" { legacyKeys.remove(key) }
         }
         salvageTracker.salvagedKeys = Set(extra.keys).intersection(Self.knownKeys)
     }

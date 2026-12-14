@@ -56,3 +56,16 @@ final class CharacterSalvageTests: XCTestCase {
         XCTAssertNil(c2["speaker"], "消した speaker が退避から復活した: \(c2)")
     }
 }
+
+extension CharacterSalvageTests {
+    /// 型違いの imgClosed(数値)も保持される(legacy の null 書きで消えない)。原文文字列で重複キーが無いことも確認する。
+    func testMistypedImgClosedRawOutput() throws {
+        let json = "{\"name\":\"t\",\"characters\":[{\"name\":\"c\",\"imgClosed\":5}]}"
+        let p = try Project.decode(from: Data(json.utf8))
+        XCTAssertNil(p.characters.first?.imgClosed)
+        let raw = String(decoding: try p.encoded(), as: UTF8.self)
+        print("RAWOUTPUT:", raw)
+        XCTAssertEqual(raw.components(separatedBy: "\"imgClosed\"").count - 1, 1, "imgClosed キーが重複または消失: \(raw)")
+        XCTAssertTrue(raw.contains("\"imgClosed\" : 5"), "退避した 5 が書き戻っていない: \(raw)")
+    }
+}
