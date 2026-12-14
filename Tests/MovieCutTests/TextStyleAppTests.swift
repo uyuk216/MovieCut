@@ -144,8 +144,8 @@ final class TextStyleAppTests: XCTestCase {
         XCTAssertEqual(items.map(\.title), ["標準", "ゆっくり風", "ニュース帯", "見出し", "吹き出し風", "注意", "フェードイン", "タイプライター", "ポップ", "実況ビッグ", "実況イエロー"] + TextStyleLibrary.animatedTitles.map(\.name) + ["自分用"])
         XCTAssertEqual(items.map(\.command), (TextStyleLibrary.builtins.map(\.id) + ["user.1"]).map { MenuCommand.textStyleApply($0) })
         XCTAssertTrue(items.allSatisfy { $0.enabled && $0.shortcut == nil })
-        XCTAssertEqual(AppMenuSpec.textAnimItems(on).map(\.title), ["なし", "タイプライター", "ポップ", "シェイク", "スクロール（上へ）", "スクロール（左へ）", "フェードイン"])
-        XCTAssertEqual(AppMenuSpec.textAnimItems(on).map(\.checked), [true, false, false, false, false, false, false])
+        XCTAssertEqual(AppMenuSpec.textAnimItems(on).map(\.title), ["なし", "タイプライター", "ポップ", "シェイク", "フェードイン", "スライド", "バウンス", "ズーム", "スクロール（上へ）", "スクロール（左へ）"])
+        XCTAssertEqual(AppMenuSpec.textAnimItems(on).map(\.checked), [true, false, false, false, false, false, false, false, false, false])
         let off = state { $0.textStyleChoices = on.textStyleChoices }
         XCTAssertTrue(AppMenuSpec.textStyleItems(off).allSatisfy { !$0.enabled })
         XCTAssertTrue(AppMenuSpec.textAnimItems(off).allSatisfy { !$0.enabled })
@@ -161,7 +161,7 @@ final class TextStyleAppTests: XCTestCase {
         AppMenu.perform(.textAnim(.shake), model: m)
         s = MenuState(model: m)
         XCTAssertEqual(s.textAnimKind, .shake)
-        XCTAssertEqual(AppMenuSpec.textAnimItems(s).map(\.checked), [false, false, false, true, false, false, false])
+        XCTAssertEqual(AppMenuSpec.textAnimItems(s).map(\.checked), [false, false, false, true, false, false, false, false, false, false])
         // スクロールの速さ: 既定の値は書かない・Undo 1 回で戻る
         m.setTextAnim(.scrollUp, clipId: "t")
         XCTAssertNil(m.clip("t")?.textAnim?.speed)
@@ -256,7 +256,7 @@ final class VerticalTextAppTests: XCTestCase {
         let s = MenuState(model: m)
         XCTAssertTrue(AppMenuSpec.textVerticalItem(s).enabled)
         let anim = AppMenuSpec.textAnimItems(s)
-        XCTAssertEqual(anim.filter(\.enabled).map(\.title), ["なし", "タイプライター", "ポップ", "シェイク", "フェードイン"], "字幕はスクロール以外")
+        XCTAssertEqual(anim.filter(\.enabled).map(\.title), ["なし", "タイプライター", "ポップ", "シェイク", "フェードイン", "スライド", "バウンス", "ズーム"], "字幕はスクロール以外")
         AppMenu.perform(.textAnim(.pop), model: m)
         XCTAssertEqual(m.clip("v")?.textAnim?.kind, "pop")
         AppMenu.perform(.textAnim(.scrollUp), model: m)

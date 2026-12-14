@@ -33,6 +33,7 @@ final class InspectorSectionCatalogTests: XCTestCase {
             "inspector.voice.subtitle", "inspector.voice.audio",
             "inspector.textStyle.balloon", "inspector.textStyle.style", "inspector.textStyle.decoration",
             "inspector.textStyle.countdown", "inspector.textStyle.otherClips", "inspector.textStyle.animation",
+            "inspector.textStyle.animationOut", "inspector.textStyle.animationLoop",
             "inspector.tachie.main", "inspector.tachie.expression", "inspector.tachie.image", "inspector.tachie.mouth",
             "inspector.rig.parts", "inspector.rig.expressions",
             "inspector.character.basic", "inspector.character.voice", "inspector.character.actions",

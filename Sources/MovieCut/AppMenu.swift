@@ -1545,9 +1545,9 @@ enum AppMenuSpec {
         MenuItemSpec(command: .toggleCounter, title: "カウントダウンにする", shortcut: nil, enabled: s.canEdit && s.isTextClip, checked: s.isTextClip ? s.hasCounter : nil)
     }
 
-    /// 字幕(ボイス)も同じ動きが使える(スクロールだけは文字クリップのみ)。
+    /// 字幕(ボイス)も同じ動きが使える(スクロールだけは文字クリップのみ)。入場メニューなのでループ専用の種類は出さない。
     static func textAnimItems(_ s: MenuState) -> [MenuItemSpec] {
-        TextAnimKind.allCases.map { k in
+        TextAnimKind.allCases.filter { !$0.isLoopOnly }.map { k in
             MenuItemSpec(command: .textAnim(k), title: k.label, shortcut: nil, enabled: s.canEdit && s.isTextLikeClip && (s.isTextClip || !k.isScroll), checked: s.isTextLikeClip && s.textAnimKind == k)
         }
     }

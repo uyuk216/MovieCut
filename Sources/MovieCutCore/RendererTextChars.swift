@@ -1,12 +1,19 @@
 import Foundation
 import CoreGraphics
 
-/// 1 文字ずつ動かす描き方の指定(時刻・基準の濃さ)。
+/// 単位ごとに動かす描き方の指定(入場・退場・ループのずらし分)。
 struct CharAnimSpec {
-    var anim: TextAnim
+    /// 入場(ずらしあり)。
+    var inAnim: TextAnim? = nil
+    /// 退場(ずらしあり)。
+    var outAnim: TextAnim? = nil
+    /// ループ(ずらしあり)。
+    var loopAnim: TextAnim? = nil
     /// クリップの頭からの秒。
     var rel: Double
-    /// 呼び出し側の濃さ(フェード・トランジション)。文字ごとの濃さに掛ける。
+    /// クリップの終わりまでの残り秒。
+    var relEnd: Double = .infinity
+    /// 呼び出し側の濃さ(フェード・トランジションと全体の動きの合成)。文字ごとの濃さに掛ける。
     var baseAlpha: Double = 1
 }
 
@@ -60,21 +67,43 @@ extension Renderer {
         }
         Renderer.drawTextBox(style?.box, x: x, y: y, blockW: boxW, blockH: boxH, ctx: ctx)
 
-        // 動いている: 文字ごとに、遅れ・拡大・濃さ・ずれを付けて直接描く
+        // 動いている: 単位ごとに、遅れ・拡大・濃さ・ずれを付けて直接描く
         if let ca = charAnim {
+            // 単位の割り当て(縦書きは文字単位だけ。横書きは付け先ごとに表を作る)
+            let charCount = items.count
+            func table(_ a: TextAnim?) -> [Int]? {
+                guard !vertical, let a, let u = a.staggerUnit else { return nil }
+                return TextAnimMath.unitIndices(text: text, unit: u)
+            }
+            let inTable = table(ca.inAnim), outTable = table(ca.outAnim), loopTable = table(ca.loopAnim)
+            func unitIndex(_ table: [Int]?, _ charIndex: Int) -> Int { table?[charIndex] ?? charIndex }
+            func unitTotal(_ table: [Int]?) -> Int { (table?.max() ?? -1) + 1 }
             for it in items {
                 if let v = visible, it.ch.index >= v { continue }
                 guard !it.ch.path.isEmpty else { continue }
-                let r = TextAnimMath.charState(ca.anim, index: it.ch.index, rel: ca.rel, size: size)
-                if r.hidden { continue }
-                let st = r.state
+                var alpha = 1.0, scale = 1.0, dx = 0.0, dy = 0.0, hidden = false
+                if let a = ca.inAnim {
+                    let r = TextAnimMath.unitState(a, unitIndex: unitIndex(inTable, it.ch.index), rel: ca.rel, size: size)
+                    if r.hidden { hidden = true }
+                    alpha *= r.state.alpha; scale *= r.state.scale; dx += r.state.dx; dy += r.state.dy
+                }
+                if let a = ca.outAnim {
+                    let r = TextAnimMath.unitStateOut(a, unitIndex: unitIndex(outTable, it.ch.index), unitCount: outTable != nil ? unitTotal(outTable) : charCount, relEnd: ca.relEnd, size: size)
+                    if r.hidden { hidden = true }
+                    alpha *= r.state.alpha; scale *= r.state.scale; dx += r.state.dx; dy += r.state.dy
+                }
+                if let a = ca.loopAnim {
+                    let s = TextAnimMath.loopUnitState(a, unitIndex: unitIndex(loopTable, it.ch.index), rel: ca.rel, size: size)
+                    alpha *= s.alpha; scale *= s.scale; dx += s.dx; dy += s.dy
+                }
+                if hidden { continue }
                 ctx.saveGState()
-                if st.alpha != 1 || ca.baseAlpha != 1 { ctx.setAlpha(CGFloat(ca.baseAlpha * st.alpha)) }
-                ctx.translateBy(x: CGFloat(it.origin.x + st.dx), y: CGFloat(it.origin.y + st.dy))
-                if st.scale != 1 {
+                if alpha != 1 || ca.baseAlpha != 1 { ctx.setAlpha(CGFloat(ca.baseAlpha * alpha)) }
+                ctx.translateBy(x: CGFloat(it.origin.x + dx), y: CGFloat(it.origin.y + dy))
+                if scale != 1 {
                     // 文字の中心を基準に拡大(中心は y 上向きの値なので、ctx では符号を反転)
                     ctx.translateBy(x: CGFloat(it.ch.center.x), y: CGFloat(-it.ch.center.y))
-                    ctx.scaleBy(x: CGFloat(st.scale), y: CGFloat(st.scale))
+                    ctx.scaleBy(x: CGFloat(scale), y: CGFloat(scale))
                     ctx.translateBy(x: CGFloat(-it.ch.center.x), y: CGFloat(it.ch.center.y))
                 }
                 Renderer.paintLine((it.ch.path, 0), f, size: size, fill: fillC, outline: outC, ctx: ctx, style: style)
@@ -150,21 +179,31 @@ extension Renderer {
         }
         var visible: Int?
         var charAnim: CharAnimSpec?
-        var scale = 1.0, alpha = 1.0, moving = false
-        if let a = c.textAnim, let kind = a.known, kind != .none, !kind.isScroll {
-            let rel = t - c.start
-            if a.perCharOrNil != nil {
-                if TextAnimMath.perCharActive(a, count: animText.filter { $0 != "\n" }.count, rel: rel) { charAnim = CharAnimSpec(anim: a, rel: rel) }
-            } else {
-                let st = TextAnimMath.state(a, text: animText, rel: rel, size: size)
-                if st.active {
-                    visible = st.visible; scale = st.scale; alpha = st.alpha; moving = true
-                    x += st.dx; y += st.dy
-                }
-            }
+        var scale = 1.0, alpha = 1.0, dx = 0.0, dy = 0.0, moving = false
+        let rel = t - c.start
+        let relEnd = c.start + c.duration - t
+        // ずらしのある動きは単位ごとに描く(字幕ではスクロールを使わない)
+        var spec = CharAnimSpec(rel: rel, relEnd: relEnd)
+        var useChars = false
+        if let a = c.textAnim, !(a.known?.isScroll ?? false), let u = a.staggerUnit, TextAnimMath.unitActive(a, unitCount: TextAnimMath.unitCount(text: animText, unit: u), rel: rel) { spec.inAnim = a; useChars = true }
+        if let a = c.textAnimOut, let u = a.staggerUnit, TextAnimMath.unitOutActive(a, unitCount: TextAnimMath.unitCount(text: animText, unit: u), relEnd: relEnd) { spec.outAnim = a; useChars = true }
+        if let a = c.textAnimLoop, a.staggerUnit != nil { spec.loopAnim = a; useChars = true }
+        // ずらしの無い動きは全体で合成する(位置は座標ではなく ctx の平行移動で受ける。キャッシュの鍵を保つため)
+        var whole: [TextAnimState] = []
+        if let a = c.textAnim, !(a.known?.isScroll ?? false), a.staggerUnit == nil { whole.append(TextAnimMath.state(a, text: animText, rel: rel, size: size)) }
+        if let a = c.textAnimOut, a.staggerUnit == nil { whole.append(TextAnimMath.stateOut(a, text: animText, relEnd: relEnd, size: size)) }
+        if let a = c.textAnimLoop, a.staggerUnit == nil { whole.append(TextAnimMath.loopState(a, rel: rel, size: size)) }
+        let st = TextAnimMath.merged(whole)
+        if st.active { moving = true }
+        visible = st.visible; scale = st.scale; alpha = st.alpha; dx = st.dx; dy = st.dy
+        if useChars {
+            spec.baseAlpha = alpha
+            charAnim = spec
+            alpha = 1  // 濃さは文字ごとに掛ける(baseAlpha へ渡した)
         }
         ctx.saveGState()
         if alpha != 1 { ctx.setAlpha(CGFloat(alpha)) }
+        if dx != 0 || dy != 0 { ctx.translateBy(x: CGFloat(dx), y: CGFloat(dy)) }
         if scale != 1 {
             ctx.translateBy(x: CGFloat(x), y: CGFloat(y)); ctx.scaleBy(x: CGFloat(scale), y: CGFloat(scale)); ctx.translateBy(x: CGFloat(-x), y: CGFloat(-y))
         }
