@@ -133,8 +133,8 @@ extension ProjectModel {
     func copyScreenText(clipId: String? = nil, vertical: Bool = false) {
         guard let id = clipId ?? selectedClipId, let r = clip(id)?.screenText, r.hasLines else { return }
         let text = ScreenTextDetection.joinedText(r.lines, vertical: vertical)
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
+        textPasteboard.clearContents()
+        textPasteboard.setString(text, forType: .string)
         statusText = "検出した文字をコピーしました"
     }
 }

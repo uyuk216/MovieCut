@@ -14,6 +14,7 @@ final class AITitleAppTests: XCTestCase {
         p.tracks[0].clips = [c]
         let m = ProjectModel(project: p)
         m.notices = OneTimeNotices()
+        m.textPasteboard = NSPasteboard(name: NSPasteboard.Name("moviecut.ai-title-test." + UUID().uuidString))
         let fake = FakeAIProvider(reply)
         m.aiUI = AIUI(makeProvider: { fake }, destination: { "テスト用" },
                       confirmSend: { _, _ in counter.confirms += 1; return confirm },
@@ -42,7 +43,7 @@ final class AITitleAppTests: XCTestCase {
         XCTAssertTrue(ok)
         XCTAssertEqual(counter.confirms, 1)
         XCTAssertEqual(fake.prompts.count, 1)
-        XCTAssertEqual(NSPasteboard.general.string(forType: .string), "雨の街を歩く\n傘とラーメン")
+        XCTAssertEqual(m.textPasteboard.string(forType: .string), "雨の街を歩く\n傘とラーメン")
         XCTAssertEqual(m.project, before)
         XCTAssertEqual(undoSteps(m), 0)              // 編集ではないので Undo は増えない
     }
@@ -56,11 +57,11 @@ final class AITitleAppTests: XCTestCase {
 
     func testCancelledReviewDoesNotCopy() async {
         let (m, _) = makeModel(reply: .reply("別の案"), reviewButton: 1)
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString("元の文字", forType: .string)
+        m.textPasteboard.clearContents()
+        m.textPasteboard.setString("元の文字", forType: .string)
         let ok = await m.suggestAITitles()
         XCTAssertFalse(ok)
-        XCTAssertEqual(NSPasteboard.general.string(forType: .string), "元の文字")
+        XCTAssertEqual(m.textPasteboard.string(forType: .string), "元の文字")
     }
 
     func testNoSubtitlesOrMarkersDoesNotAskAI() async {

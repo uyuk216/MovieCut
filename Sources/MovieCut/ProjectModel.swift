@@ -247,6 +247,8 @@ final class ProjectModel: ObservableObject {
     var clipClipboard: ClipClipboard?
     /// A6: クリップをコピーする先のペーストボード(テストでは専用のものに差し替える)。
     var clipPasteboard: NSPasteboard = .general
+    /// テキスト(チャプター・タイトル案・検出文字・使用クリップ一覧)をコピーする先のペーストボード(テストでは専用のものに差し替える)。
+    var textPasteboard: NSPasteboard = .general
     /// 最後に触った(◇ を押した・値を編集した)動かせる項目。メニューの「キーフレームを追加/削除」などの対象(無ければ全項目)。
     @Published var focusedAnimatableKey: String?
     /// 文字スタイルの保存先(アプリ全体で共有。テストでは専用のものに差し替える)。

@@ -258,8 +258,8 @@ extension ProjectModel {
     func copyClipListTSV() {
         let rows = clipListEntries
         guard !rows.isEmpty else { statusText = "クリップがありません"; return }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(ClipListingExport.tsv(rows), forType: .string)
+        textPasteboard.clearContents()
+        textPasteboard.setString(ClipListingExport.tsv(rows), forType: .string)
         statusText = "使用クリップ一覧(\(rows.count) 件)をコピーしました"
     }
 
