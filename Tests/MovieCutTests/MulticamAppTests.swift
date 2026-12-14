@@ -232,4 +232,36 @@ final class MulticamAppTests: XCTestCase {
         let host = NSHostingView(rootView: MulticamSwitchSheet(model: m))
         XCTAssertLessThan(host.fittingSize.width, 640)
     }
+
+    // MARK: 同時プレビューの取り直しキー(夜間第4便・要確認1)
+
+    /// 細工したプロジェクト由来の巨大・非有限な素材時刻でも、0.25 秒刻みの添字の Int 変換がトラップしないこと。
+    func testAngleStillsQuarterIndexSurvivesExtremeSourceTimes() {
+        XCTAssertEqual(MulticamAngleStills.quarterIndex(1.26), 5, "通常値は従来どおり 0.25 秒刻み")
+        XCTAssertEqual(MulticamAngleStills.quarterIndex(0), 0)
+        XCTAssertEqual(MulticamAngleStills.quarterIndex(-0.4), -2)
+        XCTAssertEqual(MulticamAngleStills.quarterIndex(.infinity), 0)
+        XCTAssertEqual(MulticamAngleStills.quarterIndex(-.infinity), 0)
+        XCTAssertEqual(MulticamAngleStills.quarterIndex(.nan), 0)
+        XCTAssertEqual(MulticamAngleStills.quarterIndex(5e19), 9_000_000_000_000_000)
+        XCTAssertEqual(MulticamAngleStills.quarterIndex(-5e19), -9_000_000_000_000_000)
+        XCTAssertEqual(MulticamAngleStills.quarterIndex(1e100), 9_000_000_000_000_000)
+    }
+
+    /// 巨大なずれを持つマルチカムクリップの同時プレビューでも、キーの生成で落ちないこと。
+    func testAngleStillsKeyWithHugeFramesFromClip() {
+        var a1 = Clip(); a1.id = "a1"; a1.type = .video; a1.src = "/x/a.mov"; a1.start = 0; a1.duration = 20; a1.srcDuration = nil
+        var a2 = Clip(); a2.id = "a2"; a2.type = .video; a2.src = "/x/b.mov"; a2.start = 0; a2.duration = 20; a2.srcDuration = nil
+        var c = a1
+        c.multicam = MulticamClipInfo(angles: [
+            MulticamAngle(name: "カメラ1", clip: a1, syncOffset: 0),
+            MulticamAngle(name: "カメラ2", clip: a2, syncOffset: 5e19),
+        ])
+        let frames = Multicam.angleFrames(of: c, at: 0)
+        XCTAssertEqual(frames.count, 2)
+        let k = MulticamAngleStills.key(frames)
+        XCTAssertTrue(k.contains("9000000000000000"), k)
+    }
+
+
 }

@@ -206,4 +206,52 @@ final class MulticamTests: XCTestCase {
             XCTAssertFalse(s.contains("multicams"), n)
         }
     }
+
+    // MARK: 読み込み時の安全化(夜間第4便・要確認1)
+
+    /// 細工したプロジェクトファイルのマルチカム値(グループのずれ・アングルのクリップ)は、
+    /// 通常クリップと同じく読み込み時に有限・範囲内へ収まること。収まらないと
+    /// `Multicam.angleFrames` が巨大な素材時刻を返し、画面側の Int 変換がトラップする。
+    func testSanitizeLoadedClampsMulticamGroupValues() throws {
+        var (p, gid) = try made(project3())
+        var g = try XCTUnwrap(p.multicams.first { $0.id == gid })
+        g.angles[1].syncOffset = 5e19
+        g.angles[1].clip.duration = 5e19
+        g.angles[1].clip.offset = .infinity
+        p.multicams[0] = g
+        try p.sanitizeLoaded()
+        let back = try XCTUnwrap(p.multicams.first { $0.id == gid })
+        XCTAssertTrue(back.angles[1].syncOffset.isFinite)
+        XCTAssertLessThanOrEqual(abs(back.angles[1].syncOffset), InputLimits.maxSeconds)
+        XCTAssertTrue(back.angles[1].clip.duration.isFinite)
+        XCTAssertLessThanOrEqual(back.angles[1].clip.duration, InputLimits.maxSeconds)
+        XCTAssertTrue(back.angles[1].clip.offset.isFinite)
+        // 安全化したプロジェクトでは、同時プレビューの素材時刻も Int 変換できる範囲に収まる
+        for f in Multicam.angleFrames(in: p, at: 0) {
+            XCTAssertTrue(f.sourceTime.isFinite)
+            XCTAssertLessThan(abs(f.sourceTime), 9.0e15)
+        }
+    }
+
+    /// マルチカムクリップ側(extra の中)も同じ: ずれが巨大でも読み込みで収まること。
+    func testSanitizeLoadedClampsMulticamClipInfoOffsets() throws {
+        var c = video("mc", start: 0, dur: 20)
+        var a1 = video("a1", start: 0, dur: 20); a1.srcDuration = nil
+        var a2 = video("a2", start: 0, dur: 20); a2.srcDuration = nil
+        c.multicam = MulticamClipInfo(angles: [
+            MulticamAngle(name: "カメラ1", clip: a1, syncOffset: 0),
+            MulticamAngle(name: "カメラ2", clip: a2, syncOffset: 5e19),
+        ])
+        var p = Project.new()
+        p.tracks[0].clips = [c]
+        // 安全化の前は、同時プレビューが巨大な素材時刻を返す(画面側で Int トラップし得る)
+        XCTAssertTrue(Multicam.angleFrames(of: p.tracks[0].clips[0], at: 0).contains { $0.sourceTime > 9.0e15 })
+        try p.sanitizeLoaded()
+        let fixed = try XCTUnwrap(p.tracks[0].clips[0].multicam)
+        XCTAssertLessThanOrEqual(abs(fixed.angles[1].syncOffset), InputLimits.maxSeconds)
+        for f in Multicam.angleFrames(of: p.tracks[0].clips[0], at: 0) {
+            XCTAssertLessThan(abs(f.sourceTime), 9.0e15)
+        }
+    }
+
 }

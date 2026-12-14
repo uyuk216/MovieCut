@@ -109,6 +109,18 @@ extension Project {
         for si in scenes.indices {
             for ti in scenes[si].tracks.indices { Self.sanitize(&scenes[si].tracks[ti], depth: 0) }
         }
+        // マルチカム(グループ)の角度クリップとずれも、通常クリップと同じ範囲に収める。
+        // ここを通らないと、細工したファイルの巨大・非有限な素材時刻が同時プレビューの
+        // Int 変換(MulticamAngleStills)に届いて落ちる(夜間第4便・要確認1)。
+        for gi in multicams.indices {
+            for ai in multicams[gi].angles.indices {
+                multicams[gi].angles[ai].syncOffset = InputLimits.clamp(multicams[gi].angles[ai].syncOffset, -InputLimits.maxSeconds...InputLimits.maxSeconds)
+                var holder = Track(name: "")
+                holder.clips = [multicams[gi].angles[ai].clip]
+                Self.sanitize(&holder, depth: 0)
+                if let fixedClip = holder.clips.first { multicams[gi].angles[ai].clip = fixedClip }
+            }
+        }
         for i in markers.indices { markers[i].time = InputLimits.clamp(markers[i].time, -InputLimits.maxSeconds...InputLimits.maxSeconds) }
         // レビューコメント: 件数の上限と時刻の範囲(正常な値は変えない)
         if reviewComments.count > ReviewComment.maxCount { reviewComments = Array(reviewComments.prefix(ReviewComment.maxCount)) }
@@ -151,6 +163,16 @@ extension Project {
             if depth < 64, var sub = c.tracks {
                 for j in sub.indices { sanitize(&sub[j], depth: depth + 1) }
                 c.tracks = sub
+            }
+            // マルチカムクリップ(extra 内)のずれも同じ範囲に収める(読み取れない形は getter が nil を返すので触らない)
+            if var info = c.multicam {
+                var infoChanged = false
+                for ai in info.angles.indices {
+                    let v = info.angles[ai].syncOffset
+                    let cv = InputLimits.clamp(v, -InputLimits.maxSeconds...InputLimits.maxSeconds)
+                    if cv != v { info.angles[ai].syncOffset = cv; infoChanged = true }
+                }
+                if infoChanged { c.multicam = info }
             }
             if c != t.clips[i] { t.clips[i] = c }
         }

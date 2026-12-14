@@ -109,11 +109,14 @@ struct DiarizationSheet: View {
         do {
             let r = try await model.runDiarization(transcriber: useWhisper ? WhisperTranscriber() : SpeechFrameworkTranscriber(),
                                                    maxSpeakers: maxSpeakers)
+            // 方式切替などで取り消し後に戻った結果は、新しい実行の上に重ねない(夜間第4便・要確認2)
+            guard !Task.isCancelled else { return }
             run = r
             diarized = r.diarized
         } catch is CancellationError {
             // 閉じたときは何もしない
         } catch {
+            guard !Task.isCancelled else { return }
             failure = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
         }
     }

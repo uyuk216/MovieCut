@@ -221,9 +221,17 @@ struct MulticamAngleStills: View {
     let frames: [Multicam.AngleFrame]
     @State private var images: [Int: CGImage] = [:]
 
+    /// 0.25 秒刻みの添字。非有限・巨大な素材時刻でも Int 変換がトラップしないよう、
+    /// 有限でないものは 0、大きいものは端(±9e15)に寄せる(夜間第4便・要確認1)。
+    static func quarterIndex(_ sourceTime: Double) -> Int {
+        let q = (sourceTime * 4).rounded()
+        guard q.isFinite else { return 0 }
+        return Int(min(max(q, -9.0e15), 9.0e15))
+    }
+
     /// 取り直しのきっかけ(アングルと丸めた素材時刻)。
     static func key(_ frames: [Multicam.AngleFrame]) -> String {
-        frames.map { "\($0.index)|\($0.src)|\(Int(($0.sourceTime * 4).rounded()))" }.joined(separator: ",")
+        frames.map { "\($0.index)|\($0.src)|\(quarterIndex($0.sourceTime))" }.joined(separator: ",")
     }
 
     var body: some View {
