@@ -121,6 +121,15 @@ final class RoughCutTests: XCTestCase {
         XCTAssertEqual(v.dropped, 4)
     }
 
+    func testValidationDuplicateClipIdsDoNotTrap() {
+        // 同じ clipId が 2 件ある素材一覧(壊れた/細工プロジェクト由来)でも落ちず、
+        // 先に来た方を正として検証する(組み立て側 makeScene の「先勝ち」と同じ扱い)。
+        let clips = [sourceClip(id: "c1"), sourceClip(id: "c1", window: (0, 50), track: 1)]
+        let v = RoughCutValidation.validate([RoughCutSegment(clipId: "c1", start: 0, end: 100)], clips: clips)
+        XCTAssertEqual(v.kept, [RoughCutSegment(clipId: "c1", start: 10, end: 70)])
+        XCTAssertEqual(v.dropped, 0)
+    }
+
     func testPlanningEmptyAfterValidationThrows() {
         XCTAssertThrowsError(try RoughCutPlanning.plan(fromResponse: #"{"segments": [{"clip": "ghost", "start": 0, "end": 10}]}"#, clips: [sourceClip()])) {
             guard case RoughCutError.emptyPlan(let dropped) = $0 else { return XCTFail("\($0)") }
