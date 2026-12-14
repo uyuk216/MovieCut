@@ -86,8 +86,8 @@ extension ProjectModel {
         guard let r = aiUI.review("AI のチャプター案", "\(made.count) 件。" + (note.isEmpty ? "" : "\n" + note), made.text, false,
                                   ["マーカーに足してコピー", "コピーだけ", "キャンセル"]) else { statusText = "チャプターは使いませんでした"; return false }
         if r.button == 0 { applyAIChapters(chapters) }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(made.text, forType: .string)
+        textPasteboard.clearContents()
+        textPasteboard.setString(made.text, forType: .string)
         statusText = "チャプター \(made.count) 件をコピーしました" + (r.button == 0 ? "(マーカーにも足しました)" : "")
         return true
     }
@@ -108,8 +108,8 @@ extension ProjectModel {
         let note = built.truncated ? "字幕が長いので、前半だけを送りました。\n" : ""
         guard let r = aiUI.review("AI のタイトル案", note + "\(titles.count) 件。コピーして使えます。", text, false,
                                   ["コピーする", "キャンセル"]), r.button == 0 else { statusText = "タイトル案は使いませんでした"; return false }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
+        textPasteboard.clearContents()
+        textPasteboard.setString(text, forType: .string)
         statusText = "タイトル案 \(titles.count) 件をコピーしました"
         return true
     }

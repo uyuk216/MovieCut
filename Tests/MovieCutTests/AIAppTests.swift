@@ -14,6 +14,7 @@ final class AIAppTests: XCTestCase {
         let m = ProjectModel(project: p)
         m.notices = OneTimeNotices()
         let fake = FakeAIProvider(reply)
+        m.textPasteboard = NSPasteboard(name: NSPasteboard.Name("moviecut.ai-test." + UUID().uuidString))
         m.aiUI = AIUI(makeProvider: { fake }, destination: { "テスト用" },
                       confirmSend: { d, pr in spy.confirms.append((d, pr)); return confirm },
                       review: { _, _, text, _, _ in spy.reviews += 1; return reviewButton.map { .init(button: $0, text: reviewText ?? text) } })
@@ -94,7 +95,7 @@ final class AIAppTests: XCTestCase {
         XCTAssertTrue(fake.prompts[0].contains("こんにちは、今日は"), "字幕が送る文に入る")
         XCTAssertEqual(m.project.markers.map(\.name), ["はじめに", "既存", "おわり"])
         XCTAssertEqual(steps(m), 1)
-        XCTAssertEqual(NSPasteboard.general.string(forType: .string), "0:00 はじめに\n0:10 本題\n0:20 おわり")
+        XCTAssertEqual(m.textPasteboard.string(forType: .string), "0:00 はじめに\n0:10 本題\n0:20 おわり")
     }
     func testChaptersCopyOnlyLeavesProject() async {
         let (m, _, _) = makeModel(reply: .reply("0:00 a\n0:10 b\n0:20 c"), reviewButton: 1)

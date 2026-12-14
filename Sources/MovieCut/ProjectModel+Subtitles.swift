@@ -145,8 +145,8 @@ extension ProjectModel {
     func copyChapters(color: MarkerColor? = nil) -> Bool {
         let r = Chapters.make(from: project.markers, color: color)
         guard r.count > 0 else { statusText = r.warnings.first ?? "マーカーがありません"; return false }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(r.text, forType: .string)
+        textPasteboard.clearContents()
+        textPasteboard.setString(r.text, forType: .string)
         statusText = (color.map { String(format: L10n.t("%@のマーカーから "), L10n.t($0.title)) } ?? "") + String(format: L10n.t("チャプター %d 件をコピーしました"), r.count) + (r.warnings.isEmpty ? "" : String(format: L10n.t("。注意: %@"), r.warnings.joined(separator: " / ")))
         return true
     }

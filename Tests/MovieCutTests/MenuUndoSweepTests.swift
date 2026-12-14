@@ -63,6 +63,7 @@ final class MenuUndoSweepTests: XCTestCase {
         m.voiceProviderFactory = { _ in ToneVoiceProvider() }
         m.notices = OneTimeNotices()
         m.clipPasteboard = NSPasteboard(name: NSPasteboard.Name("moviecut.sweep.\(UUID().uuidString)"))
+        m.textPasteboard = NSPasteboard(name: NSPasteboard.Name("moviecut.sweep." + UUID().uuidString))
         m.selectedClipId = selection
         m.currentTime = time
         return m

@@ -14,6 +14,7 @@ final class SubtitleAppTests: XCTestCase {
     private func makeModel() -> ProjectModel {
         let m = ProjectModel(project: Project.new())
         m.notices = OneTimeNotices()
+        m.textPasteboard = NSPasteboard(name: NSPasteboard.Name("moviecut.subtitle-test." + UUID().uuidString))
         return m
     }
 
@@ -94,9 +95,9 @@ final class SubtitleAppTests: XCTestCase {
         let m = makeModel()
         XCTAssertFalse(m.copyChapters(), "マーカーが無ければコピーしない")
         m.project.markers = [Marker(time: 0, name: "A"), Marker(time: 30, name: "B"), Marker(time: 60, name: "C")]
-        NSPasteboard.general.clearContents()
+        m.textPasteboard.clearContents()
         XCTAssertTrue(m.copyChapters())
-        XCTAssertEqual(NSPasteboard.general.string(forType: .string), "0:00 A\n0:30 B\n1:00 C")
+        XCTAssertEqual(m.textPasteboard.string(forType: .string), "0:00 A\n0:30 B\n1:00 C")
         XCTAssertFalse(m.effectiveUndoManager.canUndo, "コピーは編集ではない")
     }
 
@@ -128,6 +129,7 @@ final class ChapterColorAppTests: XCTestCase {
     private func makeModel() -> ProjectModel {
         let m = ProjectModel(project: Project.new())
         m.notices = OneTimeNotices()
+        m.textPasteboard = NSPasteboard(name: NSPasteboard.Name("moviecut.chapter-color-test." + UUID().uuidString))
         var a = Marker(time: 0, name: "A"); a.color = "red"
         var b = Marker(time: 30, name: "B")
         var c = Marker(time: 60, name: "C"); c.color = "red"
@@ -138,14 +140,14 @@ final class ChapterColorAppTests: XCTestCase {
 
     func testCopyByColorPutsOnlyThatColorOnPasteboardWithoutUndo() {
         let m = makeModel()
-        NSPasteboard.general.clearContents()
+        m.textPasteboard.clearContents()
         XCTAssertTrue(m.copyChapters(color: .red))
-        XCTAssertEqual(NSPasteboard.general.string(forType: .string), "0:00 A\n1:00 C\n1:30 D")
+        XCTAssertEqual(m.textPasteboard.string(forType: .string), "0:00 A\n1:00 C\n1:30 D")
         XCTAssertTrue(m.statusText.contains("赤のマーカーから"))
         XCTAssertFalse(m.effectiveUndoManager.canUndo, "コピーは編集ではない")
-        NSPasteboard.general.clearContents()
+        m.textPasteboard.clearContents()
         XCTAssertFalse(m.copyChapters(color: .blue), "その色が無ければコピーしない")
-        XCTAssertNil(NSPasteboard.general.string(forType: .string))
+        XCTAssertNil(m.textPasteboard.string(forType: .string))
         XCTAssertEqual(m.statusText, "青のマーカーがありません")
     }
 
@@ -163,6 +165,6 @@ final class ChapterColorAppTests: XCTestCase {
         XCTAssertEqual(red.hint, "3 件")
         XCTAssertNil(AppMenuSpec.disabledReason(for: red, state: s))
         AppMenu.perform(.copyChaptersColor(.red), model: m)
-        XCTAssertEqual(NSPasteboard.general.string(forType: .string), "0:00 A\n1:00 C\n1:30 D")
+        XCTAssertEqual(m.textPasteboard.string(forType: .string), "0:00 A\n1:00 C\n1:30 D")
     }
 }
