@@ -246,6 +246,31 @@ public struct ScreenFitRegion: Equatable, Sendable, Identifiable {
         return t >= lostAt
     }
 
+    /// 頭トリム(頭が d 進む): キーフレームを -d する。新しい頭より前になるキーフレームは落とす
+    /// (`ObjectMask.shiftedByHead` と同じ約束)。見失い時刻も同じくずらし、頭より前なら 0 にする
+    /// (その場合は新しい頭ですでに見失っている)。
+    public func shiftedByHead(_ d: Double) -> ScreenFitRegion {
+        var r = self
+        r.shapeKeyframes = shapeKeyframes
+            .map { ScreenFitShapeKeyframe(t: $0.t - d, points: $0.points) }
+            .filter { $0.t >= 0 }
+        if let l = lostAt { r.lostAt = max(0, l - d) }
+        return r
+    }
+
+    /// 分割(切れ目 cut): 左は cut 以下のキーフレーム、右は cut 以上を -cut して持つ
+    /// (`ObjectMask.split` と同じ振り分け)。見失い時刻も振り分ける
+    /// (右側は、切れ目ですでに見失っていたら 0 = 頭から見失い)。
+    public func split(at cut: Double) -> (left: ScreenFitRegion, right: ScreenFitRegion) {
+        var l = self, r = self
+        l.shapeKeyframes = shapeKeyframes.filter { $0.t <= cut }
+        r.shapeKeyframes = shapeKeyframes.filter { $0.t >= cut }
+            .map { ScreenFitShapeKeyframe(t: $0.t - cut, points: $0.points) }
+        l.lostAt = lostAt.flatMap { $0 <= cut ? $0 : nil }
+        r.lostAt = lostAt.map { max(0, $0 - cut) }
+        return (l, r)
+    }
+
     static let knownKeys: Set<String> = [
         "id", "name", "shapeKind", "shapeKeyframes", "meshCols", "meshRows",
         "assignedClipId", "fitMode", "quadMode", "curveMode", "curveStrength",

@@ -68,6 +68,8 @@ extension ClipEditing {
         // 平面トラッキングと画面内文字も頭基準の時刻を持つので同じくずらす(BC4-01／02。精査で trimBefore の漏れを指摘)
         if let pt = c.planarTrack { c.planarTrack = pt.shiftedByHead(cut) }
         if let st = c.screenText { c.screenText = st.shiftedByHead(cut) }
+        // 当てはめの形キーフレームも頭基準の時刻を持つので同じくずらす
+        if let regions = c.screenFitRegions { c.screenFitRegions = regions.map { $0.shiftedByHead(cut) } }
         p.tracks[loc.track].clips[loc.index] = c
         return p
     }
