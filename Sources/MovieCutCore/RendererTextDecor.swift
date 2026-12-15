@@ -24,7 +24,7 @@ extension Renderer {
     /// 文字装飾スパン付きの文字を描く。`resolved` は本文全体で位置決め済みのスパン。
     func drawTextDecor(_ text: String, x: Double, y: Double, size: Double, color: String, font: String, outline: String, ctx: CGContext, cacheable: Bool,
                        style: TextStyle?, visible: Int?, resolved: [CharDecor.Resolved], ruby: [RubySpan], drawRuby: Bool = true) {
-        let lines = text.components(separatedBy: "\n")
+        let lines = TextAnimMath.splitLines(text)
         let fillC = parseHexColor(color) ?? parseHexColor("#ffffff")!
         let outC = parseHexColor(outline) ?? parseHexColor("#000000")!
         let f = TextCache.font(name: font, size: size, bold: style?.boldOrDefault ?? true, weight: style?.weightValue)

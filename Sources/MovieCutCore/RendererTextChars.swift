@@ -41,7 +41,7 @@ extension Renderer {
             boxW = lay.width; boxH = lay.height
         } else {
             let italic = style?.italicOrDefault ?? false
-            let lines = text.components(separatedBy: "\n")
+            let lines = TextAnimMath.splitLines(text) // CRLF: 行末の "\r" は単位割り当ての数え方に合わせ落とす
             let pitch = size * lineHeight
             let widths = lines.map { TextCache.layout(f, font: font, line: $0, spacing: spacing, italic: italic).width }
             let blockW = widths.max() ?? 0
@@ -186,7 +186,7 @@ extension Renderer {
         // 縦書きでは単位表を作らず文字単位に落ちるので、動きの窓の判定も文字数で数える
         let vertical = style?.verticalOrDefault ?? false
         func effUnitCount(_ u: TextAnimUnit) -> Int {
-            vertical ? animText.filter { $0 != "\n" }.count : TextAnimMath.unitCount(text: animText, unit: u)
+            vertical ? TextAnimMath.charCount(text: animText) : TextAnimMath.unitCount(text: animText, unit: u)
         }
         var spec = CharAnimSpec(rel: rel, relEnd: relEnd)
         var useChars = false

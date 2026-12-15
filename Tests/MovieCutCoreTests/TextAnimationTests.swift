@@ -79,6 +79,48 @@ final class TextAnimationTests: XCTestCase {
         XCTAssertEqual(TextAnimMath.unitIndices(text: "あ、 い", unit: .word), [0, 0, 0, 1])
     }
 
+    func testUnitIndicesLineBreaksAndEdges() {
+        // CRLF は改行として扱う(書記素クラスタ "\r\n" を1文字として数えない)
+        XCTAssertEqual(TextAnimMath.unitIndices(text: "あ\r\nい", unit: .char), [0, 1])
+        XCTAssertEqual(TextAnimMath.unitIndices(text: "あ\r\nい", unit: .line), [0, 1])
+        XCTAssertEqual(TextAnimMath.unitIndices(text: "あ\r\nい", unit: .word), [0, 1])
+        XCTAssertEqual(TextAnimMath.charCount(text: "あ\r\nい"), 2)
+        // 単独の CR も改行
+        XCTAssertEqual(TextAnimMath.unitIndices(text: "あ\rい", unit: .line), [0, 1])
+        XCTAssertEqual(TextAnimMath.unitIndices(text: "あ\rい", unit: .char), [0, 1])
+        // 空行も1行として数える(間隔が1つ入るのが仕様)
+        XCTAssertEqual(TextAnimMath.unitIndices(text: "あ\n\nい", unit: .line), [0, 2])
+        XCTAssertEqual(TextAnimMath.unitCount(text: "あ\n\nい", unit: .line), 3)
+        // 末尾の改行は行を増やさない。先頭の空行は1行として数える
+        XCTAssertEqual(TextAnimMath.unitIndices(text: "あ\n", unit: .line), [0])
+        XCTAssertEqual(TextAnimMath.unitCount(text: "あ\n", unit: .line), 1)
+        XCTAssertEqual(TextAnimMath.unitIndices(text: "\nあ", unit: .line), [1])
+        // 文頭の区切りは独立した単位にせず、次の単語に付ける
+        XCTAssertEqual(TextAnimMath.unitIndices(text: "、あ", unit: .word), [0, 0])
+        XCTAssertEqual(TextAnimMath.unitIndices(text: "、、", unit: .word), [0, 0])
+        XCTAssertEqual(TextAnimMath.unitCount(text: "、、", unit: .word), 1)
+        XCTAssertEqual(TextAnimMath.unitIndices(text: " あ", unit: .word), [0, 0])
+        XCTAssertEqual(TextAnimMath.unitIndices(text: "、あ い", unit: .word), [0, 0, 0, 1])
+        // 改行直後の区切りは前の行の単語に付き、次の単語から新しい単位
+        XCTAssertEqual(TextAnimMath.unitIndices(text: "あ\n、い", unit: .word), [0, 0, 1])
+    }
+
+    func testSplitLines() {
+        // 行分割は CRLF・CR・LF をすべて改行として扱い、LF のみの従来挙動と一致する
+        XCTAssertEqual(TextAnimMath.splitLines("あ\r\nい"), ["あ", "い"])
+        XCTAssertEqual(TextAnimMath.splitLines("あ\rい"), ["あ", "い"])
+        XCTAssertEqual(TextAnimMath.splitLines("あ\nい"), ["あ", "い"])
+        XCTAssertEqual(TextAnimMath.splitLines("あ\n"), ["あ", ""])
+        XCTAssertEqual(TextAnimMath.splitLines("あ\n\nい"), ["あ", "", "い"])
+        XCTAssertEqual(TextAnimMath.splitLines(""), [""])
+        // 縦書きの列数も改行の種類で変わらない
+        let crlf = VerticalText.blockSize("あ\r\nい", size: 50, spacing: 0, lineHeight: 1.2)
+        let lf = VerticalText.blockSize("あ\nい", size: 50, spacing: 0, lineHeight: 1.2)
+        let cr = VerticalText.blockSize("あ\rい", size: 50, spacing: 0, lineHeight: 1.2)
+        XCTAssertEqual(crlf, lf)
+        XCTAssertEqual(cr, lf)
+    }
+
     // MARK: 新しい種類の数値
 
     func testSlideOffsets() {

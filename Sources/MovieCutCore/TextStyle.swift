@@ -855,26 +855,52 @@ public enum TextAnimMath {
         ch == " " || ch == "　" || "、。・！？!?".contains(String(ch))
     }
 
+    /// 改行とみなす文字。CRLF は Swift では1つの書記素クラスタになり "\n" とは一致しないため、
+    /// "\r" 単体と "\r\n" も改行として扱う。単位割り当てと描画側の数え方で共通の判定にする。
+    static func isLineBreak(_ ch: Swift.Character) -> Bool {
+        ch == "\n" || ch == "\r" || ch == "\r\n"
+    }
+
+    /// 改行を除いた文字の数。表を使わない経路(縦書きの窓判定、タイプライターの総数)用。
+    public static func charCount(text: String) -> Int {
+        text.filter { !isLineBreak($0) }.count
+    }
+
+    /// 改行(CRLF・CR・LF)で行に分ける。単位割り当て・描画・大きさ計算で共通の行分割。
+    public static func splitLines(_ text: String) -> [String] {
+        var lines: [String] = [""]
+        for ch in text {
+            if isLineBreak(ch) { lines.append("") } else { lines[lines.count - 1].append(ch) }
+        }
+        return lines
+    }
+
     /// 改行を除いた文字ごとに、属する単位の番号を返す(文字の並び順と同じ長さ)。
-    /// word: 空白と句読点が区切りで、区切り文字は直前の単語に含める。line: 改行で区切る。
+    /// word: 空白と句読点が区切りで、区切り文字は直前の単語に含める。直前の単語が
+    /// 無い(文頭)場合は次の単語に含める。line: 改行で区切り、空行も1行として数える。
     public static func unitIndices(text: String, unit: TextAnimUnit) -> [Int] {
         var out: [Int] = []
         switch unit {
         case .char:
             var i = 0
-            for ch in text where ch != "\n" { out.append(i); i += 1 }
+            for ch in text where !isLineBreak(ch) { out.append(i); i += 1 }
         case .line:
             var line = 0
             for ch in text {
-                if ch == "\n" { line += 1 } else { out.append(line) }
+                if isLineBreak(ch) { line += 1 } else { out.append(line) }
             }
         case .word:
             var word = 0
             var boundary = false
+            var started = false
             for ch in text {
-                if ch == "\n" { boundary = true; continue }
+                if isLineBreak(ch) { boundary = true; continue }
                 if isWordSeparator(ch) { out.append(word); boundary = true; continue }
-                if boundary { word += 1; boundary = false }
+                if boundary {
+                    if started { word += 1 }
+                    boundary = false
+                }
+                started = true
                 out.append(word)
             }
         }
@@ -987,7 +1013,7 @@ public enum TextAnimMath {
         s.active = true
         switch kind {
         case .typewriter:
-            s.visible = visibleCount(total: text.filter { $0 != "\n" }.count, rel: rel, duration: d)
+            s.visible = visibleCount(total: charCount(text: text), rel: rel, duration: d)
         case .pop:
             s.scale = popScale(rel: rel, duration: d)
         case .fadeIn:
