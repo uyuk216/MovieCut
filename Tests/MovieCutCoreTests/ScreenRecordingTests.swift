@@ -186,6 +186,22 @@ final class ScreenRecordingTests: XCTestCase {
         XCTAssertEqual(c.totalPausedDuration, 6)
     }
 
+    func testPauseClockRepauseBeforeResumeSample() {
+        var c = ScreenRecordingPauseClock()
+        XCTAssertEqual(c.adjustedTime(for: 0), 0)
+        XCTAssertTrue(c.pause(at: 5))
+        XCTAssertTrue(c.resume())
+        // 再開後、サンプルが1つも来る前に再度の一時停止: 最初の一時停止から
+        // 続いているものとして受け付ける(2026-12-15 後追い精査: 以前は false で捨てられていた)
+        XCTAssertTrue(c.pause(at: 7))
+        XCTAssertTrue(c.isPaused)
+        XCTAssertNil(c.adjustedTime(for: 8))         // 一時停止中は破棄
+        XCTAssertTrue(c.resume())
+        // 区間は最初の停止開始(5)から確定する
+        XCTAssertEqual(c.adjustedTime(for: 12), 5)
+        XCTAssertEqual(c.totalPausedDuration, 7)
+    }
+
     func testPauseClockElapsedFreezes() {
         var c = ScreenRecordingPauseClock()
         _ = c.pause(at: 3)

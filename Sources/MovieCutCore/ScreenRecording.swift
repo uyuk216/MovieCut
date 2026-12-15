@@ -459,9 +459,17 @@ public struct ScreenRecordingPauseClock: Equatable, Sendable {
     public var isPaused: Bool { pauseStart != nil }
 
     /// 一時停止を始める。すでに一時停止中なら false。
+    /// ただし再開直後(次のサンプルで区間を確定させる前)に再度の一時停止が来た場合は、
+    /// サンプルが1つも流れていないので最初の一時停止から続いているものとして扱い true を返す
+    /// (以前は pauseStart が残っているため false で捨てられ、UI 表示と実態がずれていた)。
     @discardableResult
     public mutating func pause(at sourceTime: Double) -> Bool {
-        guard pauseStart == nil, sourceTime.isFinite else { return false }
+        guard sourceTime.isFinite else { return false }
+        if awaitingResumeSample {
+            awaitingResumeSample = false
+            return true
+        }
+        guard pauseStart == nil else { return false }
         pauseStart = sourceTime
         return true
     }
