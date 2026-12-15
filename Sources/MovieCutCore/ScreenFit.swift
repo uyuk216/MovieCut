@@ -469,6 +469,30 @@ public enum ScreenFitMath {
             }
             if !duplicate { kept.append(c) }
         }
+        // ベゼル外形のように他の候補をすっぽり含む候補は、含まれる側(画面面)より後ろへ回す。
+        // 面積比が小さい小窓などは対象にしない(ベゼルの縁は薄く、画面面は外形の半分以上ある)。
+        var passes = 0
+        var moved = true
+        while moved && passes <= kept.count * kept.count {
+            moved = false
+            passes += 1
+            for i in kept.indices {
+                let outer = kept[i].quad
+                let outerArea = PlanarMath.area(of: outer)
+                if let j = ((i + 1)..<kept.count).first(where: {
+                    let inner = kept[$0].quad
+                    let innerArea = PlanarMath.area(of: inner)
+                    return innerArea >= outerArea * 0.5 && innerArea < outerArea
+                        && inner.corners.allSatisfy { pointInPolygon($0, outer.corners) }
+                }) {
+                    // 外側を内側の直後へ下げて、間にある無関係な候補の順序は保つ
+                    let outerCandidate = kept.remove(at: i)
+                    kept.insert(outerCandidate, at: j)
+                    moved = true
+                    break
+                }
+            }
+        }
         return Array(kept.prefix(8))
     }
 
