@@ -580,6 +580,10 @@ final class ScreenCaptureKitEngine: NSObject, ScreenRecordingEngine, SCStreamDel
             try await stream.startCapture()
         } catch {
             stopMonitoringApplications()
+            // 開始に失敗したら、先に動かしたマイクとカメラも必ず止める(残すと次の開始まで
+            // 収録し続け、マイクのサンプルは writer が無いまま流れ続ける)
+            micCapture?.stop(); micCapture = nil
+            cameraCapture?.stop(); cameraCapture = nil
             if self.stream === stream { self.stream = nil }
             if self.writer === writer { self.writer = nil }
             throw ScreenRecordingError.captureFailed("収録を始められませんでした: \(error.localizedDescription)")
@@ -595,6 +599,8 @@ final class ScreenCaptureKitEngine: NSObject, ScreenRecordingEngine, SCStreamDel
         if cancelled {
             // 準備中に取り消された。開始が済んだ分を止めて、できかけのファイルも消す
             stopMonitoringApplications()
+            micCapture?.stop(); micCapture = nil
+            cameraCapture?.stop(); cameraCapture = nil
             try? await stream.stopCapture()
             await writer.cancel()
             try? FileManager.default.removeItem(at: outputURL)

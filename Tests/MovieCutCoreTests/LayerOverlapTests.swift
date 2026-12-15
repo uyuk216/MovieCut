@@ -92,6 +92,29 @@ final class LayerOverlapTests: XCTestCase {
         XCTAssertEqual(b.start, 1, accuracy: 1e-9, "重なりは b の長さの半分(1 秒)まで")
     }
 
+    /// 頭合わせ(相手の頭と自分の頭が同じ位置)はクロスフェード形ではないので置けない。
+    /// 2026-12-15 後追い精査 S1: 動かす側が短い(dur <= min(相手の半分, 5秒))とき、
+    /// forbiddenStartRange の lo が相手の頭で頭打ちになり、s == xs が置けると判定されていた。
+    func testMoveOntoSameHeadIsRejected() {
+        var p = Project.new()
+        p.tracks[0].clips = [clip("video", .video, start: 0, dur: 20)]
+        p.tracks[4].clips = [clip("telop", start: 3, dur: 1)]
+        let r = ClipEditing.move(in: p, clipId: "telop", deltaT: -3, targetTrackIndex: 0, playhead: 0, pps: 100, snapEnabled: false)
+        XCTAssertEqual(ClipEditing.locate("telop", in: r.project)?.track, 4, "頭合わせは置けないので行き先レイヤーへは移らない")
+        XCTAssertTrue(badOverlaps(in: r.project).isEmpty, badOverlaps(in: r.project).joined(separator: ", "))
+    }
+
+    /// 同じレイヤー内でも、相手の頭へぴったり寄せるドラッグは頭の手前で止まる(頭合わせにならない)。
+    func testDragToBlockerHeadStopsJustBefore() {
+        var p = Project.new()
+        p.tracks[0].clips = [clip("a", .video, start: 10, dur: 20), clip("b", start: 0, dur: 1)]
+        let r = ClipEditing.move(in: p, clipId: "b", deltaT: 10, targetTrackIndex: nil, playhead: 0, pps: 100, snapEnabled: false)
+        let b = r.project.tracks[0].clips.first { $0.id == "b" }!
+        XCTAssertLessThan(b.start, 10, "頭合わせにはならない")
+        XCTAssertGreaterThan(b.start, 9.9)
+        XCTAssertTrue(badOverlaps(in: r.project).isEmpty)
+    }
+
     /// 貼り付けは以前から重ならない(スクショ2で疑われた経路。規則が崩れていないことの固定)。
     func testPasteStillAvoidsOverlap() throws {
         var p = Project.new()

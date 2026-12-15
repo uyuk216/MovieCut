@@ -94,6 +94,10 @@ public enum ClipEditing {
     static func canPlaceOnTrack(start s: Double, duration dur: Double, blockers: [Clip]) -> Bool {
         blockers.allSatisfy { b in
             if s + dur <= b.start + timeEpsilon || s >= b.start + b.duration - timeEpsilon { return true }
+            // 頭が同じ位置はクロスフェード形を作れないので、重なるなら常に置けない
+            // (trimRightMaxEnd の「頭が同じ相手とは重なり自体を許さない」と同じ規則。
+            // forbiddenStartRange の lo が xs で頭打ちになる場合に s == xs がすり抜けていた)
+            if abs(s - b.start) <= timeEpsilon { return false }
             let f = forbiddenStartRange(blocker: b, duration: dur)
             return s <= f.lo + timeEpsilon || s >= f.hi - timeEpsilon
         }
@@ -110,6 +114,14 @@ public enum ClipEditing {
                 let f = forbiddenStartRange(blocker: b, duration: dur)
                 if s > f.lo + timeEpsilon && s < f.hi - timeEpsilon {
                     s = to >= from ? f.lo : f.hi
+                    pulled = true
+                }
+                // 頭合わせ(s == b.start)はクロスフェード形にならないのに、置けない区間の
+                // 内側判定(開区間)を通り抜ける。来た側の限界で止め直す。
+                // 止める位置は canPlaceOnTrack の頭合わせ拒否帯(|s - xs| <= eps)の外側
+                // (eps ちょうどだと丸め次第で拒否側に入るため 2*eps 手前)
+                if abs(s - b.start) <= timeEpsilon, dur <= crossfadeOverlapCap(b.duration) + timeEpsilon {
+                    s = to >= from ? b.start - 2 * timeEpsilon : f.hi
                     pulled = true
                 }
             }
