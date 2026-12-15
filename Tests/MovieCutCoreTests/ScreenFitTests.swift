@@ -271,6 +271,22 @@ final class ScreenFitTests: XCTestCase {
         XCTAssertEqual(ranked.first?.id, "screen")
     }
 
+    func testRankCandidatesKeepsScreenAheadOfSmallInnerWindow() {
+        // 画面の中にある小さい小窓(面積比が小さい)は、画面より前に出てはいけない。
+        // ベゼル対策の「内側優先」が小窓にまで効かないことの担保。
+        func quad(_ x: Double, _ y: Double, _ w: Double) -> PlanarQuad {
+            PlanarQuad(corners: [
+                PlanePoint(x: x, y: y), PlanePoint(x: x + w, y: y),
+                PlanePoint(x: x + w, y: y + w * 9 / 16), PlanePoint(x: x, y: y + w * 9 / 16),
+            ])
+        }
+        let screen = ScreenFitCandidate(id: "screen", quad: quad(0.10, 0.20, 0.60), confidence: 0.9, source: "native")
+        let small = ScreenFitCandidate(id: "small", quad: quad(0.15, 0.25, 0.20), confidence: 0.9, source: "native")
+        let ranked = ScreenFitMath.rankCandidates([screen, small])
+        XCTAssertEqual(ranked.count, 2)
+        XCTAssertEqual(ranked.first?.id, "screen")
+    }
+
     func testTriangulateConcavePolygon() {
         // へこんだ五角形
         let points = [PlanePoint(x: 0, y: 0), PlanePoint(x: 1, y: 0), PlanePoint(x: 1, y: 1),
