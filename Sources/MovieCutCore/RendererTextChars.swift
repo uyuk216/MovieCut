@@ -122,7 +122,7 @@ extension Renderer {
         if vertical, !markupRubies.isEmpty {
             var vIndex: [Int: Int] = [:]
             var vc = 0
-            for (i, ch) in text.enumerated() { if ch != "\n" { vIndex[i] = vc; vc += 1 } }
+            for (i, ch) in text.enumerated() { if !TextAnimMath.isLineBreak(ch) { vIndex[i] = vc; vc += 1 } }
             var byIndex: [Int: PlacedChar] = [:]
             for it in items { byIndex[it.ch.index] = it.ch }
             for r in markupRubies {
