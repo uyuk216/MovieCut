@@ -32,7 +32,8 @@ extension ProjectModel {
         for u in urls where PSDImporter.isPSD(path: u.path) {
             guard !isLocked else { break }
             let doc: PSDDocument
-            do { doc = try await Self.loadPSD(u) } catch {
+            let fileAttributes: (modified: Date?, size: Int64?)
+            do { (doc, fileAttributes) = try await Self.loadPSD(u) } catch {
                 errorTitle = "PSDを読み込めませんでした"
                 errorMessage = "\(u.lastPathComponent): \((error as? PSDError)?.description ?? error.localizedDescription)"
                 continue
@@ -40,13 +41,17 @@ extension ProjectModel {
             let chosen: PSDImportMode?
             if let ov = psdModeOverride { chosen = ov(u, doc) } else { chosen = await askPSDMode(url: u, doc: doc) }
             guard let mode = chosen else { continue }
-            all += await importPSD(document: doc, url: u, mode: mode, at: time)
+            all += await importPSD(document: doc, url: u, mode: mode, at: time, fileAttributes: fileAttributes)
         }
         return all
     }
 
-    nonisolated static func loadPSD(_ url: URL) async throws -> PSDDocument {
-        try await Task.detached { try PSDParser.parse(Data(contentsOf: url, options: .mappedIfSafe)) }.value
+    nonisolated static func loadPSD(_ url: URL) async throws -> (document: PSDDocument, fileAttributes: (modified: Date?, size: Int64?)) {
+        try await Task.detached {
+            let attrs = try? FileManager.default.attributesOfItem(atPath: url.path)
+            let doc = try PSDParser.parse(Data(contentsOf: url, options: .mappedIfSafe))
+            return (document: doc, fileAttributes: (modified: attrs?[.modificationDate] as? Date, size: (attrs?[.size] as? NSNumber)?.int64Value))
+        }.value
     }
 
     /// シートなしで取り込む(テスト・自動化用)。
@@ -54,8 +59,8 @@ extension ProjectModel {
     func importPSD(url: URL, mode: PSDImportMode, at time: Double? = nil, cacheRoot: URL? = nil) async -> [String] {
         guard !isLocked else { return [] }
         do {
-            let doc = try await Self.loadPSD(url)
-            return await importPSD(document: doc, url: url, mode: mode, at: time, cacheRoot: cacheRoot)
+            let (doc, fileAttributes) = try await Self.loadPSD(url)
+            return await importPSD(document: doc, url: url, mode: mode, at: time, cacheRoot: cacheRoot, fileAttributes: fileAttributes)
         } catch {
             errorTitle = "PSDを読み込めませんでした"
             errorMessage = "\(url.lastPathComponent): \((error as? PSDError)?.description ?? error.localizedDescription)"
@@ -64,11 +69,18 @@ extension ProjectModel {
     }
 
     @discardableResult
-    func importPSD(document doc: PSDDocument, url: URL, mode: PSDImportMode, at time: Double? = nil, cacheRoot: URL? = nil) async -> [String] {
+    func importPSD(document doc: PSDDocument, url: URL, mode: PSDImportMode, at time: Double? = nil, cacheRoot: URL? = nil, fileAttributes: (modified: Date?, size: Int64?)? = nil) async -> [String] {
         guard !isLocked else { return [] }
         guard let root = cacheRoot ?? psdCacheRootOverride ?? Self.psdCacheRoot else { statusText = "PSDの画像を置く場所を作れませんでした"; return [] }
-        let attrs = try? FileManager.default.attributesOfItem(atPath: url.path)
-        let key = PSDImporter.cacheKey(path: url.path, modified: attrs?[.modificationDate] as? Date, size: (attrs?[.size] as? NSNumber)?.int64Value)
+        // モード選択中に保存されても、読み込んだ世代の属性で鍵を作る(渡された場合)。未指定のときだけ現在の属性を使う。
+        let attributes: (modified: Date?, size: Int64?)
+        if let fileAttributes {
+            attributes = fileAttributes
+        } else {
+            let attrs = try? FileManager.default.attributesOfItem(atPath: url.path)
+            attributes = (modified: attrs?[.modificationDate] as? Date, size: (attrs?[.size] as? NSNumber)?.int64Value)
+        }
+        let key = PSDImporter.cacheKey(path: url.path, modified: attributes.modified, size: attributes.size)
         let dir = root.appendingPathComponent(key, isDirectory: true)
         let (w, h) = (project.width, project.height)
         let plan: PSDImportPlan
