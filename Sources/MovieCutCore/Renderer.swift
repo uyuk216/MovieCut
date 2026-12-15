@@ -834,7 +834,7 @@ public struct Renderer {
             // 縦書きでは単位表を作らず文字単位に落ちるので、動きの窓の判定も文字数で数える
             let vertical = style?.verticalOrDefault ?? false
             func effUnitCount(_ u: TextAnimUnit) -> Int {
-                vertical ? animText.filter { $0 != "\n" }.count : TextAnimMath.unitCount(text: animText, unit: u)
+                vertical ? TextAnimMath.charCount(text: animText) : TextAnimMath.unitCount(text: animText, unit: u)
             }
             var spec = CharAnimSpec(rel: rel, relEnd: relEnd, baseAlpha: fadeAlpha)
             var useChars = false
@@ -977,7 +977,7 @@ public struct Renderer {
         if style?.verticalOrDefault == true {
             return VerticalText.blockSize(text, size: size, spacing: style?.letterSpacingOrDefault ?? 0, lineHeight: style?.lineHeightOrDefault ?? TextStyle.defaultLineHeight)
         }
-        let lines = text.components(separatedBy: "\n")
+        let lines = TextAnimMath.splitLines(text)
         let f = TextCache.font(name: font, size: size, bold: style?.boldOrDefault ?? true, weight: style?.weightValue)
         let sp = style?.letterSpacingOrDefault ?? 0, it = style?.italicOrDefault ?? false
         let w = lines.map { TextCache.layout(f, font: font, line: $0, spacing: sp, italic: it).width }.max() ?? 0
@@ -1440,7 +1440,7 @@ public struct Renderer {
             }
         }
         let ruby = decorColors ? ruby : [] // 重ね描きの通常経路は、従来どおりルビを渡さない
-        let lines = text.components(separatedBy: "\n")
+        let lines = TextAnimMath.splitLines(text)
         let fillC = parseHexColor(color) ?? parseHexColor("#ffffff")!
         let outC = parseHexColor(outline) ?? parseHexColor("#000000")!
         let f = TextCache.font(name: font, size: size, bold: style?.boldOrDefault ?? true, weight: style?.weightValue)

@@ -35,7 +35,7 @@ enum VerticalText {
 
     /// 全体の大きさだけ(字形を作らない)。`text` は改行で列に分ける。
     static func blockSize(_ text: String, size: Double, spacing: Double, lineHeight: Double) -> CGSize {
-        let cols = text.components(separatedBy: "\n")
+        let cols = TextAnimMath.splitLines(text) // CRLF: 列末の "\r" は数えない
         let longest = cols.map(\.count).max() ?? 0
         let cell = size + spacing
         let h = longest > 0 ? Double(longest) * cell - spacing : 0
@@ -44,7 +44,7 @@ enum VerticalText {
 
     /// 列は右端から数える(最初の行 = いちばん右の列)。枠の中心が原点。
     static func layout(_ text: String, font f: TextFont, size: Double, spacing: Double, lineHeight: Double, align: TextStyle.Align) -> Layout {
-        let cols = text.components(separatedBy: "\n")
+        let cols = TextAnimMath.splitLines(text) // CRLF: 列末の "\r" は数えない
         let pitch = size * lineHeight
         let cell = size + spacing
         let blockW = Double(cols.count) * pitch
