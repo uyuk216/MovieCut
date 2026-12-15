@@ -254,6 +254,23 @@ final class ScreenFitTests: XCTestCase {
         XCTAssertEqual(ranked.first?.confidence, 0.9)
     }
 
+    func testRankCandidatesPrefersInnerScreenOverBezel() {
+        // ベゼル外形(外側の四角)と画面面(内側の四角)が両方候補に挙がったとき、
+        // 信頼度が同じなら画面面(内側)が先に来るべき。ベゼル外形は面積が
+        // 大きい分だけスコアで勝ってしまい、先に来るのが従来の不具合。
+        func quad(_ x: Double, _ y: Double, _ w: Double) -> PlanarQuad {
+            PlanarQuad(corners: [
+                PlanePoint(x: x, y: y), PlanePoint(x: x + w, y: y),
+                PlanePoint(x: x + w, y: y + w * 9 / 16), PlanePoint(x: x, y: y + w * 9 / 16),
+            ])
+        }
+        let bezel = ScreenFitCandidate(id: "bezel", quad: quad(0.10, 0.20, 0.60), confidence: 0.9, source: "native")
+        let screen = ScreenFitCandidate(id: "screen", quad: quad(0.13, 0.217, 0.54), confidence: 0.9, source: "native")
+        let ranked = ScreenFitMath.rankCandidates([bezel, screen])
+        XCTAssertEqual(ranked.count, 2)
+        XCTAssertEqual(ranked.first?.id, "screen")
+    }
+
     func testTriangulateConcavePolygon() {
         // へこんだ五角形
         let points = [PlanePoint(x: 0, y: 0), PlanePoint(x: 1, y: 0), PlanePoint(x: 1, y: 1),

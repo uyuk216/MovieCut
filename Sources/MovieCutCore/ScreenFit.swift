@@ -469,6 +469,24 @@ public enum ScreenFitMath {
             }
             if !duplicate { kept.append(c) }
         }
+        // ベゼル外形のように他の候補をすっぽり含む候補は、含まれる側(画面面)より後ろへ回す
+        var moved = false
+        repeat {
+            moved = false
+            for i in kept.indices {
+                let outer = kept[i].quad
+                let outerArea = PlanarMath.area(of: outer)
+                if let j = ((i + 1)..<kept.count).first(where: {
+                    let inner = kept[$0].quad
+                    return outerArea > PlanarMath.area(of: inner)
+                        && inner.corners.allSatisfy { pointInPolygon($0, outer.corners) }
+                }) {
+                    let inner = kept.remove(at: j)
+                    kept.insert(inner, at: i)
+                    moved = true
+                }
+            }
+        } while moved
         return Array(kept.prefix(8))
     }
 
