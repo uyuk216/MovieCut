@@ -1053,10 +1053,11 @@ final class DebugHooks {
         NSApp.setActivationPolicy(.accessory)
         let limit = ProcessInfo.processInfo.environment["MC_DEBUG_MAXSEC"].flatMap(Double.init) ?? 20
         DispatchQueue.main.asyncAfter(deadline: .now() + limit) {
-            out("debug: \(limit) 秒たったので自分で終了します")
+            out("debug: 制限時間（\(limit) 秒）内に検証が終わらなかったため、失敗として終了します")
             if HangWatch.enabled { HangWatch.shared.printSummary() }
             PlaybackTempFiles.removeCurrent()
-            exit(0)
+            // 既存の失敗コード(2=ファイルが開けない、3=ドキュメントが現れない)と重ならないよう、時間切れは 4 で終わる。
+            exit(4)
         }
     }
 
