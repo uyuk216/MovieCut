@@ -123,6 +123,9 @@ public enum KeyframeEditing {
             clip.setStaticValue(Animation.clamp(key, Animation.value(of: key, in: clip, at: t), in: clip), of: key)
         }
         clip.keyframes = [:]
+        // 経路モードも解除する。キーが無い間は無害だが、残すと後からキーを1つ足した時点で
+        // 意図せず経路モードが効く。設定値は経路評価値で焼かれているため、解除しても見た目は変わらない。
+        clip.positionPath = nil
         return keys.count
     }
 
@@ -202,7 +205,9 @@ public enum AnimationPreset: String, CaseIterable, Sendable {
         let d = clip.duration
         let e = min(Self.entranceSeconds, d)
         let x = clip.xOrDefault, y = clip.yOrDefault, s = clip.scaleOrDefault, o = clip.opacityOrDefault, r = clip.rotationOrDefault
+        var replacedXY = false
         func put(_ key: String, _ list: [Keyframe]) {
+            if key == "x" || key == "y" { replacedXY = true }
             clip.keyframes[key] = list.map { Keyframe(t: $0.t, v: Animation.clamp(key, $0.v, type: clip.type), ease: $0.ease) }
         }
         switch self {
@@ -227,6 +232,10 @@ public enum AnimationPreset: String, CaseIterable, Sendable {
             put("x", [Keyframe(t: 0, v: x), Keyframe(t: d, v: x - 0.02)])
             put("y", [Keyframe(t: 0, v: y), Keyframe(t: d, v: y - 0.01)])
         }
+        // x/y のキー列を置き換えたら経路モードを解除する(焼き込み系と同じ)。
+        // 片軸だけの置換でも、残った他軸のキーと組み合わさって経路として再解釈されるため、
+        // 解除の単位は「x/y のどちらかを置き換えたら両軸分」とする。
+        if replacedXY { clip.positionPath = nil }
         return true
     }
 }

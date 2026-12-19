@@ -106,6 +106,9 @@ public enum EntrancePresets {
     public static func applyAsKeyframes(_ preset: EntrancePreset, edge: TransitionEdge, to clip: inout Clip, size: (w: Double, h: Double) = (0, 0)) -> Bool {
         guard TransitionEditing.supportsVideo(clip.type), let ks = keyframes(preset, edge: edge, clip: clip, size: size) else { return false }
         for (k, v) in ks { clip.keyframes[k] = v }
+        // x/y のキー列を置き換えたら経路モードを解除する(焼き込み系・アニメーションプリセットと同じ)。
+        // 片軸だけの置換でも、残った他軸のキーと組み合わさって経路として再解釈される。
+        if ks.keys.contains("x") || ks.keys.contains("y") { clip.positionPath = nil }
         return true
     }
 

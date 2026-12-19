@@ -187,6 +187,9 @@ public enum BeatKeyframes {
             let x = track(base: clip.xOrDefault, amplitude: amp, salt: 0x1234_5671)
             let y = track(base: clip.yOrDefault, amplitude: amp, salt: 0x7654_3211)
             put(&clip, "x", x); put(&clip, "y", y)
+            // x/y のキー列を置き換えたので経路モードを解除する(焼き込み系と同じ)。
+            // 回転だけのシェイクは x/y に触らないため解除しない。
+            clip.positionPath = nil
             count += x.count + y.count
         }
         if rotAmp > 0 {

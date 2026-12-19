@@ -194,4 +194,140 @@ final class MotionPathWiringTests: XCTestCase {
         XCTAssertTrue(ObjectTracking.apply(track: track, to: &c))
         XCTAssertNil(c.positionPath)
     }
+
+    // MARK: 置換系の書き手の経路モード解除(ラウンド6: 全数調査の「要」)
+
+    func testAnimationPresetSlideClearsPositionPath() {
+        var c = lShapedClip()
+        c.positionPath = "spline"
+        XCTAssertTrue(AnimationPreset.slideFromLeft.apply(to: &c))
+        XCTAssertNil(c.positionPath, "x のキー列を置き換えたら経路モードを解除(片軸置換でも両軸分)")
+        XCTAssertEqual(c.keyframes["x"]?.count, 2)
+        XCTAssertEqual(c.keyframes["y"]?.count, 4, "y のキー列は元のまま(解除はモードだけ)")
+    }
+
+    func testAnimationPresetKenBurnsClearsPositionPath() {
+        var c = lShapedClip()
+        c.positionPath = "spline"
+        XCTAssertTrue(AnimationPreset.kenBurns.apply(to: &c))
+        XCTAssertNil(c.positionPath)
+    }
+
+    func testAnimationPresetWithoutXYKeepsPositionPath() {
+        var c = lShapedClip()
+        c.positionPath = "spline"
+        XCTAssertTrue(AnimationPreset.zoomIn.apply(to: &c))
+        XCTAssertEqual(c.positionPath, "spline", "scale だけのプリセットは x/y に触らないので解除しない")
+        XCTAssertTrue(AnimationPreset.spinIn.apply(to: &c))
+        XCTAssertEqual(c.positionPath, "spline", "rotation/scale/opacity だけでも解除しない")
+    }
+
+    func testBeatShakeClearsPositionPath() {
+        var c = lShapedClip()
+        c.positionPath = "spline"
+        let r = BeatKeyframes.applyShake(to: &c)
+        guard case .applied = r else { return XCTFail("シェイクが適用されるはず: \(r)") }
+        XCTAssertNil(c.positionPath, "x/y のキー列を置き換えたら経路モードを解除")
+    }
+
+    func testBeatShakeRotationOnlyKeepsPositionPath() {
+        var c = lShapedClip()
+        c.positionPath = "spline"
+        let r = BeatKeyframes.applyShake(to: &c, options: BeatKeyframes.ShakeOptions(amplitude: 0, rotationDegrees: 10))
+        guard case .applied = r else { return XCTFail("回転シェイクが適用されるはず: \(r)") }
+        XCTAssertEqual(c.positionPath, "spline", "回転だけのシェイクは x/y に触らないので解除しない")
+    }
+
+    func testEntrancePresetKeyframesSlideClearsPositionPath() throws {
+        let p = try XCTUnwrap(EntrancePresets.preset(id: "screenLeft"))
+        var c = lShapedClip()
+        c.positionPath = "spline"
+        XCTAssertTrue(EntrancePresets.applyAsKeyframes(p, edge: .in, to: &c))
+        XCTAssertNil(c.positionPath, "x のキー列を置き換えたら経路モードを解除")
+        XCTAssertNotNil(c.keyframes["x"])
+    }
+
+    func testEntrancePresetKeyframesFadeKeepsPositionPath() throws {
+        let p = try XCTUnwrap(EntrancePresets.preset(id: "fade"))
+        var c = lShapedClip()
+        c.positionPath = "spline"
+        XCTAssertTrue(EntrancePresets.applyAsKeyframes(p, edge: .in, to: &c))
+        XCTAssertEqual(c.positionPath, "spline", "opacity だけのプリセットは x/y に触らないので解除しない")
+    }
+
+    func testItemTemplateApplyCopiesPositionPathMode() {
+        var src = lShapedClip()
+        src.positionPath = "spline"
+        let tpl = ItemTemplate(id: "t1", name: "t1", clip: src)
+        var dst = lShapedClip()
+        XCTAssertTrue(tpl.apply(to: &dst))
+        XCTAssertEqual(dst.positionPath, "spline", "キー列ごと写すので経路モードもテンプレート側に合わせる")
+        XCTAssertEqual(dst.keyframes, src.keyframes)
+    }
+
+    func testItemTemplateApplyWithoutModeClearsTargetMode() {
+        let tpl = ItemTemplate(id: "t2", name: "t2", clip: lShapedClip())
+        var dst = lShapedClip()
+        dst.positionPath = "spline"
+        XCTAssertTrue(tpl.apply(to: &dst))
+        XCTAssertNil(dst.positionPath, "テンプレートが経路モードでなければ、対象のモードは残さない(写したキーが経路として再解釈される)")
+    }
+
+    func testItemTemplateSplineOverUnknownExtraWritesPositionPathOnce() throws {
+        // 対象が未知値 "bezier" を extra に保持し、テンプレートが "spline" の場合:
+        // 適用後は typed が "spline" になり、書き出しで positionPath は1回だけ・"spline" で出る(二重書きにならない)
+        let src = #"{"id":"u","type":"image","start":0,"duration":3,"offset":0,"positionPath":"bezier"}"#
+        var dst = try JSONDecoder().decode(Clip.self, from: Data(src.utf8))
+        XCTAssertNil(dst.positionPath)
+        var tplClip = lShapedClip()
+        tplClip.positionPath = "spline"
+        let tpl = ItemTemplate(id: "t3", name: "t3", clip: tplClip)
+        XCTAssertTrue(tpl.apply(to: &dst))
+        XCTAssertEqual(dst.positionPath, "spline")
+        let written = String(data: try JSONEncoder().encode(dst), encoding: .utf8)!
+        let occurrences = written.components(separatedBy: "\"positionPath\"").count - 1
+        XCTAssertEqual(occurrences, 1, written)
+        XCTAssertTrue(written.contains("\"positionPath\":\"spline\""), written)
+    }
+
+    func testItemTemplateTypeMismatchLeavesPositionPath() {
+        let tpl = ItemTemplate(id: "t4", name: "t4", clip: lShapedClip())
+        var dst = lShapedClip()
+        dst.type = .text
+        dst.positionPath = "spline"
+        XCTAssertFalse(tpl.apply(to: &dst), "種類が違うクリップには何もしない")
+        XCTAssertEqual(dst.positionPath, "spline")
+    }
+
+    func testBeatShakeReplacesXYKeyLists() {
+        var c = lShapedClip()
+        c.positionPath = "spline"
+        let beforeX = c.keyframes["x"]
+        let r = BeatKeyframes.applyShake(to: &c)
+        guard case .applied(let keys) = r else { return XCTFail("シェイクが適用されるはず: \(r)") }
+        XCTAssertTrue(keys > 0)
+        XCTAssertNotEqual(c.keyframes["x"], beforeX, "x のキー列が実際にシェイクの列へ置き換わっている")
+        XCTAssertEqual(c.keyframes["x"]?.count, c.keyframes["y"]?.count)
+    }
+
+    func testEntrancePresetKeyframesSlideOutClearsPositionPath() throws {
+        let p = try XCTUnwrap(EntrancePresets.preset(id: "screenRight"))
+        var c = lShapedClip()
+        c.positionPath = "spline"
+        XCTAssertTrue(EntrancePresets.applyAsKeyframes(p, edge: .out, to: &c))
+        XCTAssertNil(c.positionPath, "退場側(.out)でも x のキー列を置き換えたら解除")
+    }
+
+    func testClearAllClearsPositionPath() {
+        var c = lShapedClip()
+        c.positionPath = "spline"
+        let vx = Animation.value(of: "x", in: c, at: 1)
+        let vy = Animation.value(of: "y", in: c, at: 1)
+        let n = KeyframeEditing.clearAll(&c, at: 1)
+        XCTAssertEqual(n, 2)
+        XCTAssertTrue(c.keyframes.isEmpty)
+        XCTAssertNil(c.positionPath, "全消去では経路モードも解除(後からキーを足したときに意図せず効かないように)")
+        XCTAssertEqual(c.xOrDefault, vx, accuracy: 1e-9, "設定値は経路評価値で焼かれるので解除しても見た目は変わらない")
+        XCTAssertEqual(c.yOrDefault, vy, accuracy: 1e-9)
+    }
 }

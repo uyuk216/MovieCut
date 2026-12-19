@@ -142,6 +142,11 @@ public struct ItemTemplate: Codable, Equatable, Identifiable, Sendable {
         target.blurMode = s.blurMode; target.bokehShape = s.bokehShape; target.mosaicSize = s.mosaicSize
         target.rotation = s.rotation; target.flipH = s.flipH; target.flipV = s.flipV; target.crop = s.crop
         target.keyframes = s.keyframes
+        // キー列ごと写すので、その解釈である経路モードもテンプレート側に合わせる。
+        // 対象側のモードだけ残すと、写したキー列が意図しない経路として再解釈される。
+        // (テンプレート側が未知値保持の場合は typed が nil になり、対象側の typed も解除される。
+        //  extra は従来どおり写さないため、対象側の未知値保持はそのまま生きる)
+        target.positionPath = s.positionPath
         target.transitionIn = s.transitionIn; target.transitionOut = s.transitionOut
         target.effects = s.effects
         target.fadeIn = s.fadeIn; target.fadeOut = s.fadeOut; target.fadeCurve = s.fadeCurve
