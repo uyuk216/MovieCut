@@ -390,7 +390,15 @@ public enum ClipEditing {
         right.transitionIn = nil; right.fadeIn = nil
         // キーフレームは切れ目で振り分ける(両側に境目のキーを足して、値が途切れないようにする)
         if clip.hasKeyframes {
-            let parts = Animation.split(clip.keyframes, at: cut)
+            var parts = Animation.split(clip.keyframes, at: cut)
+            // 経路モード(positionPath == "spline")では、境目キーの値を軸別補間ではなく
+            // 経路評価値(Animation.position)から作る。軸別補間だと経路評価と食い違い、
+            // 区間途中の分割で境目が最大約295px飛んだ(C6・ラウンド6実測)。
+            // Animation.split はキー列だけを見る層なので変えず、モードを知っている
+            // この層で境目だけを差し替える/補う。
+            if clip.positionPath == "spline" {
+                parts = Self.pathBoundarySplit(parts, clip: clip, cut: cut)
+            }
             left.keyframes = parts.left
             right.keyframes = parts.right
         }
@@ -429,6 +437,67 @@ public enum ClipEditing {
             let parts = regions.map { $0.split(at: cut) }
             left.screenFitRegions = parts.map { $0.left }
             right.screenFitRegions = parts.map { $0.right }
+        }
+        return (left, right)
+    }
+
+    /// 経路モード分割の境目キー差し替え。`Animation.split` の結果(left/right)について、
+    /// x/y の境目キーの値を元のクリップの経路評価値 `Animation.position(in:at:)`(cut 時点)へ揃える。
+    ///
+    /// 境目は制御点の和集合の時刻に立つため、キー列を持つ軸については両軸とも境目が必要になる:
+    /// - 片軸のキーが cut より前にしか無いクリップでも、その軸に境目キーが経路評価値で生える。
+    ///   補わないと境目の制御点でその軸が端値になり経路評価と食い違う。生えた境目キーは
+    ///   モードを後からオフにすると軸キーとして残り、見た目が変わりうる点を仕様として明記する
+    ///   (ラウンド6 pending-items §3)。
+    /// - 丸ごとキー無しの軸には境目キーを足さない(ゲート条件Aの実測で決定。理由は実装側に記載)。
+    /// - 片軸のキーが cut より前にしか無い場合でも、もう片軸が境目を作るなら境目キーを補う
+    ///   (補わないと、左/右クリップのサンプラーが境目の制御点のその軸を軸別補間(端値)で
+    ///   作ってしまい、経路評価値と食い違う)。
+    /// Ease は現行の作法を踏襲する: 左の新規境目キーは既定(.linear)、右の新規境目キーは
+    /// 元区間の Ease(その軸で cut より前にある最後のキーの Ease。軸に無ければもう片軸の
+    /// 区間の Ease、それも無ければ .linear)。既存キー/既存境目キーの Ease は変えない。
+    private static func pathBoundarySplit(
+        _ parts: (left: [String: [Keyframe]], right: [String: [Keyframe]]),
+        clip: Clip, cut: Double
+    ) -> (left: [String: [Keyframe]], right: [String: [Keyframe]]) {
+        let eps = 1e-9
+        let xs = Animation.normalized(clip.keyframes["x"] ?? [])
+        let ys = Animation.normalized(clip.keyframes["y"] ?? [])
+        guard !xs.isEmpty || !ys.isEmpty else { return parts }
+        let p = Animation.position(in: clip, at: cut)
+        // 左に境目が立つのは、どちらかの軸に cut より後のキーがあるとき(Animation.split の作法と同じ)。
+        let hasAfter = (xs + ys).contains { $0.t > cut + eps }
+        var left = parts.left
+        var right = parts.right
+        for (axis, list, other, value) in [("x", xs, ys, p.x), ("y", ys, xs, p.y)] as [(String, [Keyframe], [Keyframe], Double)] {
+            // 丸ごとキー無しの軸には境目キーを足さない(ゲート条件Aで実測して決定):
+            // サンプラーはキー無し軸の制御点を常に設定値で作るため、境目キーは経路評価に
+            // 影響しない(45ケース再測定で全値不変を確認)。足すと「キーで固定」への変化と
+            // 結合時の空リスト残りだけが生じる。キー列が空でない軸(前にしか無い場合を含む)
+            // には両軸とも境目が必要、というのが正確な規則。
+            if list.isEmpty { continue }
+            // 左: cut にキーがあれば値を経路評価値へ差し替え(制御点上では一致するはずだが統一する)。
+            // 無く、境目が立つ条件なら新規に足す(Ease は既定)。
+            if var l = left[axis], let i = l.firstIndex(where: { abs($0.t - cut) < eps }) {
+                l[i] = Keyframe(t: l[i].t, v: value, ease: l[i].ease)
+                left[axis] = l
+            } else if hasAfter {
+                var l = left[axis] ?? []
+                l.append(Keyframe(t: cut, v: value))
+                left[axis] = Animation.normalized(l)
+            }
+            // 右: 0 にキーがあれば値を差し替え。無ければ先頭に境目を足す
+            // (右はキー列が空でも、もう片軸にキーがあれば境目が必要)。
+            if var r = right[axis], let i = r.firstIndex(where: { abs($0.t) < eps }) {
+                r[i] = Keyframe(t: r[i].t, v: value, ease: r[i].ease)
+                right[axis] = r
+            } else {
+                let segEase = list.last(where: { $0.t < cut - eps })?.ease
+                    ?? other.last(where: { $0.t < cut - eps })?.ease ?? .linear
+                var r = right[axis] ?? []
+                r.insert(Keyframe(t: 0, v: value, ease: segEase), at: 0)
+                right[axis] = Animation.normalized(r)
+            }
         }
         return (left, right)
     }

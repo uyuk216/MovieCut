@@ -4,10 +4,13 @@ import XCTest
 
 /// 分割前後の経路位置比較(モーションパス第2段・ゲート条件 C6 の実施テスト)。
 ///
-/// ★ このテストが緑でも C6 は未達である。判定は C(区間途中の分割で
-/// 境目が最大約295px 飛ぶ)。緑は「現状の値を回帰境界として固定した」
-/// ことだけを意味する。到達目標は testGoalMidSegmentBoundary が
-/// XCTExpectFailure で保持している。
+/// ★ ラウンド7で分割が経路対応になった(境目キーを経路評価値から作る)。
+/// 境目ズレ(cutPx)は全45ケースで 0.0000px になり、到達目標(0.5px 以下)を
+/// 達成したため、testGoalMidSegmentBoundary は XCTExpectFailure を外して
+/// 通常の合格テストになった。回帰境界表もラウンド7の実測で全面更新した
+/// (cutBound は全ケース最小値 0.05)。
+/// 残差: 区間内の形の変化(maxPx)は接線が隣の制御点に依存する Catmull-Rom の
+/// 数学的性質として残る(最大は F6b S5 の 381.6px)。境目では飛ばない。
 ///
 /// 測り方の要点: フィクスチャは長さ10秒・経路モード("spline")の
 /// クリップ(F1: 2点直線 / F2: 3点 / F3: 4点・非等間隔 /
@@ -157,55 +160,55 @@ final class MotionPathSplitPositionTests: XCTestCase {
         return out
     }
 
-    /// 回帰境界(2026-12-20 ラウンド6 の実測 × 1.5、最小 0.01 / 0.05)。
-    /// これは「許容」の宣言ではない。C6 の判定は C(境目で飛ぶ)であり、
-    /// 経路対応(境目キーを経路評価値から作る)を入れたら本表は全面更新する。
+    /// 回帰境界(2026-12-20 ラウンド7 の実測 × 1.5、最小 0.01 / 0.05)。
+    /// cutBound は全ケース 0.05(実測は全ケース 0.0000)。maxBound は区間内の
+    /// 形の変化の残差(接線依存)を含む値で、「許容」の宣言ではない。
     /// 構造的に 0 になるべきもの(S1 の境目値・左右の不連続・F1)は別途 0.002px で厳しく見る。
     private static let bounds: [String: (maxBound: Double, cutBound: Double)] = [
         "F1|S2|5.0000": (maxBound: 0.01, cutBound: 0.05),
-        "F2|S1|5.0000": (maxBound: 100.87, cutBound: 0.05),
-        "F2|S2|2.5000": (maxBound: 82.73, cutBound: 81.95),
-        "F2|S2|7.5000": (maxBound: 82.73, cutBound: 81.95),
-        "F2|S3|1.2500": (maxBound: 42.48, cutBound: 38.95),
-        "F2|S3|3.7500": (maxBound: 101.03, cutBound: 100.87),
+        "F2|S1|5.0000": (maxBound: 100.88, cutBound: 0.05),
+        "F2|S2|2.5000": (maxBound: 46.55, cutBound: 0.05),
+        "F2|S2|7.5000": (maxBound: 46.55, cutBound: 0.05),
+        "F2|S3|1.2500": (maxBound: 23.13, cutBound: 0.05),
+        "F2|S3|3.7500": (maxBound: 71.56, cutBound: 0.05),
         "F3|S1|3.0000": (maxBound: 16.91, cutBound: 0.05),
-        "F3|S1|7.0000": (maxBound: 10.14, cutBound: 0.05),
-        "F3|S2|1.5000": (maxBound: 11.61, cutBound: 6.55),
+        "F3|S1|7.0000": (maxBound: 10.15, cutBound: 0.05),
+        "F3|S2|1.5000": (maxBound: 11.23, cutBound: 0.05),
         "F3|S2|8.5000": (maxBound: 10.34, cutBound: 0.05),
-        "F3|S3|0.7500": (maxBound: 8.74, cutBound: 3.09),
-        "F3|S3|2.2500": (maxBound: 38.50, cutBound: 8.33),
-        "F3|S4|0.1500": (maxBound: 2.45, cutBound: 0.32),
+        "F3|S3|0.7500": (maxBound: 8.58, cutBound: 0.05),
+        "F3|S3|2.2500": (maxBound: 37.62, cutBound: 0.05),
+        "F3|S4|0.1500": (maxBound: 2.44, cutBound: 0.05),
         "F3|S4|9.8500": (maxBound: 2.74, cutBound: 0.05),
         "F4|S1|5.0000": (maxBound: 4.04, cutBound: 0.05),
         "F4|S2|2.5000": (maxBound: 5.35, cutBound: 0.05),
-        "F4|S2|7.5000": (maxBound: 29.49, cutBound: 2.15),
-        "F5|S1|4.0000": (maxBound: 112.77, cutBound: 0.05),
+        "F4|S2|7.5000": (maxBound: 30.04, cutBound: 0.05),
+        "F5|S1|4.0000": (maxBound: 112.78, cutBound: 0.05),
         "F5|S1|6.0000": (maxBound: 70.77, cutBound: 0.05),
-        "F5|S2|2.0000": (maxBound: 58.55, cutBound: 15.11),
-        "F5|S2|8.0000": (maxBound: 34.44, cutBound: 21.89),
-        "F6a|S1|5.0000": (maxBound: 100.82, cutBound: 0.05),
-        "F6a|S2|2.5000": (maxBound: 207.18, cutBound: 81.95),
-        "F6a|S2|7.5000": (maxBound: 207.18, cutBound: 81.95),
-        "F6a|S5|2.5000": (maxBound: 207.18, cutBound: 81.95),
+        "F5|S2|2.0000": (maxBound: 59.11, cutBound: 0.05),
+        "F5|S2|8.0000": (maxBound: 37.98, cutBound: 0.05),
+        "F6a|S1|5.0000": (maxBound: 100.83, cutBound: 0.05),
+        "F6a|S2|2.5000": (maxBound: 192.38, cutBound: 0.05),
+        "F6a|S2|7.5000": (maxBound: 192.38, cutBound: 0.05),
+        "F6a|S5|2.5000": (maxBound: 192.38, cutBound: 0.05),
         "F6b|S1|3.0000": (maxBound: 16.91, cutBound: 0.05),
         "F6b|S1|7.0000": (maxBound: 11.09, cutBound: 0.05),
-        "F6b|S2|1.5000": (maxBound: 445.07, cutBound: 289.25),
-        "F6b|S2|8.5000": (maxBound: 442.95, cutBound: 442.95),
-        "F6b|S3|0.7500": (maxBound: 377.13, cutBound: 369.66),
-        "F6b|S3|2.2500": (maxBound: 356.33, cutBound: 78.03),
-        "F6b|S5|5.0000": (maxBound: 540.17, cutBound: 94.25),
+        "F6b|S2|1.5000": (maxBound: 285.29, cutBound: 0.05),
+        "F6b|S2|8.5000": (maxBound: 361.19, cutBound: 0.05),
+        "F6b|S3|0.7500": (maxBound: 321.13, cutBound: 0.05),
+        "F6b|S3|2.2500": (maxBound: 322.94, cutBound: 0.05),
+        "F6b|S5|5.0000": (maxBound: 572.40, cutBound: 0.05),
         "F6c|S1|5.0000": (maxBound: 0.01, cutBound: 0.05),
         "F6c|S2|2.5000": (maxBound: 0.01, cutBound: 0.05),
         "F6c|S2|7.5000": (maxBound: 0.01, cutBound: 0.05),
         "F6c|S5|2.5000": (maxBound: 0.01, cutBound: 0.05),
         "F7|S1|2.0000": (maxBound: 25.50, cutBound: 0.05),
         "F7|S1|4.0000": (maxBound: 25.50, cutBound: 0.05),
-        "F7|S2|1.0000": (maxBound: 45.65, cutBound: 13.60),
-        "F7|S2|7.0000": (maxBound: 45.65, cutBound: 13.60),
-        "F7|S4|0.1000": (maxBound: 3.19, cutBound: 1.36),
-        "F7|S4|9.7000": (maxBound: 3.19, cutBound: 1.36),
+        "F7|S2|1.0000": (maxBound: 50.01, cutBound: 0.05),
+        "F7|S2|7.0000": (maxBound: 50.01, cutBound: 0.05),
+        "F7|S4|0.1000": (maxBound: 3.42, cutBound: 0.05),
+        "F7|S4|9.7000": (maxBound: 3.42, cutBound: 0.05),
         "F8|S1|2.0000": (maxBound: 0.01, cutBound: 0.05),
-        "F8|S2|1.0000": (maxBound: 4.44, cutBound: 0.05),
+        "F8|S2|1.0000": (maxBound: 4.45, cutBound: 0.05),
         "F8|S2|6.0000": (maxBound: 0.01, cutBound: 0.05),
     ]
 
@@ -225,18 +228,198 @@ final class MotionPathSplitPositionTests: XCTestCase {
     }
 
     /// 到達目標(C6 の合格条件): 区間途中の分割でも境目で飛ばない。
-    /// 現状は未達(最大約295px)なので XCTExpectFailure で包んでいる。
-    /// 経路対応の分割(境目キーを経路評価値から作る)が入って目標を
-    /// 満たすようになると「想定外の成功」でこのテストが落ちるので、
-    /// その時点で回帰境界表を全面更新し、この包みを外すこと。
+    /// ラウンド7で経路対応の分割が入り、実測は全ケース 0.0000px で目標を
+    /// 達成したため、XCTExpectFailure は外して通常の合格テストにした。
     func testGoalMidSegmentBoundary() {
-        XCTExpectFailure("C6 未達: 区間途中分割の境目ズレは現状最大約295px。経路対応の分割が入るまで失敗が想定内") {
-            for (name, clip, s3, s4, s5) in allCases() {
-                for (label, cut) in cuts(for: clip, s3: s3, s4: s4, s5: s5) where label != "S1" {
-                    guard let rep = measure(clip, cut: cut) else { continue }
-                    XCTAssertLessThanOrEqual(rep.cutPx, 0.5, "\(name) \(label) cut=\(cut) の境目ズレが目標 0.5px 超")
-                }
+        for (name, clip, s3, s4, s5) in allCases() {
+            for (label, cut) in cuts(for: clip, s3: s3, s4: s4, s5: s5) where label != "S1" {
+                guard let rep = measure(clip, cut: cut) else { continue }
+                XCTAssertLessThanOrEqual(rep.cutPx, 0.5, "\(name) \(label) cut=\(cut) の境目ズレが目標 0.5px 超")
             }
+        }
+    }
+
+    // MARK: 結合の逆検証(分割→結合で元の経路に戻るか)
+
+    /// ClipMerge は素材(src)があるクリップだけが対象なので、src を付けた複製で測る。
+    private func mergeable(_ clip: Clip) -> Clip {
+        var c = clip
+        c.src = "fixture.png"
+        return c
+    }
+
+    /// 分割した2片を位置で引く(左はそのまま、右は cut を引く)。
+    private func piecePosition(_ left: Clip, _ right: Clip, cut: Double, at t: Double) -> (x: Double, y: Double) {
+        t <= cut ? Animation.position(in: left, at: t) : Animation.position(in: right, at: t - cut)
+    }
+
+    /// 制御点上の分割(S1)では、分割→結合で元のクリップに完全に戻る
+    /// (実測で exact だったケース)。F4 はキー無し軸(y)に空リストが残るため、
+    /// 空リストを取り除いたキー列で比較する。
+    func testSplitThenMergeRestoresOriginalOnControlPoints() {
+        let exactCases: [(String, Clip, Double)] = [
+            ("F3", f3(), 3), ("F5", f5(), 4), ("F6a", f6a(), 5),
+            ("F6b", f6b(), 3), ("F6c", f6c(), 5), ("F7", f7(), 1), ("F8", f8(), 2),
+        ]
+        for (name, raw, cut) in exactCases {
+            let clip = mergeable(raw)
+            guard let (l, r) = ClipEditing.split(clip, at: cut), let m = ClipMerge.merged(l, r) else {
+                XCTFail("\(name) cut=\(cut): 分割または結合できなかった")
+                continue
+            }
+            XCTAssertEqual(m, clip, "\(name) cut=\(cut): 制御点上の分割→結合は元に完全に戻るはず")
+        }
+        // F4(片軸のみキー)・制御点上: 元に完全に戻る。
+        let clip4 = mergeable(f4())
+        guard let (l4, r4) = ClipEditing.split(clip4, at: 5), let m4 = ClipMerge.merged(l4, r4) else {
+            XCTFail("F4 cut=5: 分割または結合できなかった")
+            return
+        }
+        XCTAssertEqual(m4, clip4, "F4: 制御点上の分割→結合は元に完全に戻るはず")
+        // 仕様の固定(ゲート条件Aの実測で決定): 丸ごとキー無しの軸(y)には境目キーを
+        // 足さない。サンプラーはキー無し軸の制御点を常に設定値で作るため経路評価に
+        // 影響せず(45ケース再測定で全値不変)、足すと「キーで固定」への変化と
+        // 結合時の空リスト残りだけが生じる。キー列を持つ軸には両軸とも境目が立つ。
+        XCTAssertNil(l4.keyframes["y"], "F4: 左の y(キー無し軸)にキーは生えないはず")
+        XCTAssertNil(r4.keyframes["y"], "F4: 右の y(キー無し軸)にキーは生えないはず")
+    }
+
+    /// ゲート条件C: 経路モードでないクリップの分割は従来どおり(無変更)であること。
+    /// positionPath が nil でも未知値("bezier")でも、結果は Animation.split そのもの。
+    func testNonSplineSplitUnchanged() {
+        for mode in [nil, "bezier"] as [String?] {
+            var clip = f2()
+            clip.positionPath = mode
+            guard let (l, r) = ClipEditing.split(clip, at: 2.5) else {
+                XCTFail("mode=\(mode ?? "nil"): 分割できなかった")
+                continue
+            }
+            let parts = Animation.split(clip.keyframes, at: 2.5)
+            XCTAssertEqual(l.keyframes, parts.left, "mode=\(mode ?? "nil"): 左のキー列は Animation.split と同一のはず")
+            XCTAssertEqual(r.keyframes, parts.right, "mode=\(mode ?? "nil"): 右のキー列は Animation.split と同一のはず")
+        }
+    }
+
+    /// ゲート条件C: 境目の端ケース2種でも境目キーが経路評価値で立つこと。
+    func testPathBoundaryEdgeCases() {
+        // (a) 片軸(x)の全キーが cut より前で、もう片軸(y)は cut をまたぐ。
+        let a = fixture(
+            xKeys: [(0, 0.2, .linear), (2, 0.4, .linear)],
+            yKeys: [(0, 0.3, .linear), (8, 0.7, .linear)])
+        guard let (la, ra) = ClipEditing.split(a, at: 5) else { return XCTFail("ケース(a): 分割できなかった") }
+        let pa = Animation.position(in: a, at: 5)
+        XCTAssertEqual(la.keyframes["x"]?.last?.t, 5, "ケース(a): 左 x に境目キーが立つはず")
+        XCTAssertEqual(la.keyframes["x"]?.last?.v, pa.x, "ケース(a): 左 x 境目値は経路評価値のはず")
+        XCTAssertEqual(ra.keyframes["x"]?.first?.t, 0, "ケース(a): 右 x に境目キーが立つはず")
+        XCTAssertEqual(ra.keyframes["x"]?.first?.v, pa.x, "ケース(a): 右 x 境目値は経路評価値のはず")
+        XCTAssertLessThanOrEqual(distPx(pa, Animation.position(in: la, at: 5)), 0.002, "ケース(a): 境目で飛ばないはず")
+        // (b) cut が片軸(x)の最初のキーより前にある。
+        let b = fixture(
+            xKeys: [(6, 0.6, .linear), (10, 0.9, .linear)],
+            yKeys: [(0, 0.3, .linear), (10, 0.7, .linear)])
+        guard let (lb, rb) = ClipEditing.split(b, at: 3) else { return XCTFail("ケース(b): 分割できなかった") }
+        let pb = Animation.position(in: b, at: 3)
+        XCTAssertEqual(lb.keyframes["x"]?.last?.t, 3, "ケース(b): 左 x に境目キーが立つはず")
+        XCTAssertEqual(lb.keyframes["x"]?.last?.v, pb.x, "ケース(b): 左 x 境目値は経路評価値のはず")
+        XCTAssertEqual(rb.keyframes["x"]?.first?.t, 0, "ケース(b): 右 x に境目キーが立つはず")
+        XCTAssertEqual(rb.keyframes["x"]?.first?.v, pb.x, "ケース(b): 右 x 境目値は経路評価値のはず")
+        XCTAssertLessThanOrEqual(distPx(pb, Animation.position(in: lb, at: 3)), 0.002, "ケース(b): 境目で飛ばないはず")
+    }
+
+    /// ゲート条件C: 二重分割(3片化)してから段階的に結合すると、長さが戻り、
+    /// 両方の境目で元の経路と一致し、再分割で元の左片に戻ること。
+    func testDoubleSplitThenMerge() {
+        let clip = mergeable(f2())
+        guard let (a, bc) = ClipEditing.split(clip, at: 5),
+              let (b, c) = ClipEditing.split(bc, at: 7.5),
+              let bc2 = ClipMerge.merged(b, c),
+              let m = ClipMerge.merged(a, bc2) else {
+            XCTFail("二重分割→段階結合のどこかで失敗した")
+            return
+        }
+        XCTAssertEqual(m.duration, clip.duration, "結合で長さが戻るはず")
+        // 最初の境目(5)では元の経路と一致する。2番目の境目(7.5)は「分割時点の
+        // 中間片 bc の経路」と一致するのが正しい帰結: 2回目の分割は bc の経路
+        // (1回目の分割で形が変わった後の経路)を境目値として固定するため、
+        // 元の経路とは S1 分割の区間内残差だけずれる(実測 54.6px)。
+        XCTAssertLessThanOrEqual(
+            distPx(Animation.position(in: clip, at: 5), Animation.position(in: m, at: 5)),
+            0.002, "cut=5: 結合後の境目が元の経路と一致しない")
+        XCTAssertLessThanOrEqual(
+            distPx(Animation.position(in: bc, at: 2.5), Animation.position(in: m, at: 7.5)),
+            0.002, "cut=7.5: 結合後の境目が中間片 bc の経路と一致しない")
+        guard let (l2, _) = ClipEditing.split(m, at: 5) else {
+            XCTFail("結合結果を再分割できなかった")
+            return
+        }
+        XCTAssertEqual(l2, a, "再分割の左が元の左片と一致しない")
+    }
+
+    /// 区間途中の分割(線形)では結合はできるが、境目キーが制御点として残るため、
+    /// 結合後の経路は元の経路には完全には戻らない。元との差は最大で分割の
+    /// 区間内残差の水準(実測: F5 cut=2 で 39.4px、F2 cut=2.5 で 31.0px)。
+    /// 2片の経路とも完全には一致しない(境目制御点の接線が両隣に依存するため。
+    /// 実測最大 8.5px)。ただし境目そのものでは元の経路と 0px で一致し、
+    /// 再分割すると元の2片にキー列レベルで完全に戻る。
+    /// 境目キー落としが検証で通らないのは、キーを落としたクリップの経路評価値が
+    /// 元の経路評価値と異なるためで、ClipMerge の「再分割で完全に戻るものだけ
+    /// 結合する」設計どおりの帰結である。
+    /// 下表はラウンド7の実測 × 1.5(2片との差 / 元との差)。
+    func testSplitThenMergeKeepsBoundaryForMidSegment() {
+        let cases: [(String, Clip, Double, Double, Double)] = [
+            // (名前, 元, cut, 2片との差の境界, 元との差の境界)
+            ("F1", f1(), 5, 0.05, 0.05),
+            ("F2", f2(), 2.5, 12.73, 46.55),
+            ("F3", f3(), 1.5, 1.64, 11.29),
+            // F4 はゲート条件A(キー無し軸に境目を足さない)以降、結合で元に完全復元する
+            // (devOrig 実測 0)。2片との差は分割残差そのもの(実測 3.99)。
+            ("F4", f4(), 2.5, 6.00, 0.05),
+            ("F5", f5(), 2, 1.70, 59.06),
+            ("F8", f8(), 1, 3.11, 3.09),
+        ]
+        for (name, raw, cut, pieceBound, origBound) in cases {
+            let clip = mergeable(raw)
+            guard let (l, r) = ClipEditing.split(clip, at: cut), let m = ClipMerge.merged(l, r) else {
+                XCTFail("\(name) cut=\(cut): 分割または結合できなかった")
+                continue
+            }
+            var devPieces = 0.0
+            var devOrig = 0.0
+            for k in 0...200 {
+                let t = Double(k) / 20
+                devPieces = max(devPieces, distPx(piecePosition(l, r, cut: cut, at: t), Animation.position(in: m, at: t)))
+                devOrig = max(devOrig, distPx(Animation.position(in: clip, at: t), Animation.position(in: m, at: t)))
+            }
+            XCTAssertLessThanOrEqual(devPieces, pieceBound, "\(name) cut=\(cut): 結合後の経路と2片の経路の差が実測境界超過")
+            XCTAssertLessThanOrEqual(devOrig, origBound, "\(name) cut=\(cut): 結合後の経路と元の経路の差が実測境界超過")
+            // 境目では元の経路と一致する(経路対応の効果は結合後も保たれる)。
+            XCTAssertLessThanOrEqual(distPx(Animation.position(in: clip, at: cut), Animation.position(in: m, at: cut)), 0.002, "\(name) cut=\(cut): 結合後の境目が元の経路と一致しない")
+            // 再分割すると元の2片に完全に戻る(ClipMerge の検証条件そのもの)。
+            guard let (l2, r2) = ClipEditing.split(m, at: cut) else {
+                XCTFail("\(name) cut=\(cut): 結合結果を再分割できなかった")
+                continue
+            }
+            XCTAssertEqual(l2, l, "\(name) cut=\(cut): 再分割の左が元の左と一致しない")
+            var r2Fixed = r2
+            r2Fixed.id = r.id
+            XCTAssertEqual(r2Fixed, r, "\(name) cut=\(cut): 再分割の右が元の右と一致しない(id は新規発行のため除く)")
+        }
+    }
+
+    /// 既存挙動の記録: 非線形 Ease(easeInOut / bezier / hold)区間の途中分割では、
+    /// 分割→結合は nil になる(左境目キーの Ease=既定 と 右境目キーの Ease=元区間 が
+    /// 食い違い、ClipMerge の再分割検証を通らないため)。
+    /// これは経路対応より前(252e279)でも同一だったことを実測で確認済みで、
+    /// 本変更による退行ではない。将来これを直したら、このテストは落ちて更新を強制する。
+    func testSplitThenMergeKnownNilForNonLinearMidSegment() {
+        let cases: [(String, Clip, Double)] = [("F6a", f6a(), 2.5), ("F6b", f6b(), 1.5), ("F6c", f6c(), 2.5)]
+        for (name, raw, cut) in cases {
+            let clip = mergeable(raw)
+            guard let (l, r) = ClipEditing.split(clip, at: cut) else {
+                XCTFail("\(name) cut=\(cut): 分割できなかった")
+                continue
+            }
+            XCTAssertNil(ClipMerge.merged(l, r), "\(name) cut=\(cut): 非線形区間途中の結合 nil は既存挙動(252e279 でも同一)")
         }
     }
 
