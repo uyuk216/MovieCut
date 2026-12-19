@@ -405,6 +405,8 @@ public enum ClipEditing {
             left.tracking = parts.left
             right.tracking = parts.right
         }
+        // クリップ追従: 基準は元の頭に固定なので、右半分はリンクだけ外す(焼き込み済みキーは残る)
+        right.follow = nil
         // 擬似カメラロールのカメラキーフレームも頭基準の時刻なので同じく振り分ける
         if let pc = clip.pseudoCamera {
             let parts = pc.split(at: cut)

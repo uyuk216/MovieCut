@@ -723,6 +723,8 @@ public struct Clip: Codable, Equatable, Identifiable {
     public var voicevoxAccent: [VoicevoxAccentPhrase]? = nil
     /// オブジェクトトラッキングの結果(W3-03 / 監査 #53)。無いときはファイルに書かない。追従は `keyframes` にも焼き込まれている(再適用・解除の基準として保持する)。
     public var tracking: ObjectTrack? = nil
+    /// クリップ追従(親子フォロー)。無いときはファイルに書かない。追従は `keyframes` にも焼き込まれている(再適用・解除の基準として保持する)。
+    public var follow: ClipFollow? = nil
     /// 擬似カメラロール（被写体追従の仮想カメラ。仕様 07）。無いときはファイルに書かない。
     public var pseudoCamera: PseudoCamera? = nil
     /// 平面トラッキング: 平面の4隅の追跡結果。未設定は書かない。
@@ -742,7 +744,7 @@ public struct Clip: Codable, Equatable, Identifiable {
     /// B-1(案B): 読み込み時に退避した既知キーの記録(ファイルには書かない。等しさにも入れない)
     public var salvageTracker = ExtraSalvageTracker()
 
-    static let knownKeys: Set<String> = ["id", "type", "voicevoxAccent", "subtitleText", "tachieId", "mouthDrive", "speakingOnly", "followsProjectEnd", "playsAnimation", "start", "duration", "offset", "src", "srcDuration", "x", "y", "scale", "opacity", "volume", "blur", "text", "fontSize", "color", "outline", "font", "charId", "subtitle", "w", "h", "strength", "shape", "blurMode", "bokehShape", "mosaicSize", "rotation", "flipH", "flipV", "crop", "keyframes", "transitionIn", "transitionOut", "effects", "fadeIn", "fadeOut", "fadeCurve", "speed", "reverse", "keepPitch", "rampKeepPitch", "freeze", "speedRamp", "frameBlend", "frameFlow", "audioFx", "pan", "channelMode", "textStyle", "textAnim", "textAnimOut", "textAnimLoop", "bubble", "counter", "valueRef", "duck", "visualizer", "stabilize", "stabilizeRoll", "rollingShutter", "lensCorrection", "tracks", "sceneId", "mask", "meshWarp", "puppetWarp", "blendMode", "group", "ruby", "charDecor", "figure", "note", "locked", "muted", "disabled", "treatAsVoice", "audioCategory", "tracking", "pseudoCamera", "planarTrack", "screenFitRegions", "cameraTrack3D", "screenText", "objectMask", "hslMask", "inputColorSpace", "gradeNodes", "shotMatch"]
+    static let knownKeys: Set<String> = ["id", "type", "voicevoxAccent", "subtitleText", "tachieId", "mouthDrive", "speakingOnly", "followsProjectEnd", "playsAnimation", "start", "duration", "offset", "src", "srcDuration", "x", "y", "scale", "opacity", "volume", "blur", "text", "fontSize", "color", "outline", "font", "charId", "subtitle", "w", "h", "strength", "shape", "blurMode", "bokehShape", "mosaicSize", "rotation", "flipH", "flipV", "crop", "keyframes", "transitionIn", "transitionOut", "effects", "fadeIn", "fadeOut", "fadeCurve", "speed", "reverse", "keepPitch", "rampKeepPitch", "freeze", "speedRamp", "frameBlend", "frameFlow", "audioFx", "pan", "channelMode", "textStyle", "textAnim", "textAnimOut", "textAnimLoop", "bubble", "counter", "valueRef", "duck", "visualizer", "stabilize", "stabilizeRoll", "rollingShutter", "lensCorrection", "tracks", "sceneId", "mask", "meshWarp", "puppetWarp", "blendMode", "group", "ruby", "charDecor", "figure", "note", "locked", "muted", "disabled", "treatAsVoice", "audioCategory", "tracking", "pseudoCamera", "planarTrack", "screenFitRegions", "cameraTrack3D", "screenText", "objectMask", "hslMask", "inputColorSpace", "gradeNodes", "shotMatch", "follow"]
 
     public init() {}
 
@@ -989,6 +991,9 @@ public struct Clip: Codable, Equatable, Identifiable {
         if let raw: JSONValue = l.value("tracking") {
             if let v: ObjectTrack = l.value("tracking") { tracking = v.hasValidSamples ? v.normalized : nil } else { extra["tracking"] = raw }
         }
+        if let raw: JSONValue = l.value("follow") {
+            if let v: ClipFollow = l.value("follow") { follow = v.hasValid ? v : nil } else { extra["follow"] = raw }
+        }
         // 擬似カメラロール: 読めない型は捨てずに書き戻す
         if let raw: JSONValue = l.value("pseudoCamera") {
             if let v: PseudoCamera = l.value("pseudoCamera") { pseudoCamera = v.normalized } else { extra["pseudoCamera"] = raw }
@@ -1186,6 +1191,7 @@ public struct Clip: Codable, Equatable, Identifiable {
         if let cat = audioCategory { try c.encode(cat.rawValue, forKey: AnyKey("audioCategory")) }
         if let a = voicevoxAccent, !a.isEmpty { try c.encode(a, forKey: AnyKey("voicevoxAccent")) }
         if let tr = tracking, tr.hasValidSamples { try c.encode(tr, forKey: AnyKey("tracking")) }
+        if let f = follow, f.hasValid { try c.encode(f, forKey: AnyKey("follow")) }
         if let pc = pseudoCamera { try c.encode(pc, forKey: AnyKey("pseudoCamera")) }
         if let pt = planarTrack, pt.hasValidSamples { try c.encode(pt, forKey: AnyKey("planarTrack")) }
         if let regions = screenFitRegions, !regions.isEmpty { try c.encode(regions, forKey: AnyKey("screenFitRegions")) }

@@ -57,7 +57,7 @@ struct TrackingSection: View {
     var body: some View {
         let canFollow = model.canObjectTrack(clip)
         let isSource = (clip.type == .video || clip.type == .image) && clip.src != nil
-        if canFollow || isSource || clip.tracking != nil || clip.planarTrack != nil || clip.screenText != nil || model.canPlanarTrack(clip) {
+        if canFollow || isSource || clip.tracking != nil || clip.planarTrack != nil || clip.screenText != nil || model.canPlanarTrack(clip) || ClipFollowMath.canFollow(clip) || clip.follow != nil {
             InspectorTopSection("inspector.tracking") {
             VStack(alignment: .leading, spacing: 6) {
                 if let p = model.objectTrackingProgress {
@@ -115,6 +115,12 @@ struct TrackingSection: View {
                         Text(L10n.t("追従には、このクリップより下のレイヤーに映像・画像が必要です。"))
                             .font(.caption).foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
+                    }
+
+                    if ClipFollowMath.canFollow(clip) || clip.follow != nil {
+                        Divider()
+                        ClipFollowControls(model: model, clip: clip)
+                            .id(clip.id)
                     }
                 }
             }
@@ -186,5 +192,139 @@ struct ClipCorrectionRows: View {
             if let k2 { l.k2 = k2 == 0 ? nil : k2 }
             $0.lensCorrection = l.isActive ? l : nil
         }, name: "レンズ歪み補正", clipId: clip.id)
+    }
+}
+
+/// ほかのクリップの動きを焼き込む。追従先が消えても解除はできる。
+private struct ClipFollowControls: View {
+    @ObservedObject var model: ProjectModel
+    let clip: Clip
+
+    @State private var sourceId = ""
+    @State private var followScale = false
+    @State private var followRotation = false
+
+    var body: some View {
+        let candidates = model.followCandidates(for: clip.id)
+        let ids = candidates.map(\.id)
+        let selected = ids.contains(sourceId) ? sourceId : (ids.first ?? "")
+
+        VStack(alignment: .leading, spacing: 6) {
+            if ClipFollowMath.canFollow(clip) {
+                if candidates.isEmpty {
+                    Text(L10n.t("追従先にできるほかのクリップがありません。"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Picker(
+                        L10n.t("追従先のクリップ"),
+                        selection: Binding(
+                            get: { selected },
+                            set: { sourceId = $0 }
+                        )
+                    ) {
+                        ForEach(candidates, id: \.id) { candidate in
+                            Text(label(candidate)).tag(candidate.id)
+                        }
+                    }
+
+                    Button(L10n.t("ほかのクリップに追従させる")) {
+                        _ = model.applyClipFollow(
+                            toClip: clip.id,
+                            sourceId: selected
+                        )
+                    }
+                    .disabled(selected.isEmpty)
+                }
+            }
+
+            if let f = clip.follow {
+                let parent = candidates.first { $0.id == f.sourceClipId }
+                let name = parent.map { label($0) }
+                    ?? L10n.t("追従先が見つかりません")
+
+                Text(String(format: L10n.t("クリップ追従中: %@"), name))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                Toggle(
+                    L10n.t("大きさも追従"),
+                    isOn: Binding(
+                        get: { followScale },
+                        set: { value in
+                            changeOptions(scale: value, rotation: followRotation)
+                        }
+                    )
+                )
+                .disabled(parent == nil || !ClipFollowMath.canFollow(clip))
+
+                Toggle(
+                    L10n.t("回転も追従"),
+                    isOn: Binding(
+                        get: { followRotation },
+                        set: { value in
+                            changeOptions(scale: followScale, rotation: value)
+                        }
+                    )
+                )
+                .disabled(parent == nil || !ClipFollowMath.canFollow(clip))
+
+                HStack {
+                    Button(L10n.t("再適用")) {
+                        _ = model.reapplyClipFollow(toClip: clip.id)
+                    }
+                    .disabled(parent == nil || !ClipFollowMath.canFollow(clip))
+
+                    Button(L10n.t("追従を消す")) {
+                        _ = model.clearClipFollow(clipId: clip.id)
+                    }
+                }
+            }
+        }
+        .onAppear {
+            synchronize(clip.follow, ids: ids)
+        }
+        .onChange(of: clip.follow) { _, follow in
+            synchronize(follow, ids: ids)
+        }
+        .onChange(of: ids) { _, newIds in
+            if !newIds.contains(sourceId) {
+                synchronize(clip.follow, ids: newIds)
+            }
+        }
+    }
+
+    // Undo・Redoや選択の変更を表示に反映する。ここから編集は行わない。
+    private func synchronize(_ follow: ClipFollow?, ids: [String]) {
+        if let f = follow, ids.contains(f.sourceClipId) {
+            sourceId = f.sourceClipId
+        } else if !ids.contains(sourceId) {
+            sourceId = ids.first ?? ""
+        }
+        followScale = follow?.followScale ?? false
+        followRotation = follow?.followRotation ?? false
+    }
+
+    private func changeOptions(scale: Bool, rotation: Bool) {
+        if model.setClipFollowOptions(
+            toClip: clip.id,
+            followScale: scale,
+            followRotation: rotation
+        ) {
+            followScale = scale
+            followRotation = rotation
+        }
+    }
+
+    private func label(_ c: Clip) -> String {
+        if let src = c.src, !src.isEmpty {
+            return (src as NSString).lastPathComponent
+        }
+        if let text = c.text, !text.isEmpty {
+            return String(text.prefix(24))
+        }
+        return L10n.t(c.type.rawValue)
     }
 }
