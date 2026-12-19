@@ -66,12 +66,12 @@ public struct ClipFollow: Codable, Equatable, Sendable {
 
         baseX = try c.decodeIfPresent(Double.self, forKey: .baseX) ?? 0
         baseY = try c.decodeIfPresent(Double.self, forKey: .baseY) ?? 0
-        baseScale = try c.decodeIfPresent(Double.self, forKey: .baseScale) ?? 0
+        baseScale = try c.decodeIfPresent(Double.self, forKey: .baseScale) ?? 1
         baseRotation = try c.decodeIfPresent(Double.self, forKey: .baseRotation) ?? 0
 
         sourceBaseX = try c.decodeIfPresent(Double.self, forKey: .sourceBaseX) ?? 0
         sourceBaseY = try c.decodeIfPresent(Double.self, forKey: .sourceBaseY) ?? 0
-        sourceBaseScale = try c.decodeIfPresent(Double.self, forKey: .sourceBaseScale) ?? 0
+        sourceBaseScale = try c.decodeIfPresent(Double.self, forKey: .sourceBaseScale) ?? 1
         sourceBaseRotation = try c.decodeIfPresent(Double.self, forKey: .sourceBaseRotation) ?? 0
     }
 
@@ -136,7 +136,8 @@ public enum ClipFollowMath {
         )
     }
 
-    /// 親のキーを子の頭からの秒に直す。子の両端も必ず評価する。
+    /// 親のキーとイージングの補間点を子の頭からの秒に直す。
+    /// 子の両端も必ず評価する。
     public static func sampleTimes(
         follower: Clip,
         source: Clip,
@@ -146,12 +147,50 @@ public enum ClipFollowMath {
               follower.start.isFinite, source.start.isFinite else { return [] }
 
         var times: [Double] = [0, follower.duration]
+
+        // 親ローカル時刻を子ローカル時刻に換算し、子の区間内だけを残す。
+        func appendSourceTime(_ sourceLocalTime: Double) {
+            let t = source.start + sourceLocalTime - follower.start
+            if t.isFinite, t >= 0, t <= follower.duration {
+                times.append(t)
+            }
+        }
+
         for key in followKeys(of: follow) {
             guard let keys = source.keyframes[key] else { continue }
-            for k in keys {
-                let t = source.start + k.t - follower.start
-                if t.isFinite, t >= 0, t <= follower.duration {
-                    times.append(t)
+
+            let sortedKeys = keys
+                .filter { $0.t.isFinite }
+                .sorted { $0.t < $1.t }
+
+            // 親の元のキー時刻はすべてサンプル候補に含める。
+            for k in sortedKeys {
+                appendSourceTime(k.t)
+            }
+
+            // 焼き込み後は線形補間になるため、親のイージングに応じて
+            // 区間内のサンプルを追加する。
+            for (a, b) in zip(sortedKeys, sortedKeys.dropFirst()) {
+                guard b.t > a.t else { continue }
+
+                switch a.ease {
+                case .linear:
+                    break
+
+                case .hold:
+                    // 次のキーの直前まで現在の値を保つ。
+                    let beforeJump = b.t - 0.001
+                    if beforeJump > a.t {
+                        appendSourceTime(beforeJump)
+                    }
+
+                case .easeIn, .easeOut, .easeInOut, .bezier:
+                    // 区間を10等分した内側9点で曲線を近似する。
+                    let span = b.t - a.t
+                    for i in 1..<10 {
+                        let t = a.t + span * Double(i) / 10
+                        appendSourceTime(t)
+                    }
                 }
             }
         }
@@ -239,7 +278,33 @@ public enum ClipFollowMath {
         source: Clip,
         to clip: inout Clip
     ) -> Bool {
-        guard let baked = bake(follower: clip, source: source, follow: follow)
+        var updated = follow
+
+        // 同じ親への再適用で、新たに追従をオンにした項目だけ基準を取り直す。
+        // 追従オフの間に行った子の編集を、子の頭の見た目に反映する。
+        if let old = clip.follow, old.sourceClipId == follow.sourceClipId {
+            let ts = sourceTime(clip.start, in: source)
+
+            if follow.followScale && !old.followScale {
+                updated.baseScale = Animation.value(
+                    of: "scale", in: clip, at: 0
+                )
+                updated.sourceBaseScale = Animation.value(
+                    of: "scale", in: source, at: ts
+                )
+            }
+
+            if follow.followRotation && !old.followRotation {
+                updated.baseRotation = Animation.value(
+                    of: "rotation", in: clip, at: 0
+                )
+                updated.sourceBaseRotation = Animation.value(
+                    of: "rotation", in: source, at: ts
+                )
+            }
+        }
+
+        guard let baked = bake(follower: clip, source: source, follow: updated)
         else { return false }
 
         let before = clip
@@ -254,7 +319,7 @@ public enum ClipFollowMath {
         for (key, frames) in baked {
             clip.keyframes[key] = frames
         }
-        clip.follow = follow
+        clip.follow = updated
         return clip != before
     }
 

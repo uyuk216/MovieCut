@@ -368,11 +368,11 @@ final class ClipFollowTests: XCTestCase {
         XCTAssertFalse(minimal.followRotation)
         XCTAssertEqual(minimal.baseX, 0)
         XCTAssertEqual(minimal.baseY, 0)
-        XCTAssertEqual(minimal.baseScale, 0)
+        XCTAssertEqual(minimal.baseScale, 1)
         XCTAssertEqual(minimal.baseRotation, 0)
         XCTAssertEqual(minimal.sourceBaseX, 0)
         XCTAssertEqual(minimal.sourceBaseY, 0)
-        XCTAssertEqual(minimal.sourceBaseScale, 0)
+        XCTAssertEqual(minimal.sourceBaseScale, 1)
         XCTAssertEqual(minimal.sourceBaseRotation, 0)
 
         let encoded = try JSONEncoder().encode(minimal)
@@ -457,5 +457,159 @@ final class ClipFollowTests: XCTestCase {
             0.65,
             accuracy: 1e-6
         )
+    }
+    // 親の easeIn を焼き込んだ子が、区間の中間でも親の動きに追従する。
+    func testBakePreservesEaseInAtMidpoint() {
+        var parent = image("parent", start: 0, duration: 2, x: 0)
+        parent.keyframes["x"] = [
+            Keyframe(t: 0, v: 0, ease: .easeIn),
+            Keyframe(t: 2, v: 1)
+        ]
+        var child = image("child", start: 0, duration: 2, x: 0)
+        let f = follow(child, parent)
+
+        XCTAssertTrue(
+            ClipFollowMath.apply(follow: f, source: parent, to: &child)
+        )
+
+        let parentX = Animation.value(of: "x", in: parent, at: 1)
+        let childX = Animation.value(of: "x", in: child, at: 1)
+
+        XCTAssertEqual(childX, parentX, accuracy: 0.02)
+
+        // 両端2点と10等分の内側9点。
+        XCTAssertEqual(child.keyframes["x"]?.count, 11)
+    }
+
+    // 親の hold を焼き込んだ子が、ジャンプ直前まで元の値を保つ。
+    func testBakePreservesHoldBeforeJump() {
+        var parent = image("parent", start: 0, duration: 2, x: 0)
+        parent.keyframes["x"] = [
+            Keyframe(t: 0, v: 0, ease: .hold),
+            Keyframe(t: 2, v: 1)
+        ]
+        var child = image("child", start: 0, duration: 2, x: 0)
+        let f = follow(child, parent)
+
+        XCTAssertTrue(
+            ClipFollowMath.apply(follow: f, source: parent, to: &child)
+        )
+
+        XCTAssertEqual(
+            Animation.value(of: "x", in: child, at: 1.999),
+            0,
+            accuracy: 1e-6
+        )
+        XCTAssertEqual(
+            Animation.value(of: "x", in: child, at: 2),
+            1,
+            accuracy: 1e-6
+        )
+    }
+
+    // 大きさ追従を後からオンにしても、オフの間に編集した子の大きさを保つ。
+    func testEnableFollowScalePreservesEditedScale() throws {
+        var parent = image("parent", start: 1, duration: 4)
+        var child = image("child", start: 2, duration: 2)
+        var f = follow(child, parent, scale: false, rotation: false)
+
+        XCTAssertTrue(
+            ClipFollowMath.apply(follow: f, source: parent, to: &child)
+        )
+
+        // 追従オフの間に子の大きさと親のアニメーションを編集する。
+        child.scale = 2.0
+        parent.keyframes["scale"] = [
+            Keyframe(t: 0, v: 1),
+            Keyframe(t: 2, v: 3)
+        ]
+
+        // 初回適用時の古い基準値を保持したままオンにする。
+        XCTAssertEqual(f.baseScale, 1)
+        XCTAssertEqual(f.sourceBaseScale, 1)
+        f.followScale = true
+
+        XCTAssertTrue(
+            ClipFollowMath.apply(follow: f, source: parent, to: &child)
+        )
+
+        // 子の頭は親ローカル時刻1秒に対応する。
+        XCTAssertEqual(
+            Animation.value(of: "scale", in: child, at: 0),
+            2.0,
+            accuracy: 1e-6
+        )
+
+        let saved = try XCTUnwrap(child.follow)
+        XCTAssertTrue(saved.followScale)
+        XCTAssertEqual(saved.baseScale, 2.0, accuracy: 1e-6)
+        XCTAssertEqual(saved.sourceBaseScale, 2.0, accuracy: 1e-6)
+
+        // 取り直した基準から親の大きさの比が反映される。
+        XCTAssertEqual(
+            Animation.value(of: "scale", in: child, at: 1),
+            3.0,
+            accuracy: 1e-6
+        )
+
+        XCTAssertEqual(saved.baseX, f.baseX)
+        XCTAssertEqual(saved.baseY, f.baseY)
+        XCTAssertEqual(saved.sourceBaseX, f.sourceBaseX)
+        XCTAssertEqual(saved.sourceBaseY, f.sourceBaseY)
+        XCTAssertEqual(saved.baseRotation, f.baseRotation)
+        XCTAssertEqual(saved.sourceBaseRotation, f.sourceBaseRotation)
+    }
+
+    // 回転追従を後からオンにしても、オフの間に編集した子の回転を保つ。
+    func testEnableFollowRotationPreservesEditedRotation() throws {
+        var parent = image("parent", start: 1, duration: 4)
+        var child = image("child", start: 2, duration: 2)
+        var f = follow(child, parent, scale: false, rotation: false)
+
+        XCTAssertTrue(
+            ClipFollowMath.apply(follow: f, source: parent, to: &child)
+        )
+
+        // 追従オフの間に子の回転と親のアニメーションを編集する。
+        child.rotation = 30
+        parent.keyframes["rotation"] = [
+            Keyframe(t: 0, v: 0),
+            Keyframe(t: 2, v: 90)
+        ]
+
+        // 初回適用時の古い基準値を保持したままオンにする。
+        XCTAssertEqual(f.baseRotation, 0)
+        XCTAssertEqual(f.sourceBaseRotation, 0)
+        f.followRotation = true
+
+        XCTAssertTrue(
+            ClipFollowMath.apply(follow: f, source: parent, to: &child)
+        )
+
+        // 子の頭は親ローカル時刻1秒に対応する。
+        XCTAssertEqual(
+            Animation.value(of: "rotation", in: child, at: 0),
+            30,
+            accuracy: 1e-6
+        )
+
+        let saved = try XCTUnwrap(child.follow)
+        XCTAssertTrue(saved.followRotation)
+        XCTAssertEqual(saved.baseRotation, 30, accuracy: 1e-6)
+        XCTAssertEqual(saved.sourceBaseRotation, 45, accuracy: 1e-6)
+
+        // 取り直した基準から親の回転差が反映される。
+        XCTAssertEqual(
+            Animation.value(of: "rotation", in: child, at: 1),
+            75,
+            accuracy: 1e-6
+        )
+
+        XCTAssertEqual(saved.baseX, f.baseX)
+        XCTAssertEqual(saved.baseY, f.baseY)
+        XCTAssertEqual(saved.sourceBaseX, f.sourceBaseX)
+        XCTAssertEqual(saved.sourceBaseY, f.sourceBaseY)
+        XCTAssertEqual(saved.baseScale, f.baseScale)
+        XCTAssertEqual(saved.sourceBaseScale, f.sourceBaseScale)
     }
 }
