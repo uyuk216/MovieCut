@@ -302,10 +302,20 @@ public enum Animation {
         return (axisValue(of: "x", in: clip, at: t), axisValue(of: "y", in: clip, at: t))
     }
 
+    /// フレーム跨ぎサンプラーキャッシュ(評価の集約点で共有する、セッション内のみ)。
+    static let samplerCache = MotionPathSamplerCache()
+
+    private static func motionPathSampler(in clip: Clip) -> MotionPathSampler? {
+        samplerCache.sampler(for: clip) { buildMotionPathSampler(in: clip) }
+    }
+
     /// x / y のキー列から経路の制御点列を作る。制御点の時刻は両軸のキー時刻の和集合で、
     /// もう一方の軸の値はその時刻の軸別評価(キーが無ければ設定値)を使う。
     /// 区間のイージングは、その時刻にキーがある軸のものを優先する(x を先に見る)。
-    private static func motionPathSampler(in clip: Clip) -> MotionPathSampler? {
+    /// 読む Clip フィールドは keyframes["x"] / keyframes["y"] と staticValue("x") / ("y") だけ
+    /// (キャッシュの指紋がこの2系統を網羅していること。増やすときは指紋にも足す)。
+    /// テストから直接構築と比較できるよう internal にしている。
+    static func buildMotionPathSampler(in clip: Clip) -> MotionPathSampler? {
         let xs = normalized(clip.keyframes["x"] ?? [])
         let ys = normalized(clip.keyframes["y"] ?? [])
         if xs.isEmpty && ys.isEmpty { return nil }

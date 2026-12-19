@@ -53,6 +53,11 @@ public struct MotionPathSampler: Sendable {
 
     public var isEmpty: Bool { points.isEmpty }
 
+    /// 弧長テーブルと制御点の概算メモリ(バイト)。サンプラーキャッシュの総量上限の計算に使う。
+    public var estimatedTableBytes: Int {
+        segments.reduce(0) { $0 + $1.count } * MemoryLayout<Double>.size + points.count * MemoryLayout<PathControlPoint>.stride
+    }
+
     /// 時刻 `t`（クリップの頭からの秒）での経路上の位置。点が無ければ nil。
     /// 最初より前・最後より後は端の点のまま。t が NaN のときは最初の点を返す。
     public func sample(at t: Double) -> (x: Double, y: Double)? {
