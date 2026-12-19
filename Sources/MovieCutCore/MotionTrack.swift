@@ -257,10 +257,12 @@ public enum MotionTrack {
     public static func apply(samples: [CGRect?], to clip: inout Clip) -> Bool {
         let bx = Animation.value(of: "x", in: clip, at: 0), by = Animation.value(of: "y", in: clip, at: 0)
         guard let k = keyframes(samples: samples, baseX: bx, baseY: by) else { return false }
-        let before = clip.keyframes
+        let before = clip
         clip.keyframes["x"] = k.x
         clip.keyframes["y"] = k.y
-        return clip.keyframes != before
+        // 焼き込み結果は軸別キーなので、経路モードは解除する(仕様 spec-motion-path-draft)
+        clip.positionPath = nil
+        return clip != before
     }
 }
 

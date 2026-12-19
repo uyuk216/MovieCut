@@ -277,9 +277,68 @@ public enum Animation {
     }
 
     /// クリップの `key` の、クリップ内の時刻 `t`(頭からの秒)での値。キーが無い項目は、いまの設定値(未設定は既定値)。
+    /// 位置(x / y)は、経路モード(`positionPath == "spline"`)のときだけ空間モーションパスで引く。
     public static func value(of key: String, in clip: Clip, at t: Double) -> Double {
+        if key == "x" || key == "y", clip.positionPath == "spline" {
+            let p = position(in: clip, at: t)
+            return key == "x" ? p.x : p.y
+        }
+        return axisValue(of: key, in: clip, at: t)
+    }
+
+    /// 軸別の従来評価(経路モードを介さない)。
+    private static func axisValue(of key: String, in clip: Clip, at t: Double) -> Double {
         if !clip.keyframes.isEmpty, let ks = clip.keyframes[key], let v = interpolate(ks, at: t) { return v }
         return clip.staticValue(of: key)
+    }
+
+    /// クリップの位置(x, y)を対で引く。経路モードのときは x / y のキー列を時刻つき制御点とみなして
+    /// `MotionPathSampler` で引き、それ以外は従来の軸別評価と完全に同じ。
+    /// 描画側は x と y を別々に `value` で引くより、こちらで対に引く方がサンプラーを1回で済ませられる。
+    public static func position(in clip: Clip, at t: Double) -> (x: Double, y: Double) {
+        if clip.positionPath == "spline", let sampler = motionPathSampler(in: clip), let p = sampler.sample(at: t) {
+            return p
+        }
+        return (axisValue(of: "x", in: clip, at: t), axisValue(of: "y", in: clip, at: t))
+    }
+
+    /// x / y のキー列から経路の制御点列を作る。制御点の時刻は両軸のキー時刻の和集合で、
+    /// もう一方の軸の値はその時刻の軸別評価(キーが無ければ設定値)を使う。
+    /// 区間のイージングは、その時刻にキーがある軸のものを優先する(x を先に見る)。
+    private static func motionPathSampler(in clip: Clip) -> MotionPathSampler? {
+        let xs = normalized(clip.keyframes["x"] ?? [])
+        let ys = normalized(clip.keyframes["y"] ?? [])
+        if xs.isEmpty && ys.isEmpty { return nil }
+        // 和集合: 全キー時刻をソートし、1e-9 以内の近接は先勝ちで1つにまとめる(Windows と同じ)
+        var times: [Double] = []
+        for t in (xs + ys).map({ $0.t }).sorted() {
+            if let last = times.last, abs(last - t) < 1e-9 { continue }
+            times.append(t)
+        }
+        func ease(at time: Double) -> Ease {
+            func key(at time: Double, in list: [Keyframe]) -> Keyframe? {
+                list.first { abs($0.t - time) < 1e-9 }
+            }
+            if let k = key(at: time, in: xs) { return k.ease }
+            if let k = key(at: time, in: ys) { return k.ease }
+            // 和集合の時刻はどちらかの軸のキー時刻なので通常ここには来ない。保険として区間のものを使う
+            func segmentEase(in list: [Keyframe]) -> Ease? {
+                guard list.count >= 2 else { return nil }
+                var e: Ease? = nil
+                for k in list where k.t <= time + 1e-9 { e = k.ease }
+                return e
+            }
+            return segmentEase(in: xs) ?? segmentEase(in: ys) ?? .linear
+        }
+        let points = times.map { time in
+            PathControlPoint(
+                t: time,
+                x: xs.isEmpty ? clip.staticValue(of: "x") : (interpolate(xs, at: time) ?? clip.staticValue(of: "x")),
+                y: ys.isEmpty ? clip.staticValue(of: "y") : (interpolate(ys, at: time) ?? clip.staticValue(of: "y")),
+                ease: ease(at: time))
+        }
+        let sampler = MotionPathSampler(points: points)
+        return sampler.isEmpty ? nil : sampler
     }
 
     /// その項目にキーがあるか。

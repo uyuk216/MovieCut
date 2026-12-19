@@ -319,6 +319,8 @@ public enum ClipFollowMath {
         for (key, frames) in baked {
             clip.keyframes[key] = frames
         }
+        // 焼き込み結果は軸別キーなので、経路モードは解除する(仕様 spec-motion-path-draft)
+        clip.positionPath = nil
         clip.follow = updated
         return clip != before
     }

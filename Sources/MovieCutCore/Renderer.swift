@@ -41,7 +41,8 @@ struct ClipPose {
             rotation = c.rotationOrDefault; opacity = c.opacityOrDefault; blur = c.blurOrDefault
         } else {
             let r = t - c.start
-            x = Animation.value(of: "x", in: c, at: r); y = Animation.value(of: "y", in: c, at: r)
+            let pos = Animation.position(in: c, at: r)
+            x = pos.x; y = pos.y
             scale = Animation.value(of: "scale", in: c, at: r); rotation = Animation.value(of: "rotation", in: c, at: r)
             opacity = min(max(Animation.value(of: "opacity", in: c, at: r), 0), 1); blur = max(0, Animation.value(of: "blur", in: c, at: r))
         }

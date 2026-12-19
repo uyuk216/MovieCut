@@ -336,6 +336,8 @@ public enum ObjectTracking {
         // 再生成されるキーだけを置き換える(大きさが一定で scale キーが生成されないとき、既存の scale キーまで消さない)
         for key in followKeys(for: clip) where ks[key] != nil { clip.keyframes[key] = nil }
         for (k, v) in ks { clip.keyframes[k] = v }
+        // 焼き込み結果は軸別キーなので、経路モードは解除する(仕様 spec-motion-path-draft)
+        clip.positionPath = nil
         return clip != before
     }
 
