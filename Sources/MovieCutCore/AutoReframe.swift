@@ -368,6 +368,9 @@ public enum AutoReframe {
         clip.scale = (plan.scaleKeys.isEmpty && abs(plan.scale - 1) < 1e-9) ? nil : plan.scale
         clip.x = nil
         clip.y = nil
+        // リフレーム結果は軸別キーなので、経路モードは解除する(焼き込み系 MotionTrack/ClipFollow/ObjectTracking と同じ。
+        // 残すと新しいキー列が Animation で経路制御点として再解釈され、意図しないスプラインになる)
+        clip.positionPath = nil
         clip.keyframes["scale"] = plan.scaleKeys.isEmpty ? nil : plan.scaleKeys
         clip.keyframes["y"] = plan.yKeys.isEmpty ? nil : plan.yKeys
         clip.keyframes["x"] = plan.keys

@@ -55,6 +55,19 @@ final class AutoReframeAppTests: XCTestCase {
         XCTAssertFalse(u.canUndo, "Undo は 1 回ぶんだけ")
     }
 
+    func testApplyAutoReframeClearsPositionPathAndUndoRestoresIt() throws {
+        var clip = video("v1")
+        clip.positionPath = "spline"
+        let m = makeModel([clip])
+        m.selectedClipId = "v1"
+        let samples = (0...10).map { SubjectSample(t: Double($0) / 5, rects: [CGRect(x: 0.6, y: 0.4, width: 0.1, height: 0.2)]) }
+        let plan = try XCTUnwrap(AutoReframe.plan(samples: samples, sourceWidth: 1920, sourceHeight: 1080))
+        m.applyAutoReframe(plan, clipId: "v1")
+        XCTAssertNil(m.selectedClip?.positionPath, "適用後は経路モード解除")
+        m.effectiveUndoManager.undo()
+        XCTAssertEqual(m.selectedClip?.positionPath, "spline", "Undo 1 回で経路モードも戻る")
+    }
+
     func testCanAutoReframeRejectsAudioAndCropped() {
         let m = makeModel([video("v1")])
         XCTAssertTrue(m.canAutoReframe(video("a")))

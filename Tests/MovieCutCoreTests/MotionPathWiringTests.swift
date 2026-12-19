@@ -136,6 +136,38 @@ final class MotionPathWiringTests: XCTestCase {
         XCTAssertEqual(p2.y, 20, accuracy: 1e-9, "y は軸別評価で 20")
     }
 
+    func testAutoReframeApplyClearsPositionPath() throws {
+        let samples = (0...10).map { SubjectSample(t: Double($0) / 5, rects: [CGRect(x: 0.6, y: 0.4, width: 0.1, height: 0.2)]) }
+        let plan = try XCTUnwrap(AutoReframe.plan(samples: samples, sourceWidth: 1920, sourceHeight: 1080))
+        var c = lShapedClip()
+        c.positionPath = "spline"
+        AutoReframe.apply(plan, to: &c)
+        XCTAssertNil(c.positionPath, "リフレーム結果は軸別キーなので経路モードを解除")
+        XCTAssertEqual(c.keyframes["x"]?.count, plan.keys.count, "x キー列は計画で置き換わっている")
+    }
+
+    func testAutoReframeClearedPositionPathIsNotWritten() throws {
+        let samples = (0...10).map { SubjectSample(t: Double($0) / 5, rects: [CGRect(x: 0.6, y: 0.4, width: 0.1, height: 0.2)]) }
+        let plan = try XCTUnwrap(AutoReframe.plan(samples: samples, sourceWidth: 1920, sourceHeight: 1080))
+        var c = lShapedClip()
+        c.positionPath = "spline"
+        AutoReframe.apply(plan, to: &c)
+        let json = String(data: try JSONEncoder().encode(c), encoding: .utf8)!
+        XCTAssertFalse(json.contains("positionPath"), json)
+    }
+
+    func testAutoReframePreservesUnknownPositionPathInExtra() throws {
+        // 未知値は typed ではなく extra に保持される。typed の解除では消さない(焼き込み系の既存方針 (v) と同じ)
+        let src = #"{"id":"u","type":"image","start":0,"duration":1,"offset":0,"positionPath":"bezier"}"#
+        var c = try JSONDecoder().decode(Clip.self, from: Data(src.utf8))
+        XCTAssertNil(c.positionPath)
+        let samples = (0...10).map { SubjectSample(t: Double($0) / 5, rects: [CGRect(x: 0.6, y: 0.4, width: 0.1, height: 0.2)]) }
+        let plan = try XCTUnwrap(AutoReframe.plan(samples: samples, sourceWidth: 1920, sourceHeight: 1080))
+        AutoReframe.apply(plan, to: &c)
+        let written = String(data: try JSONEncoder().encode(c), encoding: .utf8)!
+        XCTAssertTrue(written.contains("\"positionPath\":\"bezier\""), written)
+    }
+
     func testClipFollowBakeClearsPositionPath() {
         var parent = Clip()
         parent.id = "parent"; parent.type = .image; parent.start = 0; parent.duration = 4
