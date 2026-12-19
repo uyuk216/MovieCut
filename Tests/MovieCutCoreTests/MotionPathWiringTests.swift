@@ -318,6 +318,103 @@ final class MotionPathWiringTests: XCTestCase {
         XCTAssertNil(c.positionPath, "退場側(.out)でも x のキー列を置き換えたら解除")
     }
 
+    // MARK: 二重書き・未知値の往復(ラウンド6: 観点 (iii)〜(viii))
+
+    func testDoubleWriteModelStateTypedSplineOverUnknownExtra() throws {
+        // (iii) モデル状態テスト: extra に "bezier" を保持したまま typed に
+        // "spline" を代入してエンコードすると、positionPath は1回だけ・"spline" で出る
+        let src = #"{"id":"u","type":"image","start":0,"duration":1,"offset":0,"positionPath":"bezier"}"#
+        var c = try JSONDecoder().decode(Clip.self, from: Data(src.utf8))
+        XCTAssertNil(c.positionPath)
+        XCTAssertNotNil(c.extra["positionPath"])
+        c.positionPath = "spline"
+        let written = String(data: try JSONEncoder().encode(c), encoding: .utf8)!
+        let occurrences = written.components(separatedBy: "\"positionPath\"").count - 1
+        XCTAssertEqual(occurrences, 1, written)
+        XCTAssertTrue(written.contains("\"positionPath\":\"spline\""), written)
+    }
+
+    func testClearedSplineDoesNotReviveFromExtra() throws {
+        // (iv) "spline" を解除したあとの再書き出しでキーは出ず、extra からも復活しない
+        let src = #"{"id":"u","type":"image","start":0,"duration":1,"offset":0,"positionPath":"spline"}"#
+        var c = try JSONDecoder().decode(Clip.self, from: Data(src.utf8))
+        XCTAssertEqual(c.positionPath, "spline")
+        c.positionPath = nil
+        let written = String(data: try JSONEncoder().encode(c), encoding: .utf8)!
+        XCTAssertFalse(written.contains("positionPath"), written)
+        let back = try JSONDecoder().decode(Clip.self, from: Data(written.utf8))
+        XCTAssertNil(back.positionPath)
+        XCTAssertNil(back.extra["positionPath"])
+    }
+
+    func testUnknownValueSurvivesPresetApply() throws {
+        // (v) 未知値を保持したままの焼き込み・置換系適用でも未知値は保持される(プリセットで確認)
+        let src = #"{"id":"u","type":"image","start":0,"duration":2,"offset":0,"positionPath":"bezier"}"#
+        var c = try JSONDecoder().decode(Clip.self, from: Data(src.utf8))
+        XCTAssertTrue(AnimationPreset.slideFromLeft.apply(to: &c))
+        XCTAssertNil(c.positionPath)
+        let written = String(data: try JSONEncoder().encode(c), encoding: .utf8)!
+        XCTAssertTrue(written.contains("\"positionPath\":\"bezier\""), written)
+    }
+
+    func testPositionPathSpellingAndTypeVariantsArePreserved() throws {
+        // (vi) 値の型・表記の揺れは extra に損失なく入る。"spline" 完全一致だけが有効値
+        for raw in ["\"Spline\"", "\" spline \"", "\"spline \"", "[1,2]", "{\"a\":1}", "true"] {
+            let src = "{\"id\":\"u\",\"type\":\"image\",\"start\":0,\"duration\":1,\"offset\":0,\"positionPath\":\(raw)}"
+            let c = try JSONDecoder().decode(Clip.self, from: Data(src.utf8))
+            XCTAssertNil(c.positionPath, "\(raw) は有効値として読まない")
+            let written = String(data: try JSONEncoder().encode(c), encoding: .utf8)!
+            XCTAssertTrue(written.contains("\"positionPath\":\(raw)"), "\(raw) が原文のまま書き戻される: \(written)")
+        }
+    }
+
+    func testDuplicatePositionPathKeysInOneObject() throws {
+        // (vii) 同名キー2つの JSON の不変条件: どちらの値が勝っても、
+        // 書き出しでキーは1回だけ出て、値は2つのうちどちらかであり、
+        // 読み書きで壊れないこと(勝敗そのものは次の観測テスト側)。
+        for src in [
+            #"{"id":"u","type":"image","start":0,"duration":1,"offset":0,"positionPath":"bezier","positionPath":"spline"}"#,
+            #"{"id":"u","type":"image","start":0,"duration":1,"offset":0,"positionPath":"spline","positionPath":"bezier"}"#,
+        ] {
+            let c = try JSONDecoder().decode(Clip.self, from: Data(src.utf8))
+            let effective = c.positionPath ?? (c.extra["positionPath"] == .string("bezier") ? "bezier" : nil)
+            XCTAssertTrue(effective == "spline" || effective == "bezier", "値は2つのうちどちらか: \(src)")
+            let written = String(data: try JSONEncoder().encode(c), encoding: .utf8)!
+            let occurrences = written.components(separatedBy: "\"positionPath\"").count - 1
+            XCTAssertEqual(occurrences, 1, written)
+        }
+    }
+
+    func testDuplicatePositionPathKeysObservedWinner() throws {
+        // (vii・観測) 同名キー2つの勝敗は JSON 仕様では未規定で、
+        // ここで固定するのは Foundation 実装の観測結果であり仕様では
+        // ない(2026-12-20 実測: 先勝ち)。土台の実装が変われば観測も
+        // 変わりうる。その場合は不変条件テスト側が本体なので、
+        // こちらは観測の更新として直すこと。
+        let src = #"{"id":"u","type":"image","start":0,"duration":1,"offset":0,"positionPath":"bezier","positionPath":"spline"}"#
+        let c = try JSONDecoder().decode(Clip.self, from: Data(src.utf8))
+        XCTAssertNil(c.positionPath, "先の \"bezier\" が勝つので有効値にはならない")
+        XCTAssertEqual(c.extra["positionPath"], .string("bezier"))
+        let src2 = #"{"id":"u","type":"image","start":0,"duration":1,"offset":0,"positionPath":"spline","positionPath":"bezier"}"#
+        let c2 = try JSONDecoder().decode(Clip.self, from: Data(src2.utf8))
+        XCTAssertEqual(c2.positionPath, "spline")
+        XCTAssertNil(c2.extra["positionPath"])
+    }
+
+    func testNestedClipPositionPathRoundTrips() throws {
+        // (viii) compound の内側のクリップでも同じデコード経路を通り、未知値が保持される
+        let src = #"{"id":"p","type":"compound","start":0,"duration":2,"offset":0,"tracks":[{"id":"t1","clips":[{"id":"in1","type":"image","start":0,"duration":2,"offset":0,"positionPath":"bezier"},{"id":"in2","type":"image","start":0,"duration":2,"offset":0,"positionPath":"spline"}]}]}"#
+        let c = try JSONDecoder().decode(Clip.self, from: Data(src.utf8))
+        let inner = try XCTUnwrap(c.tracks?.first?.clips)
+        XCTAssertEqual(inner.count, 2)
+        XCTAssertNil(inner[0].positionPath)
+        XCTAssertNotNil(inner[0].extra["positionPath"])
+        XCTAssertEqual(inner[1].positionPath, "spline")
+        let written = String(data: try JSONEncoder().encode(c), encoding: .utf8)!
+        XCTAssertTrue(written.contains("\"positionPath\":\"bezier\""), written)
+        XCTAssertTrue(written.contains("\"positionPath\":\"spline\""), written)
+    }
+
     func testClearAllClearsPositionPath() {
         var c = lShapedClip()
         c.positionPath = "spline"
