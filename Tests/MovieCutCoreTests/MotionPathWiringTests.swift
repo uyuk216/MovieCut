@@ -427,4 +427,106 @@ final class MotionPathWiringTests: XCTestCase {
         XCTAssertEqual(c.xOrDefault, vx, accuracy: 1e-9, "設定値は経路評価値で焼かれるので解除しても見た目は変わらない")
         XCTAssertEqual(c.yOrDefault, vy, accuracy: 1e-9)
     }
+
+    // MARK: 派生クリップ群の経路モード解除(ラウンド7: 全数調査 M21・推奨案 A)
+
+    func testFreezeClipClearsPositionPath() {
+        var c = Clip()
+        c.id = "v"; c.type = .video; c.src = "/tmp/v.mp4"; c.start = 0; c.duration = 4
+        c.keyframes = [
+            "x": [Keyframe(t: 0, v: 0), Keyframe(t: 2, v: 1)],
+            "y": [Keyframe(t: 0, v: 0), Keyframe(t: 2, v: 0.5)],
+        ]
+        c.positionPath = "spline"
+        let f = SpeedEditing.makeFreezeClip(from: c, at: 1, fps: 30)
+        XCTAssertTrue(f.keyframes.isEmpty)
+        XCTAssertNil(f.positionPath, "キーを消して作る静止画クリップは経路モードも解除する(モードは消したキー列に紐づいていた)")
+    }
+
+    func testFreezeClipKeepsAppearanceAtFreezeTime() {
+        var c = Clip()
+        c.id = "v"; c.type = .video; c.src = "/tmp/v.mp4"; c.start = 0; c.duration = 4
+        c.keyframes = [
+            "x": [Keyframe(t: 0, v: 0), Keyframe(t: 2, v: 1)],
+            "y": [Keyframe(t: 0, v: 0), Keyframe(t: 2, v: 0.5)],
+        ]
+        c.positionPath = "spline"
+        let before = Animation.position(in: c, at: 1)
+        let f = SpeedEditing.makeFreezeClip(from: c, at: 1, fps: 30)
+        XCTAssertEqual(f.xOrDefault, before.x, accuracy: 1e-9, "静止画の x はフリーズ時刻の経路評価値で焼かれる")
+        XCTAssertEqual(f.yOrDefault, before.y, accuracy: 1e-9, "静止画の y はフリーズ時刻の経路評価値で焼かれる")
+    }
+
+    func testFreezeClipWithSingleAxisKeysKeepsAppearance() {
+        var c = Clip()
+        c.id = "v"; c.type = .video; c.src = "/tmp/v.mp4"; c.start = 0; c.duration = 4
+        c.keyframes = ["x": [Keyframe(t: 0, v: 0), Keyframe(t: 2, v: 1)]]
+        c.y = 0.3
+        c.positionPath = "spline"
+        let before = Animation.position(in: c, at: 1)
+        let f = SpeedEditing.makeFreezeClip(from: c, at: 1, fps: 30)
+        XCTAssertEqual(f.xOrDefault, before.x, accuracy: 1e-9)
+        XCTAssertEqual(f.yOrDefault, before.y, accuracy: 1e-9, "キー無し軸は経路評価でも設定値どおりなので、焼かれなくても変わらない")
+        XCTAssertNil(f.positionPath)
+    }
+
+    func testFreezeClipPreservesUnknownPositionPath() {
+        var c = Clip()
+        c.id = "v"; c.type = .video; c.src = "/tmp/v.mp4"; c.start = 0; c.duration = 4
+        c.keyframes = ["x": [Keyframe(t: 0, v: 0), Keyframe(t: 2, v: 1)]]
+        c.extra["positionPath"] = .string("bezier")
+        let f = SpeedEditing.makeFreezeClip(from: c, at: 1, fps: 30)
+        XCTAssertNil(f.positionPath)
+        XCTAssertEqual(f.extra["positionPath"], .string("bezier"), "未知値は typed 解除の対象外で原文保持")
+    }
+
+    func testMulticamAngleClipClearsPositionPath() throws {
+        var angle = Clip()
+        angle.id = "a1"; angle.type = .video; angle.src = "/tmp/cam.mp4"; angle.start = 0; angle.duration = 20; angle.offset = 0
+        angle.keyframes = ["x": [Keyframe(t: 0, v: 0)]]
+        angle.positionPath = "spline"
+        var ref = Clip()
+        ref.id = "r"; ref.type = .video; ref.start = 0; ref.duration = 20; ref.offset = 0
+        let g = MulticamGroup(name: "g", angles: [MulticamAngle(name: "a", clip: angle, syncOffset: 0)], targetTrackId: "t")
+        let made = try XCTUnwrap(Multicam.angleClip(g, angle: 0, start: 2, duration: 3, reference: ref))
+        XCTAssertTrue(made.keyframes.isEmpty)
+        XCTAssertNil(made.positionPath, "キーを消して作る角度クリップは経路モードも解除する")
+    }
+
+    func testRoughCutSceneClipClearsPositionPath() throws {
+        var p = Project.new()
+        var v = Clip(); v.id = "v1"; v.type = .video; v.src = "/tmp/a.mp4"; v.start = 0; v.duration = 60; v.offset = 10
+        v.keyframes = ["x": [Keyframe(t: 1, v: 0.5)]]
+        v.positionPath = "spline"
+        var t = Track(name: "映像"); t.clips = [v]
+        p.tracks = [t]
+        let s = try XCTUnwrap(RoughCutBuilder.makeScene(plan: RoughCutPlan(segments: [RoughCutSegment(clipId: "v1", start: 20, end: 30)]), in: p, name: "x"))
+        let clip = try XCTUnwrap(s.tracks[0].clips.first)
+        XCTAssertTrue(clip.keyframes.isEmpty)
+        XCTAssertNil(clip.positionPath, "キーを消して作るシーンのクリップは経路モードも解除する")
+    }
+
+    func testTranscriptRestoreClipClearsPositionPath() throws {
+        let sentences = [
+            TranscriptSentence(text: "一文目。", start: 0, end: 0.5),
+            TranscriptSentence(text: "二文目。", start: 0.6, end: 1.0),
+            TranscriptSentence(text: "三文目。", start: 1.2, end: 1.9),
+        ]
+        var c = Clip(); c.id = "src"; c.type = .audio; c.start = 1; c.duration = 2; c.offset = 0.5; c.src = "/tmp/a.wav"
+        var t = Track(name: "音"); t.clips = [c]
+        var p = Project.new(); p.tracks = [t]
+        let r = try XCTUnwrap(TranscriptScripting.link(in: p, clipId: "src", sentences: sentences))
+        var proj = r.project
+        for i in proj.tracks[0].clips.indices {
+            proj.tracks[0].clips[i].positionPath = "spline"
+            proj.tracks[0].clips[i].keyframes = ["x": [Keyframe(t: 0, v: 0.1)]]
+        }
+        let sc = try XCTUnwrap(TranscriptScripting.script(withId: r.scriptId, in: proj))
+        let id = sc.sentences[0].id
+        let del = try XCTUnwrap(TranscriptScripting.deleteSentence(in: proj, scriptId: sc.id, sentenceId: id, ripple: true))
+        let back = try XCTUnwrap(TranscriptScripting.restoreSentence(in: del, scriptId: sc.id, sentenceId: id))
+        let restored = try XCTUnwrap(back.tracks[0].clips.first { $0.scriptSentenceId == id })
+        XCTAssertTrue(restored.keyframes.isEmpty)
+        XCTAssertNil(restored.positionPath, "キーを消して作る台本復元クリップは経路モードも解除する")
+    }
 }

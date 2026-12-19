@@ -236,6 +236,8 @@ public enum TranscriptScripting {
         c.duration = s.end - s.start
         c.fadeIn = nil; c.fadeOut = nil; c.transitionIn = nil; c.transitionOut = nil
         c.keyframes = [:]
+        // 経路モードも解除する(派生クリップ群の原則: モードはキー列と一緒に消す)。
+        c.positionPath = nil
         let end = project.tracks[anyLoc.track].clips.map { $0.start + $0.duration }.max() ?? 0
         c.start = end
         var out = project

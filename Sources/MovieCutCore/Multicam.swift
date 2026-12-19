@@ -202,6 +202,8 @@ public enum Multicam {
         c.transitionIn = nil; c.transitionOut = nil
         c.fadeIn = nil; c.fadeOut = nil
         c.keyframes = [:]
+        // 経路モードも解除する(派生クリップ群の原則: モードはキー列と一緒に消す)。
+        c.positionPath = nil
         return c
     }
 }

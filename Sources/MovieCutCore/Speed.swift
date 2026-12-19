@@ -250,6 +250,9 @@ public enum SpeedEditing {
         // 動かしていた項目は、その時刻の値で固定する
         for key in c.keyframes.keys { f.setStaticValue(Animation.value(of: key, in: c, at: rel), of: key) }
         f.keyframes = [:]
+        // 経路モードも解除する(派生クリップ群の原則: モードはキー列と一緒に消す)。
+        // 静的値は経路評価値で焼かれているため、解除しても見た目は変わらない。
+        f.positionPath = nil
         return f
     }
 

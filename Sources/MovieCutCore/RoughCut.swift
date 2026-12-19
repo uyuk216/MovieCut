@@ -267,6 +267,8 @@ public enum RoughCutBuilder {
             c.offset = seg.start
             c.duration = seg.end - seg.start
             c.keyframes = [:]
+            // 経路モードも解除する(派生クリップ群の原則: モードはキー列と一緒に消す)。
+            c.positionPath = nil
             c.transitionIn = nil
             c.transitionOut = nil
             c.speedRamp = nil
