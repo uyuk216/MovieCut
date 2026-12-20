@@ -311,9 +311,10 @@ public enum ClipFollowMath {
 
         // 大きさ・回転の追従を外した項目に、以前の焼き込みを残さない。
         if let old = clip.follow {
-            for key in followKeys(of: old) where baked[key] == nil {
-                freeze(key, in: &clip, at: 0)
-            }
+            freezeAll(
+                followKeys(of: old).filter { baked[$0] == nil },
+                in: &clip, at: 0
+            )
         }
 
         for (key, frames) in baked {
@@ -326,14 +327,18 @@ public enum ClipFollowMath {
     }
 
     /// 追従を消す。指定時刻の見た目を静的な設定値に戻す。
+    /// 位置(x / y)の追従キーを実際に消したときは経路モードも一緒に
+    /// 解除する(clearAll と同じ原則: モードだけ残ると、後から足した
+    /// キーが意図せず経路として効く)。解除時点で位置キー列が無い/空
+    /// なら位置に触らないため、経路モードは残す。
     @discardableResult
     public static func clearFollow(
         from clip: inout Clip,
         at t: Double = 0
     ) -> Bool {
         guard let follow = clip.follow else { return false }
-        for key in followKeys(of: follow) {
-            freeze(key, in: &clip, at: t)
+        if freezeAll(followKeys(of: follow), in: &clip, at: t) {
+            clip.positionPath = nil
         }
         clip.follow = nil
         return true
@@ -344,13 +349,25 @@ public enum ClipFollowMath {
         min(max(time - source.start, 0), source.duration)
     }
 
-    private static func freeze(_ key: String, in clip: inout Clip, at t: Double) {
-        guard let keys = clip.keyframes[key] else { return }
-        let v = Animation.interpolate(keys, at: t) ?? clip.staticValue(of: key)
-        clip.keyframes[key] = nil
-        if !keys.isEmpty {
-            clip.setStaticValue(Animation.clamp(key, v, in: clip), of: key)
+    /// 複数キーをまとめて固定する。固定値は見た目の評価
+    /// (Animation.value)基準で、キー列を消す前に全部取り出す:
+    /// 経路モードでは x / y の評価が互いのキー列に依存するため、
+    /// 消しながら評価すると後のキーの固定値がずれる。
+    /// 戻り値は「位置(x / y)のキーを実際に固定したか」。
+    @discardableResult
+    private static func freezeAll(_ keys: [String], in clip: inout Clip, at t: Double) -> Bool {
+        var values: [String: Double] = [:]
+        for key in keys where clip.keyframes[key]?.isEmpty == false {
+            values[key] = Animation.value(of: key, in: clip, at: t)
         }
+        for key in keys {
+            guard let frames = clip.keyframes[key] else { continue }
+            clip.keyframes[key] = nil
+            if !frames.isEmpty, let v = values[key] {
+                clip.setStaticValue(Animation.clamp(key, v, in: clip), of: key)
+            }
+        }
+        return values["x"] != nil || values["y"] != nil
     }
 
     // KeyframeEditing と同じ精度にそろえる。

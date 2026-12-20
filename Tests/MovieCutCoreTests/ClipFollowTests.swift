@@ -304,6 +304,69 @@ final class ClipFollowTests: XCTestCase {
         XCTAssertEqual(child.staticValue(of: "x"), 0.45, accuracy: 1e-6)
     }
 
+    // 手書きで経路モードと共存したまま解除すると、固定値は経路評価
+    // (見た目)基準になり、経路モードも一緒に解除される(ラウンド8・推奨案 A)。
+    func testClearFollowReleasesPathModeAndFreezesPathPosition() {
+        var parent = image("parent")
+        parent.keyframes["x"] = [
+            Keyframe(t: 0, v: 0.2),
+            Keyframe(t: 4, v: 0.6)
+        ]
+        var child = image("child")
+        let f = follow(child, parent)
+        XCTAssertTrue(ClipFollowMath.apply(follow: f, source: parent, to: &child))
+
+        // 手書きプロジェクトだけに起きる共存状態を再現する。
+        child.positionPath = "spline"
+        child.keyframes["x"] = [
+            Keyframe(t: 0, v: 0.1),
+            Keyframe(t: 2, v: 0.9),
+            Keyframe(t: 4, v: 0.15)
+        ]
+        child.keyframes["y"] = [
+            Keyframe(t: 0, v: 0.9),
+            Keyframe(t: 2, v: 0.85),
+            Keyframe(t: 4, v: 0.1)
+        ]
+
+        // 解除前の見た目(経路評価)。軸別補間とは一致しない fixture。
+        let look = Animation.position(in: child, at: 1)
+        let axisX = Animation.interpolate(child.keyframes["x"]!, at: 1)!
+        let axisY = Animation.interpolate(child.keyframes["y"]!, at: 1)!
+        XCTAssertGreaterThan(hypot(look.x - axisX, look.y - axisY), 0.01)
+
+        XCTAssertTrue(ClipFollowMath.clearFollow(from: &child, at: 1))
+        XCTAssertNil(child.follow)
+        XCTAssertNil(child.positionPath, "キーを消す解除では経路モードも解除する")
+        XCTAssertNil(child.keyframes["x"])
+        XCTAssertNil(child.keyframes["y"])
+        XCTAssertEqual(child.staticValue(of: "x"), look.x, accuracy: 1e-9)
+        XCTAssertEqual(child.staticValue(of: "y"), look.y, accuracy: 1e-9)
+    }
+
+    // 位置キーが無い状態で解除しても、経路モードは落とさない
+    // (実際に消した位置キーが無い解除で、モードだけ落とさない)。
+    func testClearFollowWithoutPositionKeysKeepsPathMode() {
+        var parent = image("parent")
+        parent.keyframes["scale"] = [
+            Keyframe(t: 0, v: 1),
+            Keyframe(t: 4, v: 2)
+        ]
+        var child = image("child")
+        let f = follow(child, parent, scale: true)
+        XCTAssertTrue(ClipFollowMath.apply(follow: f, source: parent, to: &child))
+
+        // 利用者が焼き込み位置キーを消し、経路モードだけ付けた状態。
+        child.keyframes["x"] = nil
+        child.keyframes["y"] = nil
+        child.positionPath = "spline"
+
+        XCTAssertTrue(ClipFollowMath.clearFollow(from: &child))
+        XCTAssertNil(child.follow)
+        XCTAssertEqual(child.positionPath, "spline")
+        XCTAssertNil(child.keyframes["scale"])
+    }
+
     // 大きさだけ追従を外した場合、回転と位置の追従は残す。
     func testChangingOptions() throws {
         var parent = image("parent")

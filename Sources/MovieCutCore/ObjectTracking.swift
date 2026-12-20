@@ -341,16 +341,30 @@ public enum ObjectTracking {
         return clip != before
     }
 
-    /// 追従を取り消す: 保存した追跡結果と、追従で書いたキーを消す(キーの最終値を静的な値にして見た目を保つ)。
+    /// 追従を取り消す: 保存した追跡結果と、追従で書いたキーを消す(指定時刻の見た目を静的な値にして保つ)。
+    /// 固定値は見た目の評価(Animation.value)基準で、キー列を消す前に
+    /// 全部取り出す(経路モードでは x / y の評価が互いのキー列に依存
+    /// するため)。位置(x / y)のキーを実際に消したときは経路モードも
+    /// 一緒に解除する(clearAll と同じ原則)。位置キーに触らない解除
+    /// では、利用者が付けた経路は残す。
     @discardableResult
     public static func clearFollow(from clip: inout Clip, at t: Double = 0) -> Bool {
         guard clip.tracking != nil else { return false }
-        for key in followKeys(for: clip) {
+        let keys = followKeys(for: clip)
+        var values: [String: Double] = [:]
+        for key in keys {
             if let ks = clip.keyframes[key], !ks.isEmpty {
-                let v = Animation.interpolate(ks, at: t) ?? clip.staticValue(of: key)
+                values[key] = Animation.value(of: key, in: clip, at: t)
+            }
+        }
+        for key in keys {
+            if let ks = clip.keyframes[key], !ks.isEmpty, let v = values[key] {
                 clip.keyframes[key] = nil
                 clip.setStaticValue(Animation.clamp(key, v, in: clip), of: key)
             }
+        }
+        if values["x"] != nil || values["y"] != nil {
+            clip.positionPath = nil
         }
         clip.tracking = nil
         return true

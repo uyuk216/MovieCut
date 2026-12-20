@@ -141,6 +141,56 @@ final class ObjectTrackingTests: XCTestCase {
         XCTAssertFalse(ObjectTracking.clearFollow(from: &c), "追従が無ければ false")
     }
 
+    // 手書きで経路モードと共存したまま解除すると、固定値は経路評価
+    // (見た目)基準になり、経路モードも一緒に解除される(ラウンド8・推奨案 A)。
+    func testClearFollowReleasesPathModeAndFreezesPathPosition() {
+        let rects = collect(FakeTracker(path: { t in (x: 0.5 + 0.1 * t, y: 0.5) }), duration: 1)
+        let track = ObjectTracking.makeTrack(sourceClipId: "src", startRect: startRect, rects: rects)!
+        var c = Clip(); c.type = .text; c.x = 0.3; c.y = 0.4
+        _ = ObjectTracking.apply(track: track, to: &c)
+
+        // 手書きプロジェクトだけに起きる共存状態を再現する。
+        c.positionPath = "spline"
+        c.keyframes["x"] = [
+            Keyframe(t: 0, v: 0.1),
+            Keyframe(t: 0.5, v: 0.9),
+            Keyframe(t: 1, v: 0.15)
+        ]
+        c.keyframes["y"] = [
+            Keyframe(t: 0, v: 0.9),
+            Keyframe(t: 0.5, v: 0.85),
+            Keyframe(t: 1, v: 0.1)
+        ]
+
+        // 解除前の見た目(経路評価)。軸別補間とは一致しない fixture。
+        let look = Animation.position(in: c, at: 0.25)
+        let axisX = Animation.interpolate(c.keyframes["x"]!, at: 0.25)!
+        let axisY = Animation.interpolate(c.keyframes["y"]!, at: 0.25)!
+        XCTAssertGreaterThan(hypot(look.x - axisX, look.y - axisY), 0.01)
+
+        XCTAssertTrue(ObjectTracking.clearFollow(from: &c, at: 0.25))
+        XCTAssertNil(c.tracking)
+        XCTAssertNil(c.positionPath, "キーを消す解除では経路モードも解除する")
+        XCTAssertNil(c.keyframes["x"])
+        XCTAssertNil(c.keyframes["y"])
+        XCTAssertEqual(c.staticValue(of: "x"), look.x, accuracy: 1e-9)
+        XCTAssertEqual(c.staticValue(of: "y"), look.y, accuracy: 1e-9)
+    }
+
+    // 追従キーが全て空の状態で解除しても、経路モードは落とさない
+    // (実際に消した位置キーが無い解除で、モードだけ落とさない)。
+    func testClearFollowWithNoKeysKeepsPathMode() {
+        let rects = collect(FakeTracker(path: { t in (x: 0.5 + 0.1 * t, y: 0.5) }), duration: 1)
+        let track = ObjectTracking.makeTrack(sourceClipId: "src", startRect: startRect, rects: rects)!
+        var c = Clip(); c.type = .text; c.x = 0.3; c.y = 0.4
+        _ = ObjectTracking.apply(track: track, to: &c)
+        c.keyframes = [:]
+        c.positionPath = "spline"
+        XCTAssertTrue(ObjectTracking.clearFollow(from: &c))
+        XCTAssertNil(c.tracking)
+        XCTAssertEqual(c.positionPath, "spline")
+    }
+
     func testSourceClipForVideoFollower() {
         var project = Project()
         var src = Clip(); src.type = .video; src.src = "a.mp4"; src.start = 0; src.duration = 10; src.srcDuration = 10
