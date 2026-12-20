@@ -229,7 +229,7 @@ public enum OtioExporter {
     static let preservedClipKeys: Set<String> = [
         "id", "type", "start", "duration", "offset", "src", "srcDuration", "x", "y", "scale", "opacity", "volume", "blur", "rotation",
         "flipH", "flipV", "crop", "speed", "keepPitch", "rampKeepPitch", "frameBlend", "pan", "color", "locked", "muted", "disabled", "blendMode",
-        "inputColorSpace", "treatAsVoice", "audioCategory", "note", "group", "followsProjectEnd", "tracking", "follow", "positionPath"]
+        "inputColorSpace", "treatAsVoice", "audioCategory", "note", "group", "followsProjectEnd", "tracking", "follow", "positionPath", "physics"]
     /// 保持できず、あれば droppedFeatures に載せる Clip の属性(網羅テスト用)。
     static let reportedClipKeys: Set<String> = [
         "keyframes", "transitionIn", "transitionOut", "effects", "fadeIn", "fadeOut", "speedRamp", "reverse", "freeze", "audioFx",
@@ -302,6 +302,7 @@ public enum OtioExporter {
         if let v = clip.followsProjectEnd { mc["followsProjectEnd"] = v }
         if let v = clip.tracking, let j = OtioJSON.encodeValue(v) { mc["tracking"] = j }
         if let v = clip.follow, let j = OtioJSON.encodeValue(v) { mc["follow"] = j }
+        if let v = clip.physics, let j = OtioJSON.encodeValue(v) { mc["physics"] = j }
         if let v = clip.positionPath { mc["positionPath"] = v }
         if let v = clip.scriptSentenceId { mc["scriptSentenceId"] = v }
         if !features.isEmpty { mc["droppedFeatures"] = features }
@@ -659,6 +660,7 @@ public enum OtioImporter {
             if let v = mc["followsProjectEnd"] as? Bool { clip.followsProjectEnd = v }
             if let v = OtioJSON.decodeValue(ObjectTrack.self, mc["tracking"]) { clip.tracking = v }
             if let v = OtioJSON.decodeValue(ClipFollow.self, mc["follow"]) { clip.follow = v }
+            if let v = OtioJSON.decodeValue(ClipPhysics.self, mc["physics"]) { clip.physics = v }
             if let v = mc["positionPath"] as? String, v == "spline" { clip.positionPath = v }
             if let v = mc["scriptSentenceId"] as? String { clip.scriptSentenceId = v }
             if let v = OtioJSON.number(mc["rotation"]) { clip.rotation = v }

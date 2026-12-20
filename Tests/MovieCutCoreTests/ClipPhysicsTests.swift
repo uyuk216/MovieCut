@@ -286,6 +286,29 @@ final class ClipPhysicsTests: XCTestCase {
         XCTAssertEqual(restored.physics, saved)
     }
 
+    func testOtioRoundTripPreservesPhysics() throws {
+        var clip = Clip()
+        clip.type = .video
+        clip.src = "/m/a.mp4"
+        clip.start = 0
+        clip.duration = 4
+        clip.x = 0.5
+        clip.y = 200.0 / 1080
+        XCTAssertTrue(ClipPhysicsMath.apply(physics: physics(), to: &clip))
+        let saved = try XCTUnwrap(clip.physics)
+        var project = Project()
+        project.fps = 30
+        var track = Track(name: "V")
+        track.clips = [clip]
+        project.tracks = [track]
+
+        let out = OtioExporter.export(project: project)
+        // キーフレームは OTIO では申告対象なので hasLoss は見ない。ここで見るのは physics が保持されること。
+        let decoded = try OtioImporter.parse(data: out.data).project
+        let restored = try XCTUnwrap(decoded.tracks.first?.clips.first)
+        XCTAssertEqual(restored.physics, saved)
+    }
+
     func testSplitRetainsPhysicsOnlyOnLeft() throws {
         var clip = imageClip()
         XCTAssertTrue(ClipPhysicsMath.apply(physics: physics(), to: &clip))
