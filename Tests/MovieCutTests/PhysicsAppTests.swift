@@ -39,6 +39,22 @@ final class PhysicsAppTests: XCTestCase {
         XCTAssertEqual(ids, ["src", "src2"])
     }
 
+    func testCandidatesIncludeShapeAndShapeCanBeTarget() {
+        var p = Project.new()
+        p.width = 400; p.height = 200
+        var shape = clip("sh", .shape, start: 0, dur: 10, x: 0.5, y: 0.85)
+        shape.w = 0.3; shape.h = 0.3
+        shape.figure = Figure(kind: "rect", fill: "#ffffff")
+        p.tracks[0].clips = [
+            clip("target", .text, start: 2, dur: 5, x: 0.5, y: 0.3),
+            shape,
+        ]
+        let m = ProjectModel(project: p)
+        m.notices = OneTimeNotices()
+        XCTAssertEqual(m.physicsObstacleCandidates(for: "target").map(\.id), ["sh"])
+        XCTAssertTrue(m.applyPhysics(toClip: "sh"))
+    }
+
     func testApplySetObstaclesAndReapplyKeepsSnapshot() throws {
         let m = makeModel()
         XCTAssertTrue(m.applyPhysics(toClip: "target"))

@@ -145,4 +145,52 @@ final class PhysicsCaptureTests: XCTestCase {
         let back = try JSONDecoder().decode(ClipPhysics.self, from: data)
         XCTAssertEqual(back.obstacles.first?.sourceClipId, "src-1")
     }
+
+    private func shapeClip(id: String, start: Double, dur: Double, w: Double = 0.3, h: Double = 0.3) -> Clip {
+        var c = Clip()
+        c.id = id; c.type = .shape; c.start = start; c.duration = dur
+        c.w = w; c.h = h
+        c.figure = Figure(kind: "rect", fill: "#ffffff")
+        return c
+    }
+
+    func testObjectSizeForShape() throws {
+        let shape = shapeClip(id: "sh", start: 1, dur: 10)
+        let renderer = Renderer(project: project(clips: [shape]), assets: RenderAssets())
+        let size = try XCTUnwrap(renderer.objectSize(of: shape, at: 2))
+        XCTAssertEqual(Double(size.width), 120, accuracy: 1e-9)   // 0.3 × 400
+        XCTAssertEqual(Double(size.height), 60, accuracy: 1e-9)   // 0.3 × 200
+    }
+
+    func testObjectSizeForShapeEvaluatesKeysAtLocalTime() throws {
+        var shape = shapeClip(id: "sh", start: 1, dur: 10)
+        shape.keyframes = ["w": [Keyframe(t: 0, v: 0.2), Keyframe(t: 4, v: 0.6)]]
+        let renderer = Renderer(project: project(clips: [shape]), assets: RenderAssets())
+        // プロジェクト時刻 3 = ローカル時刻 2 → w の補間値 0.4 → 0.4 × 400
+        let size = try XCTUnwrap(renderer.objectSize(of: shape, at: 3))
+        XCTAssertEqual(Double(size.width), 160, accuracy: 1e-9)
+    }
+
+    func testObjectSizeForShapeZeroIsNil() {
+        let shape = shapeClip(id: "sh", start: 0, dur: 10, w: 0)
+        let renderer = Renderer(project: project(clips: [shape]), assets: RenderAssets())
+        XCTAssertNil(renderer.objectSize(of: shape, at: 1))
+    }
+
+    func testCaptureShapeObstacle() throws {
+        let source = shapeClip(id: "sh", start: 0, dur: 10)
+        let target = textClip(id: "tgt", start: 2, dur: 5)
+        let renderer = Renderer(project: project(clips: [source, target]), assets: RenderAssets())
+        let ob = try XCTUnwrap(PhysicsCapture.obstacle(source: source, target: target, renderer: renderer))
+        XCTAssertEqual(ob.width, 120, accuracy: 1e-9)
+        XCTAssertEqual(ob.height, 60, accuracy: 1e-9)
+    }
+
+    func testMakePhysicsForShapeTarget() throws {
+        let shape = shapeClip(id: "sh", start: 0, dur: 10)
+        let renderer = Renderer(project: project(clips: [shape]), assets: RenderAssets())
+        let p = try XCTUnwrap(PhysicsCapture.makePhysics(for: shape, renderer: renderer))
+        XCTAssertEqual(p.startWidth, 120, accuracy: 1e-9)
+        XCTAssertEqual(p.startHeight, 60, accuracy: 1e-9)
+    }
 }

@@ -9,9 +9,7 @@ extension ProjectModel {
     /// あるもの)。並びはトラック順 → 開始時刻順(タイムラインの見た目に合わせる)。
     func physicsObstacleCandidates(for clipId: String) -> [Clip] {
         guard let target = clip(clipId) else { return [] }
-        // 図形は Renderer.objectSize が nil を返すため、現状では候補に入れない
-        // (設計 §13.3 の想定との差異。objectSize の図形対応は別件)
-        let types: Set<ClipType> = [.video, .image, .text, .tachie, .compound]
+        let types: Set<ClipType> = [.video, .image, .text, .tachie, .compound, .shape]
         let renderer = Renderer(project: project, assets: assets)
         var out: [Clip] = []
         for tr in project.tracks {

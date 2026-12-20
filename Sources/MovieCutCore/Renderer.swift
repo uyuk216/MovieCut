@@ -1006,6 +1006,14 @@ public struct Renderer {
             return CGSize(width: s.width * crop.keptWidth * fit, height: s.height * crop.keptHeight * fit)
         case .tachie:
             return tachieSize(c, at: t)
+        case .shape:
+            // 図形の大きさは描画(drawShape)と同じ評価: ローカル時刻の w/h(キャンバス比)。
+            // 図形に scale・crop は無い(描画も ClipPose の拡大を掛けない)。
+            let r = t - c.start
+            let w = Animation.value(of: "w", in: c, at: r) * W
+            let h = Animation.value(of: "h", in: c, at: r) * H
+            guard w > 0, h > 0 else { return nil }
+            return CGSize(width: w, height: h)
         case .text:
             let box = textBlockSize(c.text ?? "", size: c.fontSize ?? 80, font: c.fontOrDefault, style: c.textStyle, ruby: c.ruby)
             let crop = c.cropOrDefault
