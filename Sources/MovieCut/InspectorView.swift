@@ -1315,6 +1315,12 @@ struct ClipInspector: View {
             num("横位置", .x)
             num("縦位置", .y)
         }
+        // 経路モードの切替（モーションパス第2段・第1歩）。scene は表示・
+        // ドラッグの対象外に揃え、Toggle も出さない（第2段 UI 仕様 5 節 9 項
+        // のゲート推奨を採用）。
+        if c.type != .scene {
+            motionPathToggle(c)
+        }
         }
         InspectorSubsection("inspector.place.transform") {
         HStack(alignment: .top, spacing: 10) {
@@ -1346,6 +1352,28 @@ struct ClipInspector: View {
         if c.type == .video {
             InspectorField(label: L10n.t("入力色空間")) { inputColorSpacePicker(c) }
         }
+        }
+    }
+
+    /// 経路モード（位置を曲線の経路でつなぐ）の切替。表示は
+    /// `clip.positionPath` から導出するので、Undo / Redo や焼き込み系の
+    /// 自動解除にも自動で追随する。キー列は変換しない（可逆切替）。
+    @ViewBuilder private func motionPathToggle(_ c: Clip) -> some View {
+        let unknown = c.positionPath == nil && c.extra["positionPath"] != nil
+        Toggle(L10n.t("位置を曲線の経路でつなぐ"), isOn: Binding(
+            get: { c.positionPath == "spline" },
+            set: { on in _ = model.setPositionPath(clipId: clipId, on: on) }))
+            .disabled(model.isLocked || unknown)
+        if unknown {
+            Text(L10n.t("対応していない経路の値が入っています。そのまま保持されます。"))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        } else if Animation.allKeyTimes(c.keyframes.filter { $0.key == "x" || $0.key == "y" }).count < 2 {
+            Text(L10n.t("位置のキーフレームが 2 つ以上あるときに、キーの間を曲線でつなぎます。"))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
