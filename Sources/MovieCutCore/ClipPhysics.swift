@@ -422,3 +422,48 @@ public enum ClipPhysicsMath {
         (v * 1e6).rounded() / 1e6
     }
 }
+
+// MARK: - 障害物の取り込みと適用情報の組み立て(第2段)
+
+/// 他クリップの評価済み矩形を障害物として取り込む。評価時刻は対象クリップの
+/// start に固定する(物理は対象のローカル t=0 から計算するため、障害物も
+/// その瞬間の姿で固定する)。取り込んだ矩形はスナップショットとして保存され、
+/// 出典クリップの後編集では変わらない(取り直しは明示操作だけ)。
+public enum PhysicsCapture {
+    /// 出典クリップの評価済み矩形を 1 件の障害物にする。出典の表示区間外
+    /// (対象の start が出典の区間に無い)・矩形を持たない種別は nil。
+    public static func obstacle(source: Clip, target: Clip, renderer: Renderer) -> PhysicsObstacle? {
+        let projectTime = target.start
+        let local = projectTime - source.start
+        guard local.isFinite, local >= 0, local <= source.duration else { return nil }
+        guard let size = renderer.objectSize(of: source, at: projectTime),
+              size.width > 0, size.height > 0 else { return nil }
+        let w = Double(renderer.project.width), h = Double(renderer.project.height)
+        guard w > 0, h > 0 else { return nil }
+        let pos = Animation.position(in: source, at: local)
+        guard pos.x.isFinite, pos.y.isFinite else { return nil }
+        return PhysicsObstacle(centerX: pos.x * w, centerY: pos.y * h,
+                               width: Double(size.width), height: Double(size.height),
+                               sourceClipId: source.id)
+    }
+
+    /// 対象クリップ自身の開始時点の姿から、物理の適用情報を組み立てる。
+    /// 重力の既定はキャンバス高さの約 2.78 倍(呼び出し側の責務をここで果たす)。
+    /// 対象の矩形が取れなければ nil。
+    public static func makePhysics(for target: Clip, renderer: Renderer,
+                                   obstacles: [PhysicsObstacle] = []) -> ClipPhysics? {
+        guard let size = renderer.objectSize(of: target, at: target.start),
+              size.width > 0, size.height > 0 else { return nil }
+        let w = Double(renderer.project.width), h = Double(renderer.project.height)
+        guard w > 0, h > 0 else { return nil }
+        let pos = Animation.position(in: target, at: 0)
+        guard pos.x.isFinite, pos.y.isFinite else { return nil }
+        return ClipPhysics(
+            gravityY: 2.78 * h,
+            obstacles: obstacles,
+            startCenterX: pos.x * w, startCenterY: pos.y * h,
+            startWidth: Double(size.width), startHeight: Double(size.height),
+            canvasWidth: w, canvasHeight: h
+        )
+    }
+}
