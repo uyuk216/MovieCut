@@ -456,6 +456,11 @@ public enum ClipEditing {
     /// Ease は現行の作法を踏襲する: 左の新規境目キーは既定(.linear)、右の新規境目キーは
     /// 元区間の Ease(その軸で cut より前にある最後のキーの Ease。軸に無ければもう片軸の
     /// 区間の Ease、それも無ければ .linear)。既存キー/既存境目キーの Ease は変えない。
+    /// そのうえで、cut が制御点区間の内側にあるときは Ease の部分区間化(C6 案 A・
+    /// ラウンド9)を追加で適用する: 区間開始キー(サンプラーが区間の Ease として読む
+    /// キー。x 優先)の Ease を左部分ベジェに、右の境目キー(同じく x 優先)の Ease を
+    /// 右部分ベジェに差し替え、分割前後で区間内の時間の進み方を厳密に一致させる。
+    /// 退化ケース(部分区間化が nil)ではこの追加適用だけを行わない。
     private static func pathBoundarySplit(
         _ parts: (left: [String: [Keyframe]], right: [String: [Keyframe]]),
         clip: Clip, cut: Double
@@ -497,6 +502,38 @@ public enum ClipEditing {
                 var r = right[axis] ?? []
                 r.insert(Keyframe(t: 0, v: value, ease: segEase), at: 0)
                 right[axis] = Animation.normalized(r)
+            }
+        }
+        // Ease の部分区間化(C6 案 A)。cut を内側に含む制御点区間 [t0, t1] が
+        // あるときだけ。区間の Ease はサンプラーと同じ規則(制御点時刻にキーが
+        // ある軸のもの、x を先に見る)で決める。
+        var times: [Double] = []
+        for t in (xs + ys).map({ $0.t }).sorted() {
+            if let last = times.last, abs(last - t) < eps { continue }
+            times.append(t)
+        }
+        // cut が制御点そのものに重なる場合は区間の内側ではないので対象外
+        // (制御点上の分割では Ease を分割しない。ラウンド7の逆検証の前提)。
+        if !times.contains(where: { abs($0 - cut) < eps }),
+           let t0 = times.last(where: { $0 < cut - eps }),
+           let t1 = times.first(where: { $0 > cut + eps }),
+           let segKey = xs.first(where: { abs($0.t - t0) < eps })
+               ?? ys.first(where: { abs($0.t - t0) < eps }),
+           let sub = segKey.ease.subdivided(at: (cut - t0) / (t1 - t0)) {
+            // 左片: 区間開始キーの Ease を左部分ベジェへ(キーは左に残っている)。
+            let supplyAxis = xs.contains(where: { abs($0.t - t0) < eps }) ? "x" : "y"
+            if var l = left[supplyAxis],
+               let i = l.firstIndex(where: { abs($0.t - t0) < eps }) {
+                l[i] = Keyframe(t: l[i].t, v: l[i].v, ease: sub.left)
+                left[supplyAxis] = l
+            }
+            // 右片: 境目キー(t = 0)の Ease を右部分ベジェへ。サンプラーが読むのは
+            // x の境目キーがあればそれ、無ければ y の境目キー。
+            let rightAxis = (right["x"] ?? []).contains(where: { abs($0.t) < eps }) ? "x" : "y"
+            if var r = right[rightAxis],
+               let i = r.firstIndex(where: { abs($0.t) < eps }) {
+                r[i] = Keyframe(t: r[i].t, v: r[i].v, ease: sub.right)
+                right[rightAxis] = r
             }
         }
         return (left, right)

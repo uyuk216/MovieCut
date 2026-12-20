@@ -10,7 +10,9 @@ import XCTest
 /// 通常の合格テストになった。回帰境界表もラウンド7の実測で全面更新した
 /// (cutBound は全ケース最小値 0.05)。
 /// 残差: 区間内の形の変化(maxPx)は接線が隣の制御点に依存する Catmull-Rom の
-/// 数学的性質として残る(最大は F6b S5 の 381.6px)。境目では飛ばない。
+/// 数学的性質として残る。ラウンド9で Ease の部分区間化(案 A)が入り、Ease
+/// 再スタート分は消えたため、最大は F5 S1 の 75.2px(線形 Ease の接線依存)
+/// まで下がった。境目では飛ばない。
 ///
 /// 測り方の要点: フィクスチャは長さ10秒・経路モード("spline")の
 /// クリップ(F1: 2点直線 / F2: 3点 / F3: 4点・非等間隔 /
@@ -160,7 +162,7 @@ final class MotionPathSplitPositionTests: XCTestCase {
         return out
     }
 
-    /// 回帰境界(2026-12-20 ラウンド7 の実測 × 1.5、最小 0.01 / 0.05)。
+    /// 回帰境界(2026-12-20 ラウンド9 の実測 × 1.5、最小 0.01 / 0.05)。
     /// cutBound は全ケース 0.05(実測は全ケース 0.0000)。maxBound は区間内の
     /// 形の変化の残差(接線依存)を含む値で、「許容」の宣言ではない。
     /// 構造的に 0 になるべきもの(S1 の境目値・左右の不連続・F1)は別途 0.002px で厳しく見る。
@@ -187,16 +189,16 @@ final class MotionPathSplitPositionTests: XCTestCase {
         "F5|S2|2.0000": (maxBound: 59.11, cutBound: 0.05),
         "F5|S2|8.0000": (maxBound: 37.98, cutBound: 0.05),
         "F6a|S1|5.0000": (maxBound: 100.83, cutBound: 0.05),
-        "F6a|S2|2.5000": (maxBound: 192.38, cutBound: 0.05),
-        "F6a|S2|7.5000": (maxBound: 192.38, cutBound: 0.05),
-        "F6a|S5|2.5000": (maxBound: 192.38, cutBound: 0.05),
+        "F6a|S2|2.5000": (maxBound: 46.16, cutBound: 0.05),
+        "F6a|S2|7.5000": (maxBound: 46.16, cutBound: 0.05),
+        "F6a|S5|2.5000": (maxBound: 46.16, cutBound: 0.05),
         "F6b|S1|3.0000": (maxBound: 16.91, cutBound: 0.05),
         "F6b|S1|7.0000": (maxBound: 11.09, cutBound: 0.05),
-        "F6b|S2|1.5000": (maxBound: 285.29, cutBound: 0.05),
-        "F6b|S2|8.5000": (maxBound: 361.19, cutBound: 0.05),
-        "F6b|S3|0.7500": (maxBound: 321.13, cutBound: 0.05),
-        "F6b|S3|2.2500": (maxBound: 322.94, cutBound: 0.05),
-        "F6b|S5|5.0000": (maxBound: 572.40, cutBound: 0.05),
+        "F6b|S2|1.5000": (maxBound: 11.25, cutBound: 0.05),
+        "F6b|S2|8.5000": (maxBound: 2.59, cutBound: 0.05),
+        "F6b|S3|0.7500": (maxBound: 5.59, cutBound: 0.05),
+        "F6b|S3|2.2500": (maxBound: 74.95, cutBound: 0.05),
+        "F6b|S5|5.0000": (maxBound: 90.38, cutBound: 0.05),
         "F6c|S1|5.0000": (maxBound: 0.01, cutBound: 0.05),
         "F6c|S2|2.5000": (maxBound: 0.01, cutBound: 0.05),
         "F6c|S2|7.5000": (maxBound: 0.01, cutBound: 0.05),
@@ -420,6 +422,116 @@ final class MotionPathSplitPositionTests: XCTestCase {
                 continue
             }
             XCTAssertNil(ClipMerge.merged(l, r), "\(name) cut=\(cut): 非線形区間途中の結合 nil は既存挙動(252e279 でも同一)")
+        }
+    }
+
+    /// 案 A の単位性質 (ラウンド9): 部分 Ease は元の Ease の部分区間と厳密に
+    /// 一致する。左片は E(w·u)/E(u)、右片は (E(u + w·(1−u)) − E(u)) / (1 − E(u))。
+    /// 数値誤差はベジェ評価の求解精度 (1e-9 級) の範囲に収まるはず。
+    func testEaseSubdivisionIdentities() {
+        let eases: [Ease] = [
+            .easeIn, .easeOut, .easeInOut,
+            .bezier(0.7, 0, 0.2, 1), .bezier(0.1, 0.9, 0.3, 1),
+            .bezier(0.3, 0.3, 0.7, 0.7),
+            .bezier(0.25, 0.1, 0.25, 1),
+        ]
+        for e in eases {
+            for u in [0.1, 0.25, 0.5, 0.75, 0.9] {
+                guard let sub = e.subdivided(at: u) else {
+                    XCTFail("\(e.token) u=\(u): 部分区間化が nil")
+                    continue
+                }
+                let eu = e.apply(u)
+                for w in [0.0, 0.2, 0.37, 0.5, 0.83, 1.0] {
+                    XCTAssertEqual(sub.left.apply(w), e.apply(w * u) / eu,
+                                   accuracy: 1e-6, "\(e.token) u=\(u) w=\(w): 左片が部分区間と一致しない")
+                    XCTAssertEqual(sub.right.apply(w), (e.apply(u + w * (1 - u)) - eu) / (1 - eu),
+                                   accuracy: 1e-6, "\(e.token) u=\(u) w=\(w): 右片が部分区間と一致しない")
+                }
+                // 端点は厳密 (apply は端で 0 / 1 を返す)
+                XCTAssertEqual(sub.left.apply(0), 0)
+                XCTAssertEqual(sub.left.apply(1), 1)
+                XCTAssertEqual(sub.right.apply(0), 0)
+                XCTAssertEqual(sub.right.apply(1), 1)
+                // トークン往復でも値は変わらない (最短往復表記)
+                if let lt = Ease(token: sub.left.token), let rt = Ease(token: sub.right.token) {
+                    for w in [0.13, 0.5, 0.91] {
+                        XCTAssertEqual(lt.apply(w), sub.left.apply(w), accuracy: 1e-9,
+                                       "\(e.token) u=\(u): 左片の往復で値が変わる")
+                        XCTAssertEqual(rt.apply(w), sub.right.apply(w), accuracy: 1e-9,
+                                       "\(e.token) u=\(u): 右片の往復で値が変わる")
+                    }
+                } else {
+                    XCTFail("\(e.token) u=\(u): 部分 Ease のトークンが読み戻せない")
+                }
+            }
+        }
+        // x の進みが極端に偏るベジェは、引き直し後の x 制御点が [0,1] を
+        // はみ出し、トークンで表し切れないので部分区間化しない (nil)。
+        XCTAssertNil(Ease.bezier(0.9, 0.1, 0.1, 0.9).subdivided(at: 0.75))
+        XCTAssertNil(Ease.bezier(0.9, 0.1, 0.1, 0.9).subdivided(at: 0.25))
+        // linear / hold はそのまま
+        XCTAssertEqual(Ease.linear.subdivided(at: 0.3)?.left, .linear)
+        XCTAssertEqual(Ease.linear.subdivided(at: 0.3)?.right, .linear)
+        XCTAssertEqual(Ease.hold.subdivided(at: 0.3)?.left, .hold)
+        XCTAssertEqual(Ease.hold.subdivided(at: 0.3)?.right, .hold)
+    }
+
+    /// 案 A の軸別厳密性 (ラウンド9): 部分区間化した Ease は、軸別補間の
+    /// 世界でも部分区間そのものである。キー列だけの層 (Animation.split) の
+    /// 出力に部分 Ease を当てると (左 = 区間開始キーの Ease を左部分へ、
+    /// 右 = 境目キーの Ease を右部分へ)、軸別補間は分割前と厳密に一致する。
+    /// なお経路モードの分割 (ClipEditing.split) では境目キーの「値」が経路
+    /// 評価値になる (ラウンド7) ため、この性質はキー列の層で固定する。
+    func testAxisInterpolationExactAfterPathSplit() {
+        // 片軸のみ・非線形ベジエ混在 (区間 [3,7] の Ease が供給側になる配置)
+        let single: [Keyframe] = [
+            Keyframe(t: 0, v: 0.1, ease: .bezier(0.42, 0, 0.58, 1)),
+            Keyframe(t: 3, v: 0.7, ease: .bezier(0.7, 0, 0.2, 1)),
+            Keyframe(t: 7, v: 0.3, ease: .bezier(0.1, 0.9, 0.3, 1)),
+            Keyframe(t: 10, v: 0.9, ease: .linear),
+        ]
+        // easeInOut の区間 (F6a の x)
+        let inOut: [Keyframe] = [
+            Keyframe(t: 0, v: 0.2, ease: .easeInOut),
+            Keyframe(t: 5, v: 0.5, ease: .easeInOut),
+            Keyframe(t: 10, v: 0.8, ease: .easeInOut),
+        ]
+        for (name, list, cut) in [("single", single, 1.5), ("single", single, 5.0),
+                                  ("inOut", inOut, 2.5), ("inOut", inOut, 7.5)] {
+            let parts = Animation.split(["x": list], at: cut)
+            guard var lk = parts.left["x"], var rk = parts.right["x"] else {
+                XCTFail("\(name) cut=\(cut): キー列の分割に失敗")
+                continue
+            }
+            // 区間開始キー (cut より前にある最後のキー) の Ease を部分区間化し、
+            // 左の同キーと右の境目キー (t=0) へ当てる。
+            let segIdx = list.lastIndex(where: { $0.t < cut - 1e-9 })!
+            let segStart = list[segIdx]
+            let segEnd = list[segIdx + 1]
+            let u = (cut - segStart.t) / (segEnd.t - segStart.t)
+            guard let sub = segStart.ease.subdivided(at: u) else {
+                XCTFail("\(name) cut=\(cut): 部分区間化が nil")
+                continue
+            }
+            let li = lk.lastIndex(where: { abs($0.t - segStart.t) < 1e-9 })!
+            lk[li] = Keyframe(t: lk[li].t, v: lk[li].v, ease: sub.left)
+            let ri = rk.firstIndex(where: { abs($0.t) < 1e-9 })!
+            rk[ri] = Keyframe(t: rk[ri].t, v: rk[ri].v, ease: sub.right)
+            var worst = 0.0
+            var t = 0.0
+            while t <= 10.0 {
+                let before = Animation.interpolate(list, at: t) ?? .nan
+                let after = t <= cut
+                    ? (Animation.interpolate(lk, at: t) ?? .nan)
+                    : (Animation.interpolate(rk, at: t - cut) ?? .nan)
+                if before.isFinite, after.isFinite {
+                    worst = max(worst, abs(before - after) * 1920)
+                }
+                t += 0.013
+            }
+            XCTAssertLessThanOrEqual(worst, 0.01,
+                                     "\(name) cut=\(cut): 軸別補間が分割前後で一致しない (worst=\(worst)px)")
         }
     }
 

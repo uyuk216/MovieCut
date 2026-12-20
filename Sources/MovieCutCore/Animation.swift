@@ -69,6 +69,59 @@ public enum Ease: Equatable, Hashable, Sendable, Codable {
         }
     }
 
+    /// cubic-bezier としての制御点 (c1x, c1y, c2x, c2y)。linear は恒等ベジェ
+    /// (1/3, 1/3, 2/3, 2/3) として表す。hold はベジェでは表さないので nil。
+    public var bezierControlPoints: (Double, Double, Double, Double)? {
+        switch self {
+        case .linear: return (1.0 / 3, 1.0 / 3, 2.0 / 3, 2.0 / 3)
+        case .easeIn: return (0.42, 0, 1, 1)
+        case .easeOut: return (0, 0, 0.58, 1)
+        case .easeInOut: return (0.42, 0, 0.58, 1)
+        case .hold: return nil
+        case .bezier(let a, let b, let c, let d): return (a, b, c, d)
+        }
+    }
+
+    /// 区間の進み具合 `u` (0<u<1) の位置で分割した、左片・右片の部分 Ease。
+    ///
+    /// 元のベジェを「x = u になる媒介変数位置」で de Casteljau 分割し、左右の
+    /// 部分曲線を [0,1] に引き直すと再び cubic-bezier になり、左片は
+    /// `E(w·u)/E(u)`、右片は `(E(u + w·(1−u)) − E(u)) / (1 − E(u))` と厳密に
+    /// 一致する (C6 案 A・ラウンド9)。引き直し後の x 制御点が既存の `bezier:`
+    /// トークンの範囲 (0〜1) に収まる限り、ファイル形式の変更は要らない。
+    /// linear / hold はそのまま返す。`E(u)` が 0 や 1 に張り付く退化ケース
+    /// (引き直しの分母が 0) では nil を返し、呼び出し側は現行作法に留める。
+    public func subdivided(at u: Double) -> (left: Ease, right: Ease)? {
+        if self == .linear { return (.linear, .linear) }
+        if self == .hold { return (.hold, .hold) }
+        guard let (x1, y1, x2, y2) = bezierControlPoints, u > 0, u < 1 else { return nil }
+        let s = Ease.cubicBezierParameter(x1, x2, u)
+        func lerp(_ a: Double, _ b: Double) -> Double { a + (b - a) * s }
+        // de Casteljau: P0=(0,0), P1=(x1,y1), P2=(x2,y2), P3=(1,1)
+        let q0x = lerp(0, x1), q0y = lerp(0, y1)
+        let q1x = lerp(x1, x2), q1y = lerp(y1, y2)
+        let q2x = lerp(x2, 1), q2y = lerp(y2, 1)
+        let r0x = lerp(q0x, q1x), r0y = lerp(q0y, q1y)
+        let r1x = lerp(q1x, q2x), r1y = lerp(q1y, q2y)
+        let sx = lerp(r0x, r1x), sy = lerp(r0y, r1y)  // = (u, E(u))
+        guard sx > 0, sx < 1, sy > 0, sy < 1 else { return nil }
+        let lx1 = q0x / sx, lx2 = r0x / sx
+        let rx1 = (r1x - sx) / (1 - sx), rx2 = (q2x - sx) / (1 - sx)
+        // 引き直し後の x 制御点が [0,1] をはみ出すベジェ (x の進みが極端に
+        // 偏る曲線) は、ファイルの `bezier:` トークンで表し切れない (読み込みで
+        // 0〜1 に丸められ、保存・再読込で形が変わる)。そういう区間は部分区間化
+        // せず、現行作法のままにする (例: bezier(0.9, 0.1, 0.1, 0.9))。
+        // y 制御点は元々範囲外があり得る (行き過ぎる Ease) ので制限しない。
+        let tol = 1e-12
+        guard lx1 >= -tol, lx1 <= 1 + tol, lx2 >= -tol, lx2 <= 1 + tol,
+              rx1 >= -tol, rx1 <= 1 + tol, rx2 >= -tol, rx2 <= 1 + tol else { return nil }
+        func cx(_ v: Double) -> Double { min(max(v, 0), 1) }
+        let left = Ease.bezier(cx(lx1), q0y / sy, cx(lx2), r0y / sy)
+        let right = Ease.bezier(cx(rx1), (r1y - sy) / (1 - sy),
+                                cx(rx2), (q2y - sy) / (1 - sy))
+        return (left, right)
+    }
+
     /// 進み具合の積分 ∫₀ᵘ apply(w) dw(速度ランプの積分に使う)。linear は u²/2、hold は 0(区間の終わりまで 0 のまま)。
     /// ベジェは `cubicBezierIntegral` で解析的に積分する。
     public func integral(_ u: Double) -> Double {
