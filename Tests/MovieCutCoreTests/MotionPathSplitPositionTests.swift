@@ -470,6 +470,23 @@ final class MotionPathSplitPositionTests: XCTestCase {
         // はみ出し、トークンで表し切れないので部分区間化しない (nil)。
         XCTAssertNil(Ease.bezier(0.9, 0.1, 0.1, 0.9).subdivided(at: 0.75))
         XCTAssertNil(Ease.bezier(0.9, 0.1, 0.1, 0.9).subdivided(at: 0.25))
+        // 行き過ぎる Ease (y 制御点が [0,1] の外) でも、部分 Ease の
+        // トークン往復で値は変わらない (パーサは y をクランプしない)。
+        let over = Ease.bezier(0.5, 2.2, 0.5, -0.4)
+        for u in [0.3, 0.5, 0.7] {
+            if let sub = over.subdivided(at: u) {
+                for part in [sub.left, sub.right] {
+                    guard let back = Ease(token: part.token) else {
+                        XCTFail("overshoot u=\(u): トークンが読み戻せない")
+                        continue
+                    }
+                    for w in [0.13, 0.5, 0.91] {
+                        XCTAssertEqual(back.apply(w), part.apply(w), accuracy: 1e-9,
+                                       "overshoot u=\(u): y 制御点が往復で変わる")
+                    }
+                }
+            }
+        }
         // linear / hold はそのまま
         XCTAssertEqual(Ease.linear.subdivided(at: 0.3)?.left, .linear)
         XCTAssertEqual(Ease.linear.subdivided(at: 0.3)?.right, .linear)
@@ -532,6 +549,93 @@ final class MotionPathSplitPositionTests: XCTestCase {
             }
             XCTAssertLessThanOrEqual(worst, 0.01,
                                      "\(name) cut=\(cut): 軸別補間が分割前後で一致しない (worst=\(worst)px)")
+        }
+    }
+
+    /// ゲート条件 C-1 (ラウンド9): pathBoundarySplit 本体の供給軸分岐。
+    /// y が区間開始キーを供給する場合と、右の境目キーが y 側になる場合に、
+    /// 部分 Ease が正しいキーへ入ることを本体経由で固定する。
+    func testPathSplitSubdivisionSupplierY() {
+        // A: 区間 [0,3] の開始キーは y だけが持つ (x の最初のキーは 3)。
+        // 左は y の開始キーが左部分、右は x の境目キーが右部分を持つ。
+        let a = fixture(
+            xKeys: [(3, 0.7, .linear), (10, 0.9, .linear)],
+            yKeys: [(0, 0.2, .easeInOut), (3, 0.6, .easeInOut), (10, 0.4, .linear)])
+        guard let sub = Ease.easeInOut.subdivided(at: 0.5) else {
+            XCTFail("easeInOut の部分区間化が nil")
+            return
+        }
+        guard let (la, ra) = ClipEditing.split(a, at: 1.5) else {
+            XCTFail("A: 分割できなかった")
+            return
+        }
+        XCTAssertEqual(la.keyframes["y"]?.first(where: { abs($0.t) < 1e-9 })?.ease, sub.left,
+                       "A: 左の y 開始キーが左部分 Ease になっていない")
+        XCTAssertEqual(ra.keyframes["x"]?.first(where: { abs($0.t) < 1e-9 })?.ease, sub.right,
+                       "A: 右の x 境目キーが右部分 Ease になっていない")
+        XCTAssertLessThanOrEqual(
+            distPx(Animation.position(in: a, at: 1.5), Animation.position(in: la, at: 1.5)),
+            0.002, "A: 境目で飛んでいる")
+
+        // B: y のみキー (x のキー列なし)。右の境目キーも y 側になる。
+        var b = Clip()
+        b.id = "fx"; b.type = .image; b.start = 0; b.duration = 10
+        b.x = 0.5; b.y = 0.5; b.positionPath = "spline"
+        b.keyframes = ["y": [
+            Keyframe(t: 0, v: 0.2, ease: .easeInOut),
+            Keyframe(t: 5, v: 0.6, ease: .easeInOut),
+            Keyframe(t: 10, v: 0.3, ease: .linear),
+        ]]
+        guard let (lb, rb) = ClipEditing.split(b, at: 2.5) else {
+            XCTFail("B: 分割できなかった")
+            return
+        }
+        XCTAssertEqual(lb.keyframes["y"]?.first(where: { abs($0.t) < 1e-9 })?.ease, sub.left,
+                       "B: 左の y 開始キーが左部分 Ease になっていない")
+        XCTAssertEqual(rb.keyframes["y"]?.first(where: { abs($0.t) < 1e-9 })?.ease, sub.right,
+                       "B: 右の y 境目キーが右部分 Ease になっていない")
+        XCTAssertNil(rb.keyframes["x"], "B: 右に x のキー列は生えないはず")
+    }
+
+    /// ゲート条件 C-2 (ラウンド9): 部分区間化しない例外区間では、分割結果の
+    /// 全 Ease トークンが読み戻しで不変であり、クリップ全体を保存→再読込
+    /// (JSON 往復) しても分割結果が変わらないことを固定する。
+    func testPathSplitSubdivisionFallbackRoundTrip() {
+        let clip = fixture(
+            xKeys: [(0, 0.1, .bezier(0.9, 0.1, 0.1, 0.9)), (3, 0.7, .bezier(0.7, 0, 0.2, 1)),
+                    (7, 0.3, .bezier(0.1, 0.9, 0.3, 1)), (10, 0.9, .linear)],
+            yKeys: [(0, 0.9, .bezier(0.2, 0.6, 0.4, 1)), (3, 0.4, .bezier(0.9, 0.1, 0.1, 0.9)),
+                    (7, 0.8, .bezier(0.3, 0.3, 0.7, 0.7)), (10, 0.2, .linear)])
+        guard let (l, r) = ClipEditing.split(clip, at: 2.25) else {
+            XCTFail("分割できなかった")
+            return
+        }
+        // 例外区間 [0,3] の開始キーの Ease は元のまま (部分区間化しない)。
+        XCTAssertEqual(l.keyframes["x"]?.first(where: { abs($0.t) < 1e-9 })?.ease,
+                       .bezier(0.9, 0.1, 0.1, 0.9),
+                       "例外区間の開始キー Ease が変わっている")
+        // 右の境目キーは現行作法どおり元区間の Ease。
+        XCTAssertEqual(r.keyframes["x"]?.first(where: { abs($0.t) < 1e-9 })?.ease,
+                       .bezier(0.9, 0.1, 0.1, 0.9),
+                       "例外区間の右境目キー Ease が現行作法と違う")
+        // 全キーの Ease トークンが読み戻しで不変。
+        for piece in [l, r] {
+            for (_, list) in piece.keyframes {
+                for k in list {
+                    XCTAssertEqual(Ease(token: k.ease.token), k.ease,
+                                   "トークン往復で Ease が変わる: \(k.ease.token)")
+                }
+            }
+        }
+        // クリップ全体の JSON 往復でキー列が変わらない。
+        let enc = JSONEncoder(), dec = JSONDecoder()
+        for piece in [l, r] {
+            guard let data = try? enc.encode(piece),
+                  let back = try? dec.decode(Clip.self, from: data) else {
+                XCTFail("JSON 往復に失敗")
+                continue
+            }
+            XCTAssertEqual(back.keyframes, piece.keyframes, "JSON 往復でキー列が変わる")
         }
     }
 
