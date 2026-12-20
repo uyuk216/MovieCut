@@ -659,8 +659,12 @@ public enum OtioImporter {
             if let v = mc["group"] as? String { clip.group = v }
             if let v = mc["followsProjectEnd"] as? Bool { clip.followsProjectEnd = v }
             if let v = OtioJSON.decodeValue(ObjectTrack.self, mc["tracking"]) { clip.tracking = v }
-            if let v = OtioJSON.decodeValue(ClipFollow.self, mc["follow"]) { clip.follow = v }
-            if let v = OtioJSON.decodeValue(ClipPhysics.self, mc["physics"]) { clip.physics = v }
+            if let v = OtioJSON.decodeValue(ClipFollow.self, mc["follow"]) { clip.follow = v.hasValid ? v : nil }
+            if let v = OtioJSON.decodeValue(ClipPhysics.self, mc["physics"]) {
+                // プロジェクト読み込みと同じ作法: まず範囲に収め、それでも無効なら採用しない。
+                let n = v.normalized
+                clip.physics = n.hasValid ? n : nil
+            }
             if let v = mc["positionPath"] as? String, v == "spline" { clip.positionPath = v }
             if let v = mc["scriptSentenceId"] as? String { clip.scriptSentenceId = v }
             if let v = OtioJSON.number(mc["rotation"]) { clip.rotation = v }

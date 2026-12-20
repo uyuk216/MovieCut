@@ -331,4 +331,93 @@ final class OtioInterchangeTests: XCTestCase {
         XCTAssertTrue(out.report.notes.contains { $0.contains("範囲外") })
         XCTAssertFalse(out.report.notes.contains { $0.contains("画面サイズがない") })
     }
+
+    // MARK: follow / physics の読み戻し検証そろえ（プロジェクト読み込みと同じ作法）
+
+    /// OTIO JSON 内の metadata.moviecut を再帰的に探し、指定キーを持つ最初のものを書き換える。
+    private func mutateMoviecutMetadata(_ value: Any, _ key: String, _ mutate: (inout [String: Any]) -> Void) -> Any {
+        if var dict = value as? [String: Any] {
+            if var metadata = dict["metadata"] as? [String: Any],
+               var mc = metadata["moviecut"] as? [String: Any], mc[key] != nil {
+                mutate(&mc)
+                metadata["moviecut"] = mc
+                dict["metadata"] = metadata
+                return dict
+            }
+            for (k, v) in dict { dict[k] = mutateMoviecutMetadata(v, key, mutate) }
+            return dict
+        }
+        if let array = value as? [Any] {
+            return array.map { mutateMoviecutMetadata($0, key, mutate) }
+        }
+        return value
+    }
+
+    private func reimportAfterMutating(_ data: Data, _ key: String, _ mutate: (inout [String: Any]) -> Void) throws -> Project {
+        let root = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let mutated = mutateMoviecutMetadata(root, key, mutate)
+        let out = try JSONSerialization.data(withJSONObject: mutated)
+        return try OtioImporter.parse(data: out).project
+    }
+
+    private func physicsProject() -> Project {
+        var p = Project(); p.fps = 30
+        var c = clip(.video, src: "/m/a.mp4", start: 0, duration: 4)
+        c.x = 0.5; c.y = 200.0 / 1080
+        let physics = ClipPhysics(
+            gravityX: 0, gravityY: 3000, restitution: 0.6, friction: 0.25,
+            boundsFloor: true, boundsLeft: true, boundsRight: true, boundsCeiling: false,
+            obstacles: [], startCenterX: 960, startCenterY: 200,
+            startWidth: 100, startHeight: 100, canvasWidth: 1920, canvasHeight: 1080,
+            sampleInterval: 1.0 / 30)
+        XCTAssertTrue(ClipPhysicsMath.apply(physics: physics, to: &c))
+        var t = Track(name: "V"); t.clips = [c]; p.tracks = [t]
+        return p
+    }
+
+    func testOtioImportNormalizesPhysicsOnReadBack() throws {
+        let out = OtioExporter.export(project: physicsProject())
+        let back = try reimportAfterMutating(out.data, "physics") { mc in
+            var physics = mc["physics"] as? [String: Any] ?? [:]
+            physics["restitution"] = 2.0
+            physics["gravityY"] = 99999.0
+            physics["obstacles"] = [["centerX": 100.0, "centerY": 100.0, "width": -5.0, "height": 40.0]]
+            mc["physics"] = physics
+        }
+        let restored = try XCTUnwrap(back.tracks.first?.clips.first)
+        let physics = try XCTUnwrap(restored.physics)
+        XCTAssertEqual(physics.restitution, 1)
+        XCTAssertEqual(physics.gravityY, 20000)
+        XCTAssertTrue(physics.obstacles.isEmpty)
+    }
+
+    func testOtioImportDropsInvalidPhysicsOnReadBack() throws {
+        let out = OtioExporter.export(project: physicsProject())
+        let back = try reimportAfterMutating(out.data, "physics") { mc in
+            var physics = mc["physics"] as? [String: Any] ?? [:]
+            physics["canvasWidth"] = 0.0
+            mc["physics"] = physics
+        }
+        let restored = try XCTUnwrap(back.tracks.first?.clips.first)
+        XCTAssertNil(restored.physics)
+    }
+
+    func testOtioImportDropsInvalidFollowOnReadBack() throws {
+        var p = Project(); p.fps = 30
+        var c = clip(.video, src: "/m/a.mp4", start: 0, duration: 2)
+        c.follow = ClipFollow(sourceClipId: "source", baseX: 0.1, baseY: 0.2, baseScale: 1, baseRotation: 0,
+                              sourceBaseX: 0.3, sourceBaseY: 0.4, sourceBaseScale: 1, sourceBaseRotation: 0)
+        var t = Track(name: "V"); t.clips = [c]; p.tracks = [t]
+        let out = OtioExporter.export(project: p)
+        // 正常な往復では保持される。
+        let kept = try OtioImporter.parse(data: out.data).project.tracks[0].clips[0]
+        XCTAssertEqual(kept.follow, c.follow)
+        // 追従先 ID が空の follow は読み戻しで採用しない（プロジェクト読み込みと同じ）。
+        let back = try reimportAfterMutating(out.data, "follow") { mc in
+            var follow = mc["follow"] as? [String: Any] ?? [:]
+            follow["sourceClipId"] = ""
+            mc["follow"] = follow
+        }
+        XCTAssertNil(back.tracks.first?.clips.first?.follow)
+    }
 }
