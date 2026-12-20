@@ -154,6 +154,127 @@ final class CameraTrack3DTests: XCTestCase {
     }
 }
 
+/// フェーズ2-A: 回転の球面補間(slerp)。規則と定数(0.9995 の分岐)は
+/// 設計 round19 §3 のとおりで、Windows と同じ入力で同じ出力になることを
+/// ゴールデン値でも固定する。
+final class CameraSlerpTests: XCTestCase {
+
+    private func assertMat3Equal(_ a: Mat3, _ b: Mat3, accuracy: Double = 1e-9, file: StaticString = #filePath, line: UInt = #line) {
+        for i in 0..<9 {
+            XCTAssertEqual(a.elements[i], b.elements[i], accuracy: accuracy, "elements[\(i)]", file: file, line: line)
+        }
+    }
+
+    func testQuatRoundTripsRotationMatrices() {
+        let cases: [Mat3] = [
+            .identity,
+            Mat3.rotationX(0.3) * Mat3.rotationY(0.5),
+            Mat3.rotationZ(-1.2),
+            Mat3.rotationX(.pi),
+            Mat3.rotationY(0.9) * Mat3.rotationZ(0.4) * Mat3.rotationX(-0.7),
+            // 180°級: 対角要素が全部負に寄るケースでも往復できる
+            Mat3.rotationX(2.8) * Mat3.rotationY(-2.9),
+        ]
+        for m in cases {
+            assertMat3Equal(Quat(m).matrix, m)
+        }
+    }
+
+    func testSlerpEndpointsMatchInputs() {
+        let a = Mat3.rotationX(0.3) * Mat3.rotationY(0.5)
+        let b = Mat3.rotationZ(-0.8) * Mat3.rotationX(0.2)
+        assertMat3Equal(Quat.slerp(Quat(a), Quat(b), 0).matrix, a)
+        assertMat3Equal(Quat.slerp(Quat(a), Quat(b), 1).matrix, b)
+    }
+
+    func testSlerpMidpointOf90DegreesIs45() {
+        let mid = Quat.slerp(Quat(.identity), Quat(Mat3.rotationY(.pi / 2)), 0.5).matrix
+        assertMat3Equal(mid, Mat3.rotationY(.pi / 4))
+    }
+
+    func testSlerpTakesShortestPath() {
+        // +170° と -170° の中点は 180°(遠回りの 0° ではない)
+        let a = Mat3.rotationZ(170 * .pi / 180)
+        let b = Mat3.rotationZ(-170 * .pi / 180)
+        let mid = Quat.slerp(Quat(a), Quat(b), 0.5).matrix
+        assertMat3Equal(mid, Mat3.rotationZ(.pi))
+    }
+
+    func testSlerpNearlyParallelUsesNlerpBranch() {
+        // 角が小さい組は nlerp 分岐(dot > 0.9995)。中点はほぼ真ん中の回転になる
+        let a = Mat3.rotationX(0.001)
+        let b = Mat3.rotationX(0.002)
+        let mid = Quat.slerp(Quat(a), Quat(b), 0.5).matrix
+        assertMat3Equal(mid, Mat3.rotationX(0.0015), accuracy: 1e-9)
+    }
+
+    func testSlerpResultStaysOrthonormalAndDeterministic() {
+        let a = Quat(Mat3.rotationX(0.3) * Mat3.rotationY(0.5))
+        let b = Quat(Mat3.rotationZ(-0.8) * Mat3.rotationX(0.2))
+        let r1 = Quat.slerp(a, b, 0.35).matrix
+        let r2 = Quat.slerp(a, b, 0.35).matrix
+        XCTAssertEqual(r1.elements, r2.elements, "同じ入力では決定的に同じ出力")
+        let p = r1 * r1.transposed
+        for r in 0..<3 {
+            for c in 0..<3 {
+                XCTAssertEqual(p[r, c], r == c ? 1 : 0, accuracy: 1e-9, "R・R^T は単位行列")
+            }
+        }
+        XCTAssertEqual(r1.determinant, 1, accuracy: 1e-9)
+    }
+
+    func testPoseInterpolatesRotationBySlerp() {
+        var track = CameraTrack3D()
+        track.poses = [CameraPoseSample(time: 0, pose: CameraPose(rotation: .identity, center: Vec3(x: 0, y: 0, z: 0))),
+                       CameraPoseSample(time: 2, pose: CameraPose(rotation: Mat3.rotationY(.pi / 2), center: Vec3(x: 2, y: 0, z: 0)))]
+        track.points = [CameraTrackPoint(id: "0", position: Vec3(x: 0.2, y: 0.1, z: 5))]
+        let mid = track.pose(at: 1)
+        XCTAssertNotNil(mid)
+        assertMat3Equal(mid!.rotation, Mat3.rotationY(.pi / 4))
+        XCTAssertEqual(mid!.center, Vec3(x: 1, y: 0, z: 0), "並進は従来どおり線形補間")
+        // 端点はサンプルの回転と一致する
+        assertMat3Equal(track.pose(at: 0)!.rotation, .identity)
+        assertMat3Equal(track.pose(at: 2)!.rotation, Mat3.rotationY(.pi / 2))
+    }
+
+    func testQuatOfDegenerateMatricesIsIdentity() {
+        // ゼロ行列・非有限な行列は回転として解釈せず、単位クォータニオンにする
+        XCTAssertEqual(Quat(Mat3(elements: [0, 0, 0, 0, 0, 0, 0, 0, 0])), .identity)
+        XCTAssertEqual(Quat(Mat3(elements: [.nan, 0, 0, 0, 1, 0, 0, 0, 1])), .identity)
+        XCTAssertEqual(Quat(Mat3(elements: [1, 0, 0, 0, 0, 0, 0, 0, 0])), .identity, "ゼロ行がある行列も単位")
+        // 拡大した単位行列は正規化されて単位回転になる
+        XCTAssertEqual(Quat(Mat3(elements: [2, 0, 0, 0, 2, 0, 0, 0, 2])), .identity)
+    }
+
+    func testQuatTieBreakingPrefersEarlierBranch() {
+        // X 軸 90°: trace = m00 = 1 の同値では w 分岐が勝つ(w が正)
+        let qx = Quat(Mat3.rotationX(.pi / 2))
+        XCTAssertEqual(qx.w, (0.5).squareRoot(), accuracy: 1e-12)
+        XCTAssertEqual(qx.x, (0.5).squareRoot(), accuracy: 1e-12)
+        XCTAssertEqual(qx.y, 0, accuracy: 1e-12)
+        XCTAssertEqual(qx.z, 0, accuracy: 1e-12)
+        // 巡回置換(120° 回転): 対角要素が全部 0 の同値でも w 分岐で (0.5, 0.5, 0.5, 0.5)
+        let cyclic = Mat3(elements: [0, 0, 1, 1, 0, 0, 0, 1, 0])
+        let qc = Quat(cyclic)
+        XCTAssertEqual(qc.w, 0.5, accuracy: 1e-12)
+        XCTAssertEqual(qc.x, 0.5, accuracy: 1e-12)
+        XCTAssertEqual(qc.y, 0.5, accuracy: 1e-12)
+        XCTAssertEqual(qc.z, 0.5, accuracy: 1e-12)
+        assertMat3Equal(qc.matrix, cyclic)
+    }
+
+    func testPoseWithSameRotationsIsUnchanged() {
+        // 回転が両サンプルで同一なら、従来(近い方のサンプル)とも一致する
+        let rot = Mat3.rotationX(0.3) * Mat3.rotationY(0.5)
+        var track = CameraTrack3D()
+        track.poses = [CameraPoseSample(time: 0, pose: CameraPose(rotation: rot, center: Vec3(x: 0, y: 0, z: 0))),
+                       CameraPoseSample(time: 2, pose: CameraPose(rotation: rot, center: Vec3(x: 2, y: 0, z: 0)))]
+        track.points = [CameraTrackPoint(id: "0", position: Vec3(x: 0.2, y: 0.1, z: 5))]
+        assertMat3Equal(track.pose(at: 0.7)!.rotation, rot)
+        assertMat3Equal(track.pose(at: 1.3)!.rotation, rot)
+    }
+}
+
 final class CameraTrack3DWave7ReviewTests: XCTestCase {
     func testUnreadablePosesAreKeptVerbatimOnClip() throws {
         let json = #"{"id":"c1","type":"video","start":0,"duration":1,"cameraTrack3D":{"poses":"oops","points":[]}}"#
@@ -174,5 +295,26 @@ final class CameraTrack3DWave7ReviewTests: XCTestCase {
         let a = CameraPose(rotation: .identity, center: Vec3(x: 0, y: 0, z: 0))
         let b = CameraPose(rotation: .identity, center: Vec3(x: 1e-9, y: 0, z: 0))
         XCTAssertNil(CameraTrackMath.triangulate(poseA: a, pointA: PlanePoint(x: 0.5, y: 0.5), poseB: b, pointB: PlanePoint(x: 0.5, y: 0.5), intrinsics: CameraIntrinsics()))
+    }
+}
+
+final class CameraSlerpGoldenTests: XCTestCase {
+    /// Windows と同じ入力で同じ出力になることの固定値(ゴールデン)。
+    /// 入力: A = rotationX(0.3)・rotationY(0.5)、B = rotationZ(-0.8)・rotationX(0.2)、t = 0.35。
+    func testGoldenValues() {
+        let qa = Quat(Mat3.rotationX(0.3) * Mat3.rotationY(0.5))
+        XCTAssertEqual(qa.w, 0.95803257964045552, accuracy: 1e-12)
+        XCTAssertEqual(qa.x, 0.14479246283091118, accuracy: 1e-12)
+        XCTAssertEqual(qa.y, 0.24462587947773937, accuracy: 1e-12)
+        XCTAssertEqual(qa.z, 0.036971585637570345, accuracy: 1e-12)
+        let a = Quat(Mat3.rotationX(0.3) * Mat3.rotationY(0.5))
+        let b = Quat(Mat3.rotationZ(-0.8) * Mat3.rotationX(0.2))
+        let r = Quat.slerp(a, b, 0.35).matrix
+        let expected: [Double] = [0.92839960592103754, 0.26554780323141775, 0.25992024916237388,
+                                  -0.18793330005352013, 0.93899290093138976, -0.28805104882893023,
+                                  -0.32055459200681535, 0.21857881004210225, 0.92166591417059729]
+        for i in 0..<9 {
+            XCTAssertEqual(r.elements[i], expected[i], accuracy: 1e-9, "elements[\(i)]")
+        }
     }
 }

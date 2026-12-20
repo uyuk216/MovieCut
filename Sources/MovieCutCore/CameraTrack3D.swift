@@ -145,6 +145,122 @@ public struct Mat3: Codable, Equatable, Sendable {
     }
 }
 
+// MARK: - クォータニオン(回転の球面補間)
+
+/// 回転を表すクォータニオン(w, x, y, z)。保存形式には出さず、`Mat3` との
+/// 相互変換と球面補間(slerp)だけに使う(フェーズ2-A、設計 round19 §3)。
+public struct Quat: Equatable, Sendable {
+    public var w: Double
+    public var x: Double
+    public var y: Double
+    public var z: Double
+
+    public init(w: Double, x: Double, y: Double, z: Double) {
+        self.w = w; self.x = x; self.y = y; self.z = z
+    }
+
+    /// 単位クォータニオン(回転なし)。
+    public static let identity = Quat(w: 1, x: 0, y: 0, z: 0)
+
+    public var length: Double { (w * w + x * x + y * y + z * z).squareRoot() }
+
+    /// 正規化したもの。ゼロノルム・非有限なら単位クォータニオンとして扱う。
+    public var normalized: Quat {
+        let l = length
+        guard l.isFinite, l > 0 else { return .identity }
+        return Quat(w: w / l, x: x / l, y: y / l, z: z / l)
+    }
+
+    /// 内積。
+    public func dot(_ b: Quat) -> Double { w * b.w + x * b.x + y * b.y + z * b.z }
+
+    public static prefix func - (q: Quat) -> Quat { Quat(w: -q.w, x: -q.x, y: -q.y, z: -q.z) }
+
+    /// 回転行列から作る。推定由来の行列が完全な直交でない場合の保険として、
+    /// 変換前に各要素を行・列ノルムの幾何平均で割って軽く正規化してから、
+    /// トレースと各対角要素の最大値で分岐する標準形(Shepperd 系)で変換する
+    /// (直交化そのものはしない)。分岐の同値時の優先順は w → x → y → z で固定する
+    /// (Windows と同じ入力で同じ出力にするため)。
+    public init(_ m: Mat3) {
+        var e = m.elements
+        var rowN = [Double](repeating: 0, count: 3)
+        var colN = [Double](repeating: 0, count: 3)
+        for i in 0..<3 {
+            rowN[i] = (e[i * 3] * e[i * 3] + e[i * 3 + 1] * e[i * 3 + 1] + e[i * 3 + 2] * e[i * 3 + 2]).squareRoot()
+            colN[i] = (e[i] * e[i] + e[i + 3] * e[i + 3] + e[i + 6] * e[i + 6]).squareRoot()
+        }
+        // 行・列ノルムが 0 や非有限の行列は回転として解釈できない(ゼロ行列・
+        // 壊れた推定行列)。異常値は単位クォータニオンとして扱う。
+        guard rowN.allSatisfy({ $0.isFinite && $0 > 0 }) && colN.allSatisfy({ $0.isFinite && $0 > 0 }) else {
+            self = .identity
+            return
+        }
+        for r in 0..<3 {
+            for c in 0..<3 {
+                e[r * 3 + c] = e[r * 3 + c] / (rowN[r] * colN[c]).squareRoot()
+            }
+        }
+        let m00 = e[0], m01 = e[1], m02 = e[2]
+        let m10 = e[3], m11 = e[4], m12 = e[5]
+        let m20 = e[6], m21 = e[7], m22 = e[8]
+        let trace = m00 + m11 + m22
+        let q: Quat
+        if trace >= m00, trace >= m11, trace >= m22 {
+            let s = max(trace + 1, 0).squareRoot() * 2  // s = 4w
+            q = s > 0 ? Quat(w: 0.25 * s, x: (m21 - m12) / s, y: (m02 - m20) / s, z: (m10 - m01) / s) : .identity
+        } else if m00 >= m11, m00 >= m22 {
+            let s = max(1 + m00 - m11 - m22, 0).squareRoot() * 2  // s = 4x
+            q = s > 0 ? Quat(w: (m21 - m12) / s, x: 0.25 * s, y: (m01 + m10) / s, z: (m02 + m20) / s) : .identity
+        } else if m11 >= m22 {
+            let s = max(1 + m11 - m00 - m22, 0).squareRoot() * 2  // s = 4y
+            q = s > 0 ? Quat(w: (m02 - m20) / s, x: (m01 + m10) / s, y: 0.25 * s, z: (m12 + m21) / s) : .identity
+        } else {
+            let s = max(1 + m22 - m00 - m11, 0).squareRoot() * 2  // s = 4z
+            q = s > 0 ? Quat(w: (m10 - m01) / s, x: (m02 + m20) / s, y: (m12 + m21) / s, z: 0.25 * s) : .identity
+        }
+        self = q.normalized
+    }
+
+    /// 回転行列に戻す(正規化してから標準式で戻す)。
+    public var matrix: Mat3 {
+        let q = normalized
+        let (w, x, y, z) = (q.w, q.x, q.y, q.z)
+        return Mat3(elements: [
+            1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y),
+            2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x),
+            2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y),
+        ])
+    }
+
+    /// 球面補間。規則(Windows と一致させる):
+    /// 入力は最初に正規化し、内積が負なら片方を反転して最短路を取る。
+    /// 内積が 0.9995 より大きければ線形補間＋正規化(nlerp)に倒し、
+    /// それ以外は古典 slerp でつなぐ。
+    public static func slerp(_ a: Quat, _ b: Quat, _ t: Double) -> Quat {
+        let qa = a.normalized
+        var qb = b.normalized
+        var dot = qa.dot(qb)
+        if dot < 0 {
+            qb = -qb
+            dot = -dot
+        }
+        if dot > 0.9995 {
+            return Quat(w: qa.w + (qb.w - qa.w) * t,
+                        x: qa.x + (qb.x - qa.x) * t,
+                        y: qa.y + (qb.y - qa.y) * t,
+                        z: qa.z + (qb.z - qa.z) * t).normalized
+        }
+        let omega = acos(min(max(dot, -1), 1))
+        let sinOmega = sin(omega)
+        let ka = sin((1 - t) * omega) / sinOmega
+        let kb = sin(t * omega) / sinOmega
+        return Quat(w: ka * qa.w + kb * qb.w,
+                    x: ka * qa.x + kb * qb.x,
+                    y: ka * qa.y + kb * qb.y,
+                    z: ka * qa.z + kb * qb.z)
+    }
+}
+
 // MARK: - カメラモデル
 
 /// ピンホールカメラの内部パラメータ。焦点距離は正規化値(画像幅・高さを 1 とする)。
@@ -205,7 +321,7 @@ public struct CameraPose: Codable, Equatable, Sendable {
 
 /// 時刻ごとのカメラ姿勢。
 public struct CameraPoseSample: Codable, Equatable, Sendable {
-    /// プロジェクト時刻(秒)。
+    /// カメラクリップ内相対時刻(秒。フェーズ1で確定)。
     public var time: Double
     public var pose: CameraPose
 
@@ -283,10 +399,13 @@ public struct CameraTrack3D: Codable, Equatable, Sendable {
             let span = b.time - a.time
             guard span > 0 else { return a.pose }
             let t = (time - a.time) / span
-            // 回転は要素ごとの線形補間では直交性が崩れるため、ここでは並進だけ補間し、
-            // 回転は近い方のサンプルを使う(厳密な球面補間は統合時に決める)。
+            // 並進は線形補間、回転はクォータニオンの球面補間で滑らかにつなぐ
+            // (フェーズ2-A。保存形式は従来どおり Mat3 のまま)。
             let center = a.pose.center + (b.pose.center - a.pose.center) * t
-            let rotation = t < 0.5 ? a.pose.rotation : b.pose.rotation
+            // 回転が両サンプルで同一なら、変換を経由せずそのまま返す(従来と完全一致させる)
+            let rotation = a.pose.rotation == b.pose.rotation
+                ? a.pose.rotation
+                : Quat.slerp(Quat(a.pose.rotation), Quat(b.pose.rotation), t).matrix
             return CameraPose(rotation: rotation, center: center)
         }
         return poses.last!.pose
