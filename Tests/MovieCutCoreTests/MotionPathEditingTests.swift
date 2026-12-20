@@ -176,3 +176,100 @@ final class MotionPathEditingTests: XCTestCase {
         XCTAssertEqual(after, before)
     }
 }
+
+/// ラウンド11: ゲート指摘（ラウンド10）の再確認で固定する隣接制御点の連動。
+/// 軸キー 2 個以上で τ にその軸のキーが無い場合、τ へのキー追加でその軸の
+/// 区間が τ で分かれるため、同じ区間内にある他の和集合時刻（もう一方の軸の
+/// キー時刻である制御点）の、その軸の補間値が変わり、制御点がその軸方向へ
+/// 動く。これは仕様 §3 で定義済みの挙動（掴んだ制御点の値を固定する代償）
+/// であり、既存キー時刻の制御点と、書かなかった軸は動かない。線形 Ease の
+/// 区間では移動量が「新しい区間の線形補間」そのものになる（下記の対照
+/// ケースで移動量まで固定する）。
+extension MotionPathEditingTests {
+    func testAddedKeyMovesNeighborControlPointsOnSameAxis() {
+        // x: [0,4] を easeIn で結ぶ 2 キー。y: 0,1,2,4 の 4 キー（線形）。
+        // 制御点は {0, 1, 2, 4} で、t=1 と t=2 は y 由来の時刻。
+        let c = clip(xs: [(0, 0, .easeIn), (4, 2, .linear)],
+                     ys: [(0, 0, .linear), (1, 0.2, .linear), (2, 0.6, .linear), (4, 1, .linear)])
+        let before = Animation.motionPathControlPoints(in: c) ?? []
+        XCTAssertEqual(before.map { $0.t }, [0, 1, 2, 4])
+        let beforeX2 = before.first { $0.t == 2 }?.x ?? .nan
+        // t=1 の制御点を横にだけ動かす（x は τ にキーが無い → キー追加になる）
+        let start = Animation.position(in: c, at: 1)
+        let r = MotionPathEditing.movedControlPoint(in: c, at: 1, start: start,
+                                                    toX: 0.9, toY: start.y,
+                                                    thresholdX: 0.001, thresholdY: 0.001,
+                                                    tolerance: tol)
+        // x には τ=1 のキーが増え、Ease は経路レベルの実効 Ease（y 由来の線形）。
+        // 隣接点の移動は主にこの Ease の差し替わり（easeIn 区間の右半分が
+        // 線形になる）で生じる。差し替わり自体は下の Ease 断言で固定する。
+        let xs = r.keyframes["x"] ?? []
+        XCTAssertEqual(xs.map { $0.t }, [0, 1, 4])
+        XCTAssertEqual(xs[1].v, 0.9)
+        XCTAssertEqual(xs[1].ease, .linear)
+        // 制御点の時刻列は不変。y は全点で不変。既存キー時刻（0, 4）の x も不変
+        let after = Animation.motionPathControlPoints(in: r) ?? []
+        XCTAssertEqual(after.map { $0.t }, [0, 1, 2, 4])
+        for (b, a) in zip(before, after) {
+            XCTAssertEqual(a.y, b.y, "t=\(b.t) の y が動いた")
+            if b.t == 0 || b.t == 4 {
+                XCTAssertEqual(a.x, b.x, "既存キー時刻 t=\(b.t) の x が動いた")
+            }
+        }
+        XCTAssertEqual(after.first { $0.t == 1 }?.x, 0.9)
+        // 隣接制御点 t=2 の x は、区間が τ で分かれたことで実際に動く（連動）
+        let afterX2 = after.first { $0.t == 2 }?.x ?? .nan
+        XCTAssertGreaterThan(abs(afterX2 - beforeX2), 0.1)
+    }
+
+    /// 対照（線形区間）: τ へのキー追加で隣接制御点は、τ の新しい値を
+    /// 通る補間へ張り直された分だけ動く（Ease 再正規化の追加影響は無い
+    /// ので、移動量は新しい区間の線形補間そのものになる）。
+    func testAddedKeyInLinearSegmentMovesNeighborByReanchoredAmount() {
+        let c = clip(xs: [(0, 0, .linear), (4, 2, .linear)],
+                     ys: [(0, 0, .linear), (1, 0.2, .linear), (2, 0.6, .linear), (4, 1, .linear)])
+        let before = Animation.motionPathControlPoints(in: c) ?? []
+        XCTAssertEqual(before.first { $0.t == 2 }?.x, 1.0)  // 線形補間の中点
+        let start = Animation.position(in: c, at: 1)
+        let r = MotionPathEditing.movedControlPoint(in: c, at: 1, start: start,
+                                                    toX: 0.9, toY: start.y,
+                                                    thresholdX: 0.001, thresholdY: 0.001,
+                                                    tolerance: tol)
+        let after = Animation.motionPathControlPoints(in: r) ?? []
+        XCTAssertEqual(after.map { $0.t }, [0, 1, 2, 4])
+        // t=2 の x は [1, 4] 区間の線形補間 0.9 + (2 - 0.9) / 3 へ動く
+        XCTAssertEqual(after.first { $0.t == 2 }?.x ?? .nan, 0.9 + 1.1 / 3, accuracy: 1e-9)
+        // 既存キー時刻の制御点と、書かなかった y は動かない
+        for (b, a) in zip(before, after) {
+            XCTAssertEqual(a.y, b.y, "t=\(b.t) の y が動いた")
+            if b.t == 0 || b.t == 4 {
+                XCTAssertEqual(a.x, b.x, "既存キー時刻 t=\(b.t) の x が動いた")
+            }
+        }
+        XCTAssertEqual(after.first { $0.t == 1 }?.x, 0.9)
+    }
+
+    /// 差し替わり無しの再正規化だけでも隣接制御点が動くことを固定する。
+    /// τ=1 の y キーの Ease も easeIn（x の区間 Ease と同じ）なので追加
+    /// キーは easeIn を継承し、Ease の差し替わりは起きない。それでも
+    /// 右半分 [1, 4] は easeIn の再正規化で張り直されるため t=2 の x は
+    /// 動き、線形の張り直し値（0.9 + 1.1/3 ≒ 1.2667）にはならない。
+    func testAddedKeyRenormalizesEaseWithoutSubstitution() {
+        let c = clip(xs: [(0, 0, .easeIn), (4, 2, .linear)],
+                     ys: [(0, 0, .linear), (1, 0.2, .easeIn), (2, 0.6, .linear), (4, 1, .linear)])
+        let before = Animation.motionPathControlPoints(in: c) ?? []
+        let beforeX2 = before.first { $0.t == 2 }?.x ?? .nan
+        let start = Animation.position(in: c, at: 1)
+        let r = MotionPathEditing.movedControlPoint(in: c, at: 1, start: start,
+                                                    toX: 0.9, toY: start.y,
+                                                    thresholdX: 0.001, thresholdY: 0.001,
+                                                    tolerance: tol)
+        let xs = r.keyframes["x"] ?? []
+        XCTAssertEqual(xs.map { $0.t }, [0, 1, 4])
+        XCTAssertEqual(xs[1].ease, .easeIn)   // 差し替わり無し
+        let after = Animation.motionPathControlPoints(in: r) ?? []
+        let afterX2 = after.first { $0.t == 2 }?.x ?? .nan
+        XCTAssertGreaterThan(afterX2, beforeX2 + 0.1)
+        XCTAssertLessThan(afterX2, 1.2)   // 線形の張り直し値 1.2667 未満
+    }
+}

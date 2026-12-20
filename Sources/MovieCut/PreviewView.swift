@@ -82,18 +82,25 @@ struct PreviewView: NSViewRepresentable {
         // 経路表示（モーションパス第2段・第2歩）: 経路モードで、制御点が 2 つ以上
         // クリップ区間内にあるときだけ折れ線と制御点を出す。区間外の制御点は
         // 描画・ドラッグの対象外（データ自体は触らない。仕様 5 節 14 項）。
-        // 点の座標は選択枠と同じ幾何（TransformBox.make の center）を通す。
+        // 点の座標はサンプラーの評価値 × canvas（TransformBox.make の
+        // center と一致する。分離の経緯は下の換算箇所のコメント参照）。
         if c.positionPath == "spline",
            let cps = Animation.motionPathControlPoints(in: c),
            let samples = Animation.motionPathSamples(in: c) {
             let tol = model.keyTolerance
             let inRange = cps.filter { $0.t >= -tol && $0.t <= c.duration + tol }
             if inRange.count >= 2, let first = inRange.first, let last = inRange.last {
+                // 中心点は TransformBox.make の center と同一（center は
+                // Animation.value("x"/"y") × canvas で決まり、objectSize は
+                // 効かない）。経路モードではその値がサンプラーの評価値そのもの
+                // であり、samples / cps が既に保持しているため、サンプルごとに
+                // make を呼び直さず直接換算する（ラウンド11の実測で分離。
+                // ビット一致は MotionPathPerfTests の等価性テストで固定）。
                 target.motionPathLine = samples
                     .filter { $0.t >= first.t - 1e-9 && $0.t <= last.t + 1e-9 }
-                    .map { TransformBox.make(clip: c, objectSize: size, at: $0.t, canvas: canvas).center }
+                    .map { CGPoint(x: $0.x * canvas.width, y: $0.y * canvas.height) }
                 target.motionPathPoints = inRange.map {
-                    MotionPathPointRef(t: $0.t, point: TransformBox.make(clip: c, objectSize: size, at: $0.t, canvas: canvas).center)
+                    MotionPathPointRef(t: $0.t, point: CGPoint(x: $0.x * canvas.width, y: $0.y * canvas.height))
                 }
                 if let idx = inRange.firstIndex(where: { abs($0.t - (time - c.start)) <= tol }) {
                     target.motionPathCurrentIndex = idx
