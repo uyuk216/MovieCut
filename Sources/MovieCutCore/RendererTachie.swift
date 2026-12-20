@@ -49,8 +49,14 @@ extension Renderer {
                     mouth = shape.vowelKey.map { .vowel($0) } ?? .closed
                 } else { mouth = open ? .open : .closed }
             }
-            let isBlink = rig.blink != nil && Blink.isClosed(seed: v?.id ?? seedBase, t: t - (v?.start ?? 0))
-            let tag = v.flatMap { ExpressionTag.split($0.text ?? "").tag }
+            // 顔キャプチャの上書き: 駆動源の合成結果へ項目別に重ねる(カバーする区間だけ)。
+            // 軌跡が無い・カバー外の項目は従来の引数と完全一致する。目がカバーされる区間は
+            // 自動瞬きを評価しない(eye の有無で isBlink の出所が切り替わる)。
+            let capture = c.faceCapture?.override(at: elapsed)
+            if let m = capture?.mouth { mouth = m }
+            let isBlink = capture?.eye.map { $0 == .closed }
+                ?? (rig.blink != nil && Blink.isClosed(seed: v?.id ?? seedBase, t: t - (v?.start ?? 0)))
+            let tag = capture?.expression ?? v.flatMap { ExpressionTag.split($0.text ?? "").tag }
             let active = rig.resolvedActive(expression: tag, mouth: mouth, blinking: isBlink)
             let paths = rig.paths(active: active)
             // 動くパーツ(GIF など)は、全パーツ同じクリップ内時刻でコマを決める(静止画は常に 0 = 従来どおり)

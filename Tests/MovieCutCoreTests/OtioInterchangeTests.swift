@@ -391,6 +391,21 @@ final class OtioInterchangeTests: XCTestCase {
         XCTAssertTrue(physics.obstacles.isEmpty)
     }
 
+    func testOtioRoundTripPreservesFaceCaptureWithoutPhysics() throws {
+        var p = Project(); p.fps = 30
+        var c = clip(.video, src: "/m/a.mp4", start: 0, duration: 4)
+        c.faceCapture = FaceCaptureTrack(samples: [
+            FaceCaptureSample(t: 0, eye: .open, mouth: .closed),
+            FaceCaptureSample(t: 0.5, eye: .closed),
+        ])
+        var t = Track(name: "V"); t.clips = [c]; p.tracks = [t]
+        let out = OtioExporter.export(project: p)
+        let back = try OtioImporter.parse(data: out.data).project
+        let restored = try XCTUnwrap(back.tracks.first?.clips.first)
+        XCTAssertNil(restored.physics)
+        XCTAssertEqual(restored.faceCapture, c.faceCapture)
+    }
+
     func testOtioImportDropsInvalidPhysicsOnReadBack() throws {
         let out = OtioExporter.export(project: physicsProject())
         let back = try reimportAfterMutating(out.data, "physics") { mc in

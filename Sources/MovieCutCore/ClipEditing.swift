@@ -413,6 +413,12 @@ public enum ClipEditing {
             left.tracking = parts.left
             right.tracking = parts.right
         }
+        // 顔キャプチャの軌跡も、サンプル時刻がクリップの頭基準なので同じく振り分ける
+        if let fc = clip.faceCapture {
+            let parts = fc.split(at: cut)
+            left.faceCapture = parts.left
+            right.faceCapture = parts.right
+        }
         // クリップ追従: 基準は元の頭に固定なので、右半分はリンクだけ外す(焼き込み済みキーは残る)
         right.follow = nil
         // 物理演算: 適用前の控えは元のクリップ全体に対するものなので、右半分は適用情報だけ外す(焼き込み済みキーは残る)

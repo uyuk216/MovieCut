@@ -738,6 +738,8 @@ public struct Clip: Codable, Equatable, Identifiable {
     public var screenFitRegions: [ScreenFitRegion]? = nil
     /// 3D カメラトラッキング: カメラ姿勢の時系列と復元した 3 次元点。未設定は書かない。定義は `CameraTrack3D.swift`。
     public var cameraTrack3D: CameraTrack3D? = nil
+    /// 顔モーションキャプチャの軌跡(量子化済みの rig 上書き)。無いときはファイルに書かない。定義は `FaceCapture.swift`。
+    public var faceCapture: FaceCaptureTrack? = nil
     /// 画面内文字検出(OCR)の結果。未設定は書かない。
     public var screenText: ScreenTextResult? = nil
     /// オブジェクトマスク(対象の輪郭マスク+追跡伝播。Premiere の AI オブジェクトマスク等価)。無いときはファイルに書かない。形のマスク(`mask`)とは別に、両方あれば両方かかる。
@@ -748,7 +750,7 @@ public struct Clip: Codable, Equatable, Identifiable {
     /// B-1(案B): 読み込み時に退避した既知キーの記録(ファイルには書かない。等しさにも入れない)
     public var salvageTracker = ExtraSalvageTracker()
 
-    static let knownKeys: Set<String> = ["id", "type", "voicevoxAccent", "subtitleText", "tachieId", "mouthDrive", "speakingOnly", "followsProjectEnd", "playsAnimation", "start", "duration", "offset", "src", "srcDuration", "x", "y", "scale", "opacity", "volume", "blur", "text", "fontSize", "color", "outline", "font", "charId", "subtitle", "w", "h", "strength", "shape", "blurMode", "bokehShape", "mosaicSize", "rotation", "flipH", "flipV", "crop", "keyframes", "transitionIn", "transitionOut", "effects", "fadeIn", "fadeOut", "fadeCurve", "speed", "reverse", "keepPitch", "rampKeepPitch", "freeze", "speedRamp", "frameBlend", "frameFlow", "audioFx", "pan", "channelMode", "textStyle", "textAnim", "textAnimOut", "textAnimLoop", "bubble", "counter", "valueRef", "duck", "visualizer", "stabilize", "stabilizeRoll", "rollingShutter", "lensCorrection", "tracks", "sceneId", "mask", "meshWarp", "puppetWarp", "blendMode", "group", "ruby", "charDecor", "figure", "note", "locked", "muted", "disabled", "treatAsVoice", "audioCategory", "tracking", "pseudoCamera", "planarTrack", "screenFitRegions", "cameraTrack3D", "screenText", "objectMask", "hslMask", "inputColorSpace", "gradeNodes", "shotMatch", "follow", "positionPath", "physics"]
+    static let knownKeys: Set<String> = ["id", "type", "voicevoxAccent", "subtitleText", "tachieId", "mouthDrive", "speakingOnly", "followsProjectEnd", "playsAnimation", "start", "duration", "offset", "src", "srcDuration", "x", "y", "scale", "opacity", "volume", "blur", "text", "fontSize", "color", "outline", "font", "charId", "subtitle", "w", "h", "strength", "shape", "blurMode", "bokehShape", "mosaicSize", "rotation", "flipH", "flipV", "crop", "keyframes", "transitionIn", "transitionOut", "effects", "fadeIn", "fadeOut", "fadeCurve", "speed", "reverse", "keepPitch", "rampKeepPitch", "freeze", "speedRamp", "frameBlend", "frameFlow", "audioFx", "pan", "channelMode", "textStyle", "textAnim", "textAnimOut", "textAnimLoop", "bubble", "counter", "valueRef", "duck", "visualizer", "stabilize", "stabilizeRoll", "rollingShutter", "lensCorrection", "tracks", "sceneId", "mask", "meshWarp", "puppetWarp", "blendMode", "group", "ruby", "charDecor", "figure", "note", "locked", "muted", "disabled", "treatAsVoice", "audioCategory", "tracking", "pseudoCamera", "planarTrack", "screenFitRegions", "cameraTrack3D", "screenText", "objectMask", "hslMask", "inputColorSpace", "gradeNodes", "shotMatch", "follow", "positionPath", "physics", "faceCapture"]
 
     public init() {}
 
@@ -1036,6 +1038,13 @@ public struct Clip: Codable, Equatable, Identifiable {
                 extra["cameraTrack3D"] = raw
             }
         }
+        // 顔モーションキャプチャ: まず範囲に収めてから判定する。それでも無効なら生データを extra に温存する(physics と同じ作法)
+        if let raw: JSONValue = l.value("faceCapture") {
+            if let v: FaceCaptureTrack = l.value("faceCapture") {
+                let n = v.normalized
+                if n.hasValidSamples { faceCapture = n } else { extra["faceCapture"] = raw }
+            } else { extra["faceCapture"] = raw }
+        }
         // 画面内文字検出: 読めない型は捨てずに書き戻す。行が空の結果は未設定と同じ
         if let raw: JSONValue = l.value("screenText") {
             if let v: ScreenTextResult = l.value("screenText"), v.hasLines {
@@ -1213,6 +1222,7 @@ public struct Clip: Codable, Equatable, Identifiable {
         if let pt = planarTrack, pt.hasValidSamples { try c.encode(pt, forKey: AnyKey("planarTrack")) }
         if let regions = screenFitRegions, !regions.isEmpty { try c.encode(regions, forKey: AnyKey("screenFitRegions")) }
         if let ct = cameraTrack3D, ct.hasValidSamples { try c.encode(ct, forKey: AnyKey("cameraTrack3D")) }
+        if let fc = faceCapture, fc.hasValidSamples { try c.encode(fc, forKey: AnyKey("faceCapture")) }
         if let st = screenText, st.hasLines { try c.encode(st, forKey: AnyKey("screenText")) }
         if let om = objectMask, om.hasValidSamples { try c.encode(om, forKey: AnyKey("objectMask")) }
         try c.encodeIfPresent(hslMask, forKey: AnyKey("hslMask"))
