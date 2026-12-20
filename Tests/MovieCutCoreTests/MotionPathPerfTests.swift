@@ -133,4 +133,45 @@ final class MotionPathPerfTests: XCTestCase {
             XCTAssertEqual(viaMake.y, cp.y * canvas.height)
         }
     }
+
+    /// ラウンド12: テキスト種別クリップでも等価性が成り立つことを固定
+    /// する（ゲート非ブロッカーの消化）。TransformBox.make の center は
+    /// Animation.value("x"/"y") × canvas のみで決まり、クリップ種別には
+    /// 依存しない（KeyframeEditing.swift 実コード）。将来 make が種別で
+    /// 分岐するようになった場合に、分離方式の前提が崩れたことを検出
+    /// するための番人。キー構成は混合 Ease フィクスチャと同じ。
+    func testSeparatedCentersMatchForTextClip() {
+        var c = Clip()
+        c.id = "textpath"
+        c.type = .text
+        c.text = "経路テキスト"
+        c.start = 0
+        c.duration = 12
+        c.positionPath = "spline"
+        let eases: [Ease] = [.hold, .bezier(0.7, 0, 0.2, 1), .linear, .easeIn, .easeOut]
+        var xs: [Keyframe] = []
+        var ys: [Keyframe] = []
+        for i in 0...12 {
+            xs.append(Keyframe(t: Double(i), v: 0.1 + 0.05 * Double(i), ease: eases[i % eases.count]))
+            ys.append(Keyframe(t: Double(i), v: 0.2 + 0.04 * Double(i), ease: eases[(i + 2) % eases.count]))
+        }
+        c.keyframes = ["x": xs, "y": ys,
+                       "rotation": [Keyframe(t: 0, v: 0), Keyframe(t: 12, v: 45)]]
+        let canvas = CGSize(width: 1280, height: 720)
+        let size = CGSize(width: 320, height: 180)
+        let samples = Animation.motionPathSamples(in: c) ?? []
+        XCTAssertFalse(samples.isEmpty)
+        for s in samples {
+            let viaMake = TransformBox.make(clip: c, objectSize: size, at: s.t, canvas: canvas).center
+            XCTAssertEqual(viaMake.x, s.x * canvas.width)
+            XCTAssertEqual(viaMake.y, s.y * canvas.height)
+        }
+        let cps = Animation.motionPathControlPoints(in: c) ?? []
+        XCTAssertFalse(cps.isEmpty)
+        for cp in cps {
+            let viaMake = TransformBox.make(clip: c, objectSize: size, at: cp.t, canvas: canvas).center
+            XCTAssertEqual(viaMake.x, cp.x * canvas.width)
+            XCTAssertEqual(viaMake.y, cp.y * canvas.height)
+        }
+    }
 }

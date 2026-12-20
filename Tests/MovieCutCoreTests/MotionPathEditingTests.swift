@@ -273,3 +273,94 @@ extension MotionPathEditingTests {
         XCTAssertLessThan(afterX2, 1.2)   // 線形の張り直し値 1.2667 未満
     }
 }
+
+/// ラウンド12: τ がその軸のキー範囲の外側にある場合の連動（仕様 §3 で
+/// 明記済みだったがテスト未固定だった分）。τ へキーが追加されてキー
+/// 範囲が τ まで広がり、それまで端点の値で固定されていた領域が区間に
+/// なるため、その領域内にある制御点（もう一方の軸のキー時刻）がその軸
+/// 方向へ動く。元のキー範囲の内側と、書かなかった軸は動かない。
+extension MotionPathEditingTests {
+    /// 最後のキーより後ろの τ: 範囲が後方へ広がり、端点固定だった
+    /// 領域（最後のキーと τ の間）の制御点が新しい区間の補間で動く。
+    func testAddedKeyBeyondLastKeyExtendsRangeAndMovesHeldRegionPoint() {
+        // x: [2, 4] の 2 キー（線形）。y: 0, 1, 4.5, 5 の 4 キー。
+        // 制御点は {0, 1, 2, 4, 4.5, 5} で、t=4.5 と t=5 は x のキー範囲外。
+        let c = clip(xs: [(2, 0, .linear), (4, 2, .linear)],
+                     ys: [(0, 0, .linear), (1, 0.2, .linear), (4.5, 0.8, .linear), (5, 1, .easeOut)])
+        let before = Animation.motionPathControlPoints(in: c) ?? []
+        XCTAssertEqual(before.map { $0.t }, [0, 1, 2, 4, 4.5, 5])
+        // ドラッグ前は範囲外の x は端点値 2 で固定されている
+        XCTAssertEqual(before.first { $0.t == 4.5 }?.x ?? .nan, 2.0, accuracy: 1e-9)
+        XCTAssertEqual(before.first { $0.t == 5 }?.x ?? .nan, 2.0, accuracy: 1e-9)
+        // t=5 の制御点を横にだけ動かす（x は τ にキーが無い → 範囲外へのキー追加）
+        let start = Animation.position(in: c, at: 5)
+        let r = MotionPathEditing.movedControlPoint(in: c, at: 5, start: start,
+                                                    toX: 0.9, toY: start.y,
+                                                    thresholdX: 0.001, thresholdY: 0.001,
+                                                    tolerance: tol)
+        // x のキー範囲は [2, 5] へ広がる。追加キーの Ease は経路レベルの
+        // 実効 Ease（t=5 の y キー由来＝easeOut）を引き継ぐ
+        let xs = r.keyframes["x"] ?? []
+        XCTAssertEqual(xs.map { $0.t }, [2, 4, 5])
+        XCTAssertEqual(xs[2].v, 0.9)
+        XCTAssertEqual(xs[2].ease, .easeOut)
+        // 制御点の時刻列は不変。y は全点で不変
+        let after = Animation.motionPathControlPoints(in: r) ?? []
+        XCTAssertEqual(after.map { $0.t }, [0, 1, 2, 4, 4.5, 5])
+        for (b, a) in zip(before, after) {
+            XCTAssertEqual(a.y, b.y, "t=\(b.t) の y が動いた")
+        }
+        // 元のキー範囲の内側と前方固定領域は不変
+        XCTAssertEqual(after.first { $0.t == 0 }?.x ?? .nan, 0.0, accuracy: 1e-9)
+        XCTAssertEqual(after.first { $0.t == 1 }?.x ?? .nan, 0.0, accuracy: 1e-9)
+        XCTAssertEqual(after.first { $0.t == 2 }?.x ?? .nan, 0.0, accuracy: 1e-9)
+        XCTAssertEqual(after.first { $0.t == 4 }?.x ?? .nan, 2.0, accuracy: 1e-9)
+        // τ の点は目標値。端点固定だった t=4.5 は新しい区間 [4, 5] の
+        // 線形補間 2 + (0.9 - 2) * 0.5 = 1.45 へ動く（連動）
+        XCTAssertEqual(after.first { $0.t == 5 }?.x ?? .nan, 0.9, accuracy: 1e-9)
+        XCTAssertEqual(after.first { $0.t == 4.5 }?.x ?? .nan, 1.45, accuracy: 1e-9)
+    }
+
+    /// 最初のキーより前の τ: 範囲が前方へ広がり、端点固定だった領域の
+    /// 制御点が新しい区間の補間で動く（後方ケースの鏡像）。τ の y キーの
+    /// Ease は easeIn にしてあり、追加キーが継承した Ease が新しい区間の
+    /// 補間そのものを変えることも固定する（線形の既定値と区別するため）。
+    func testAddedKeyBeforeFirstKeyExtendsRangeAndMovesHeldRegionPoint() {
+        // x: [2, 4] の 2 キー（線形）。y: 0, 0.5, 2, 4 の 4 キー。
+        // 制御点は {0, 0.5, 2, 4} で、t=0 と t=0.5 は x のキー範囲外（前側）。
+        let c = clip(xs: [(2, 0, .linear), (4, 2, .linear)],
+                     ys: [(0, 0, .easeIn), (0.5, 0.3, .linear), (2, 0.6, .linear), (4, 1, .linear)])
+        let before = Animation.motionPathControlPoints(in: c) ?? []
+        XCTAssertEqual(before.map { $0.t }, [0, 0.5, 2, 4])
+        // ドラッグ前は範囲外の x は端点値 0 で固定されている
+        XCTAssertEqual(before.first { $0.t == 0 }?.x ?? .nan, 0.0, accuracy: 1e-9)
+        XCTAssertEqual(before.first { $0.t == 0.5 }?.x ?? .nan, 0.0, accuracy: 1e-9)
+        // t=0 の制御点を横にだけ動かす（x は τ にキーが無い → 範囲外へのキー追加）
+        let start = Animation.position(in: c, at: 0)
+        let r = MotionPathEditing.movedControlPoint(in: c, at: 0, start: start,
+                                                    toX: 1.2, toY: start.y,
+                                                    thresholdX: 0.001, thresholdY: 0.001,
+                                                    tolerance: tol)
+        // x のキー範囲は [0, 4] へ広がる。追加キーの Ease は経路レベルの
+        // 実効 Ease（t=0 の y キー由来＝easeIn）を引き継ぐ
+        let xs = r.keyframes["x"] ?? []
+        XCTAssertEqual(xs.map { $0.t }, [0, 2, 4])
+        XCTAssertEqual(xs[0].v, 1.2)
+        XCTAssertEqual(xs[0].ease, .easeIn)
+        // 制御点の時刻列は不変。y は全点で不変。元のキー範囲の内側も不変
+        let after = Animation.motionPathControlPoints(in: r) ?? []
+        XCTAssertEqual(after.map { $0.t }, [0, 0.5, 2, 4])
+        for (b, a) in zip(before, after) {
+            XCTAssertEqual(a.y, b.y, "t=\(b.t) の y が動いた")
+        }
+        XCTAssertEqual(after.first { $0.t == 2 }?.x ?? .nan, 0.0, accuracy: 1e-9)
+        XCTAssertEqual(after.first { $0.t == 4 }?.x ?? .nan, 2.0, accuracy: 1e-9)
+        // τ の点は目標値。端点固定だった t=0.5 は新しい区間 [0, 2] へ動く
+        // （連動）。継承した easeIn が区間の補間を決めるため、線形の張り
+        // 直し値 1.2 + (0 - 1.2) * 0.25 = 0.9 にはならず、始点寄りに残る
+        XCTAssertEqual(after.first { $0.t == 0 }?.x ?? .nan, 1.2, accuracy: 1e-9)
+        let x05 = after.first { $0.t == 0.5 }?.x ?? .nan
+        XCTAssertGreaterThan(x05, 0.9)
+        XCTAssertLessThan(x05, 1.2)
+    }
+}
