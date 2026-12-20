@@ -14,7 +14,8 @@ extension ProjectModel {
         guard !isLocked, let c = clip(clipId) else { return false }
         guard (c.positionPath == "spline") != on else { return false }
         if on, c.extra["positionPath"] != nil { return false }
-        return edit(L10n.t(on ? "経路モードにする" : "経路モードをやめる")) { p in
+        let name = on ? L10n.t("経路モードにする") : L10n.t("経路モードをやめる")
+        return edit(name) { p in
             guard let loc = ClipEditing.locate(clipId, in: p) else { return }
             p.tracks[loc.track].clips[loc.index].positionPath = on ? "spline" : nil
         }
