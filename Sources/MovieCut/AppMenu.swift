@@ -174,6 +174,8 @@ enum MenuCommand: Hashable {
     case autoReframe
     // 動きに追従させる(文字・図形・画像。ショートカットは持たない)
     case motionTrack
+    // 3D カメラ解析(映像クリップ。ショートカットは持たない)
+    case cameraAnalyze
     // 複合クリップ: まとめる・解除(ショートカットは持たない)
     case compoundGroup, compoundUngroup, compoundEnter, compoundExit
     // シーン(W3-01): 一覧・開く・出る(ショートカットは持たない)
@@ -479,6 +481,7 @@ struct MenuState: Equatable {
     var isStabilized = false         // 選択クリップの手ぶれ補正がオン
     var canAutoReframe = false       // 映像・画像を選んでいる(縦動画に自動リフレームできる)
     var canMotionTrack = false       // 文字・図形・画像を選んでいて、下に映像・画像のレイヤーがある(動きに追従できる)
+    var canCameraAnalyze = false     // 映像クリップを選んでいる(3D カメラ解析ができる)
     var selectionHasGroup = false    // 選択中のクリップがグループに入っている
     var selectionGroupDisabled = false   // 選択のグループ全員が無効化されている
     var canCompoundGroup = false     // 2 つ以上のクリップを選んでいる(まとめられる)
@@ -679,6 +682,7 @@ struct MenuState: Equatable {
             isStabilized = c.stabilizeStrength > 0
             canAutoReframe = m.canAutoReframe(c)
             canMotionTrack = m.canTrackMotion(c)
+            canCameraAnalyze = m.canAnalyzeCamera(c)
             canCompoundUngroup = CompoundEditing.supports(c)
             canCompoundEnter = CompoundEditing.supports(c) && c.tracks != nil
         }
@@ -1179,6 +1183,7 @@ enum AppMenuSpec {
          MenuItemSpec(command: .stabilizeToggle, title: "手ぶれ補正（映像を滑らかにする）", shortcut: nil, enabled: s.canEdit && s.canStabilize, checked: s.canStabilize ? s.isStabilized : nil),
          MenuItemSpec(command: .autoReframe, title: "縦動画に自動リフレーム", shortcut: nil, enabled: s.canEdit && s.canAutoReframe, checked: nil),
          MenuItemSpec(command: .motionTrack, title: "動きに追従させる", shortcut: nil, enabled: s.canEdit && s.canMotionTrack, checked: nil),
+         MenuItemSpec(command: .cameraAnalyze, title: "3Dカメラ解析", shortcut: nil, enabled: s.canEdit && s.canCameraAnalyze, checked: nil),
          MenuItemSpec(command: .pseudoCameraSheet, title: "擬似カメラロール…", shortcut: nil, enabled: s.canEdit && s.hasSelection, checked: nil, hint: "被写体を追う仮想カメラ"),
          MenuItemSpec(command: .compoundGroup, title: "複合クリップにまとめる", shortcut: nil, enabled: s.canEdit && s.canCompoundGroup, checked: nil),
          MenuItemSpec(command: .compoundUngroup, title: "複合クリップを解除", shortcut: nil, enabled: s.canEdit && s.canCompoundUngroup, checked: nil),
@@ -2122,6 +2127,7 @@ enum AppMenu {
             case .stabilizeToggle: m.toggleStabilizeSelected()
             case .autoReframe: m.openReframeSheet()
             case .motionTrack: m.trackMotionSelected()
+            case .cameraAnalyze: m.analyzeCameraTrack()
             case .groupClips: m.groupSelectedClips()
             case .ungroupClips: m.ungroupSelectedClips()
             case .groupToggleDisabled: m.toggleGroupDisabledSelected()

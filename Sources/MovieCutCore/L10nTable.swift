@@ -252,6 +252,7 @@ enum L10nTable {
         "前のマーカーへ": "Previous Marker",
         "前の空白へ": "Previous Gap",
         "動きに追従させる": "Track Motion",
+        "3Dカメラ解析": "3D Camera Analysis",
         "擬似カメラロール…": "Pseudo Camera Roll…",
         "動画の設定…": "Video Settings…",
         "台本から音声を作る": "Make Audio from Script",

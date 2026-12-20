@@ -122,9 +122,39 @@ struct TrackingSection: View {
                         ClipFollowControls(model: model, clip: clip)
                             .id(clip.id)
                     }
+
+                    if model.canAnalyzeCamera(clip) || clip.cameraTrack3D != nil {
+                        Divider()
+                        CameraTrackControls(model: model, clip: clip)
+                    }
                 }
             }
             .disabled(model.isLocked && model.objectTrackingProgress == nil)
+            }
+        }
+    }
+}
+
+/// 3D カメラ解析(フェーズ1)の入口: 解析・進捗・取消・結果消去。
+struct CameraTrackControls: View {
+    @ObservedObject var model: ProjectModel
+    let clip: Clip
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let p = model.cameraAnalysisProgress {
+                ProgressView(value: p) { Text(L10n.t("3Dカメラ解析をしています…")) }
+                Button(L10n.t("解析を中止")) { model.cancelCameraAnalysis() }
+            } else {
+                if model.canAnalyzeCamera(clip) {
+                    Button(L10n.t("3Dカメラ解析")) { model.analyzeCameraTrack(clipId: clip.id) }
+                        .help(L10n.t("映像の特徴点を追って、カメラの動き（3D）を解析します"))
+                }
+                if let track = clip.cameraTrack3D {
+                    Text(String(format: L10n.t("解析済み: %d サンプル"), track.poses.count))
+                        .font(.caption).foregroundStyle(.secondary)
+                    Button(L10n.t("解析結果を消す")) { _ = model.clearCameraTrack(clipId: clip.id) }
+                }
             }
         }
     }

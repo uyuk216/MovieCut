@@ -276,6 +276,12 @@ final class ProjectModel: ObservableObject {
     var splitLayoutTask: Task<Void, Never>?
     /// 実行中の追跡セッション(キャンセル用。保存しない)。
     var objectTrackingSession: ObjectTrackingSession? = nil
+    /// 3D カメラ解析(フェーズ1)実行中の進捗(0〜1。nil なら実行していない)。
+    @Published var cameraAnalysisProgress: Double? = nil
+    /// 3D カメラ解析の処理中(二重起動のガード)。
+    var isCameraAnalyzing = false
+    /// 実行中の 3D カメラ解析セッション(キャンセル用。保存しない)。
+    var cameraAnalysisSession: CameraAnalysisSession? = nil
     /// オブジェクトマスク作成中の進捗(0〜1。nil なら実行していない)。
     @Published var objectMaskProgress: Double? = nil
     /// 実行中のオブジェクトマスク作成セッション(キャンセル用。保存しない)。
