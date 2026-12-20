@@ -20,6 +20,7 @@ enum L10nTable {
         "位置のキーフレームが 2 つ以上あるときに、キーの間を曲線でつなぎます。": "When a clip has two or more position keyframes, the keys are connected with a curve.",
         "対応していない経路の値が入っています。そのまま保持されます。": "This clip contains an unsupported path value. It will be kept as is.",
         "経路モードにする": "Enable Path Mode",
+        "経路モードでは、区間の緩急はその時刻にキーがある軸のイージングで決まります（横位置のキーが優先されます）。縦位置のイージングだけを変えても、経路の緩急に効かないことがあります。": "In path mode, a segment's easing is set by the axis that has a key at that time (the horizontal position key takes priority). Changing only the vertical position's easing may not affect the path's easing.",
         "経路モードをやめる": "Disable Path Mode",
         "未解決のみ表示": "Show Open Only",
         "再生位置": "Playhead",

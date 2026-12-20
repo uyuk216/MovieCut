@@ -1375,6 +1375,15 @@ struct ClipInspector: View {
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
+        // 経路モード中の Ease 注記（第2段 UI 仕様・ゲート確定）: 区間の緩急は
+        // その時刻にキーがある軸の Ease（横位置が優先）で決まるため、縦位置の
+        // Ease だけを変えても効かないことがある。その旨を黙って空振りさせない。
+        if c.positionPath == "spline" {
+            Text(L10n.t("経路モードでは、区間の緩急はその時刻にキーがある軸のイージングで決まります（横位置のキーが優先されます）。縦位置のイージングだけを変えても、経路の緩急に効かないことがあります。"))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 
     /// 映像クリップの入力色空間(Log・HLG・Rec.2020 を Rec.709 の作業空間へ変換して描く)。未設定 = Rec.709(従来どおり)。

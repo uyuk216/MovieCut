@@ -355,6 +355,58 @@ public enum Animation {
         return (axisValue(of: "x", in: clip, at: t), axisValue(of: "y", in: clip, at: t))
     }
 
+
+    /// 経路表示用の折れ線の 1 点（クリップの頭からの秒と、その時刻の位置）。
+    public struct MotionPathSample: Equatable, Sendable {
+        public var t: Double
+        public var x: Double
+        public var y: Double
+        public init(t: Double, x: Double, y: Double) { self.t = t; self.x = x; self.y = y }
+    }
+
+    /// 経路モードのクリップの制御点列（フレーム跨ぎキャッシュ経由のサンプラーから）。
+    /// 経路モードでない／制御点が作れないクリップでは nil。
+    public static func motionPathControlPoints(in clip: Clip) -> [PathControlPoint]? {
+        guard clip.positionPath == "spline", let s = motionPathSampler(in: clip) else { return nil }
+        return s.points
+    }
+
+    /// 経路表示用の折れ線サンプル列（第2段 UI・経路表示）。
+    ///
+    /// 表示の不変条件（仕様で確定）: 制御点は必ず含む（端点を含む）。間引きは
+    /// 制御点と制御点の間の内側サンプルに対してだけ行い、内側サンプルの総数は
+    /// `maxInteriorSamples` 以下に収める（制御点はこの数に含めない）。制御点の
+    /// 位置はサンプラーの端点一致に頼らず、制御点の値をそのまま置く。
+    /// 区間ごとの既定は両端含み `samplesPerSegment` 点。制御点が 2 つ未満では nil。
+    public static func motionPathSamples(in clip: Clip, samplesPerSegment: Int = 16,
+                                         maxInteriorSamples: Int = 512) -> [MotionPathSample]? {
+        guard clip.positionPath == "spline", let s = motionPathSampler(in: clip),
+              s.points.count >= 2 else { return nil }
+        let pts = s.points
+        let segCount = pts.count - 1
+        var interior = max(0, samplesPerSegment - 1)
+        if interior * segCount > maxInteriorSamples {
+            interior = maxInteriorSamples / segCount
+        }
+        var out: [MotionPathSample] = []
+        out.reserveCapacity(pts.count + interior * segCount)
+        for i in 0..<segCount {
+            let a = pts[i], b = pts[i + 1]
+            out.append(MotionPathSample(t: a.t, x: a.x, y: a.y))
+            if interior > 0 {
+                for k in 1...interior {
+                    let t = a.t + (b.t - a.t) * Double(k) / Double(interior + 1)
+                    if let p = s.sample(at: t) {
+                        out.append(MotionPathSample(t: t, x: p.x, y: p.y))
+                    }
+                }
+            }
+        }
+        let last = pts[pts.count - 1]
+        out.append(MotionPathSample(t: last.t, x: last.x, y: last.y))
+        return out
+    }
+
     /// フレーム跨ぎサンプラーキャッシュ(評価の集約点で共有する、セッション内のみ)。
     static let samplerCache = MotionPathSamplerCache()
 

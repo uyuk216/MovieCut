@@ -79,6 +79,27 @@ struct PreviewView: NSViewRepresentable {
                 + model.screenFitContourCandidates.map { $0.points }
                 + model.screenFitFaceCandidates.map { $0.points }
         }
+        // 経路表示（モーションパス第2段・第2歩）: 経路モードで、制御点が 2 つ以上
+        // クリップ区間内にあるときだけ折れ線と制御点を出す。区間外の制御点は
+        // 描画・ドラッグの対象外（データ自体は触らない。仕様 5 節 14 項）。
+        // 点の座標は選択枠と同じ幾何（TransformBox.make の center）を通す。
+        if c.positionPath == "spline",
+           let cps = Animation.motionPathControlPoints(in: c),
+           let samples = Animation.motionPathSamples(in: c) {
+            let tol = model.keyTolerance
+            let inRange = cps.filter { $0.t >= -tol && $0.t <= c.duration + tol }
+            if inRange.count >= 2, let first = inRange.first, let last = inRange.last {
+                target.motionPathLine = samples
+                    .filter { $0.t >= first.t - 1e-9 && $0.t <= last.t + 1e-9 }
+                    .map { TransformBox.make(clip: c, objectSize: size, at: $0.t, canvas: canvas).center }
+                target.motionPathPoints = inRange.map {
+                    MotionPathPointRef(t: $0.t, point: TransformBox.make(clip: c, objectSize: size, at: $0.t, canvas: canvas).center)
+                }
+                if let idx = inRange.firstIndex(where: { abs($0.t - (time - c.start)) <= tol }) {
+                    target.motionPathCurrentIndex = idx
+                }
+            }
+        }
         return target
     }
 }
@@ -143,6 +164,18 @@ struct PreviewOverlayTarget: Equatable {
     var screenFitHandles: [ScreenFitHandleRef] = []
     /// 自動検出の候補の枠(四隅の列)。無ければ空。
     var screenFitCandidateOutlines: [[PlanePoint]] = []
+    /// 経路(モーションパス)の折れ線(キャンバス画素の中心点列、制御点を必ず含む)。空なら経路表示は出ない。
+    var motionPathLine: [CGPoint] = []
+    /// 経路の制御点(クリップ区間内のみ)。空なら出ない。
+    var motionPathPoints: [MotionPathPointRef] = []
+    /// 再生ヘッド時刻に一致する制御点の番号(motionPathPoints の添字)。無ければ nil。
+    var motionPathCurrentIndex: Int? = nil
+}
+
+/// 経路の制御点の取っ手(クリップの頭からの秒と、キャンバス画素の中心)。
+struct MotionPathPointRef: Equatable {
+    var t: Double
+    var point: CGPoint
 }
 
 /// 描画要求をまとめる(古い要求は捨てて、最新だけ描く)。
@@ -226,6 +259,10 @@ final class PreviewCanvasView: NSView {
     /// 当てはめ先の輪郭・候補の枠(線レイヤー)と点の取っ手(塗りレイヤー)。
     private let screenFitLineLayer = CAShapeLayer()
     private let screenFitHandleLayer = CAShapeLayer()
+    /// 経路(モーションパス)の折れ線・制御点・現在制御点(再生ヘッド一致)。
+    private let motionPathLineLayer = CAShapeLayer()
+    private let motionPathPointLayer = CAShapeLayer()
+    private let motionPathCurrentLayer = CAShapeLayer()
     private(set) var overlay: PreviewOverlayTarget?
     struct ManipulationDrag {
         var kind: DirectManipulation.Kind
@@ -240,6 +277,10 @@ final class PreviewCanvasView: NSView {
         var pen: PenRef? = nil
         /// 当てはめ先の点のドラッグのとき、その点(それ以外では nil)。
         var screenFit: ScreenFitHandleRef? = nil
+        /// 経路の制御点のドラッグのとき、その制御点の時刻(クリップの頭からの秒。それ以外では nil)。
+        var motionPath: Double? = nil
+        /// 経路の制御点のドラッグ開始時の、制御点の中心(キャンバスの画素)。
+        var motionPathPoint: CGPoint? = nil
         /// 回転ドラッグのときの累積角度(半周を超えても連続させる)。回転以外では nil。
         var rotationAccumulator: RotationAccumulator? = nil
     }
@@ -346,6 +387,18 @@ final class PreviewCanvasView: NSView {
         screenFitHandleLayer.strokeColor = NSColor(srgbRed: 0.05, green: 0.55, blue: 0.25, alpha: 1).cgColor
         screenFitHandleLayer.lineWidth = 1.25
         screenFitHandleLayer.isHidden = true
+        motionPathLineLayer.fillColor = nil
+        motionPathLineLayer.strokeColor = NSColor(srgbRed: 0.65, green: 0.5, blue: 1, alpha: 0.95).cgColor
+        motionPathLineLayer.lineWidth = 1.5
+        motionPathLineLayer.isHidden = true
+        motionPathPointLayer.fillColor = NSColor.white.cgColor
+        motionPathPointLayer.strokeColor = NSColor(srgbRed: 0.65, green: 0.5, blue: 1, alpha: 1).cgColor
+        motionPathPointLayer.lineWidth = 1.25
+        motionPathPointLayer.isHidden = true
+        motionPathCurrentLayer.fillColor = NSColor(srgbRed: 0.65, green: 0.5, blue: 1, alpha: 1).cgColor
+        motionPathCurrentLayer.strokeColor = NSColor.white.cgColor
+        motionPathCurrentLayer.lineWidth = 1.25
+        motionPathCurrentLayer.isHidden = true
         root.addSublayer(guideLayer)
         root.addSublayer(gridGuideLayer)
         matchGuideLayer.fillColor = nil
@@ -367,6 +420,9 @@ final class PreviewCanvasView: NSView {
         root.addSublayer(penHandleLayer)
         root.addSublayer(screenFitLineLayer)
         root.addSublayer(screenFitHandleLayer)
+        root.addSublayer(motionPathLineLayer)
+        root.addSublayer(motionPathPointLayer)
+        root.addSublayer(motionPathCurrentLayer)
         NotificationCenter.default.addObserver(self, selector: #selector(guidesChanged), name: PreviewGuideStore.didChange, object: nil)
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -624,11 +680,13 @@ final class PreviewCanvasView: NSView {
             warpLineLayer.isHidden = true; warpHandleLayer.isHidden = true
             penLineLayer.isHidden = true; penHandleLayer.isHidden = true
             screenFitLineLayer.isHidden = true; screenFitHandleLayer.isHidden = true
+            motionPathLineLayer.isHidden = true; motionPathPointLayer.isHidden = true; motionPathCurrentLayer.isHidden = true
             return
         }
         redrawWarpHandles(o)
         redrawPenHandles(o)
         redrawScreenFitHandles(o)
+        redrawMotionPath(o)
         let corners = o.box.corners.map { viewPoint($0, canvas: o.canvas) }
         let rot = viewPoint(o.box.rotationHandle, canvas: o.canvas)
         let top = viewPoint(CGPoint(x: (o.box.corners[0].x + o.box.corners[1].x) / 2, y: (o.box.corners[0].y + o.box.corners[1].y) / 2), canvas: o.canvas)
@@ -796,6 +854,53 @@ final class PreviewCanvasView: NSView {
         return nil
     }
 
+    /// 経路(モーションパス)の折れ線と制御点を描く。制御点は白塗りの丸、
+    /// 再生ヘッド時刻に一致する制御点は紫の塗りつぶしで区別する。
+    /// 経路が無ければ全レイヤーを隠す。
+    private func redrawMotionPath(_ o: PreviewOverlayTarget) {
+        guard o.motionPathLine.count >= 2, !o.motionPathPoints.isEmpty else {
+            CATransaction.begin(); CATransaction.setDisableActions(true)
+            motionPathLineLayer.isHidden = true; motionPathPointLayer.isHidden = true; motionPathCurrentLayer.isHidden = true
+            CATransaction.commit()
+            return
+        }
+        let line = CGMutablePath()
+        let pts = o.motionPathLine.map { viewPoint($0, canvas: o.canvas) }
+        line.move(to: pts[0])
+        for p in pts.dropFirst() { line.addLine(to: p) }
+        let handles = CGMutablePath()
+        for (i, ref) in o.motionPathPoints.enumerated() where i != o.motionPathCurrentIndex {
+            let c = viewPoint(ref.point, canvas: o.canvas)
+            handles.addEllipse(in: CGRect(x: c.x - 5, y: c.y - 5, width: 10, height: 10))
+        }
+        let current = CGMutablePath()
+        if let idx = o.motionPathCurrentIndex, o.motionPathPoints.indices.contains(idx) {
+            let c = viewPoint(o.motionPathPoints[idx].point, canvas: o.canvas)
+            current.addEllipse(in: CGRect(x: c.x - 5, y: c.y - 5, width: 10, height: 10))
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        motionPathLineLayer.path = line
+        motionPathPointLayer.path = handles
+        motionPathCurrentLayer.path = current
+        motionPathLineLayer.isHidden = false; motionPathPointLayer.isHidden = false
+        motionPathCurrentLayer.isHidden = o.motionPathCurrentIndex == nil
+        CATransaction.commit()
+    }
+
+    /// 経路の制御点へのヒットテスト(キャンバスの画素)。当たった点のうち最も近いものを返す。
+    private func motionPathHitTest(_ p: CGPoint, target o: PreviewOverlayTarget) -> MotionPathPointRef? {
+        guard !o.motionPathPoints.isEmpty, o.canvas.width > 0, o.canvas.height > 0 else { return nil }
+        let r = hitRadius(canvas: o.canvas)
+        var best: MotionPathPointRef? = nil
+        var bestDist = Double.greatestFiniteMagnitude
+        for ref in o.motionPathPoints {
+            let d = hypot(p.x - ref.point.x, p.y - ref.point.y)
+            if d <= r, d < bestDist { best = ref; bestDist = d }
+        }
+        return best
+    }
+
     /// 取っ手に反応する半径をキャンバスの画素に直したもの。
     private func hitRadius(canvas: CGSize) -> Double {
         let f = frameLayer.frame
@@ -895,6 +1000,16 @@ final class PreviewCanvasView: NSView {
             manipulation = ManipulationDrag(kind: .move, clipId: c.id, start: p, base: c, relTime: min(max(m.currentTime - c.start, 0), c.duration), name: "プレビューで変形", warp: h.kind)
             return true
         }
+        // 経路の制御点が次に手前(掴んだら、その制御点の値を両軸同時に動かす。時刻は動かさない)。
+        // 制御点が枠の角・回転ハンドルと重なる場合も経路側が勝つ(制御点は小さい点対象で意図が明確なため)
+        if let mp = motionPathHitTest(p, target: o) {
+            m.beginGesture()
+            manipulation = ManipulationDrag(kind: .move, clipId: c.id, start: p, base: c, relTime: min(max(m.currentTime - c.start, 0), c.duration), name: "プレビューで経路の制御点", motionPath: mp.t, motionPathPoint: mp.point)
+            snapTargets = collectSnapTargets(excluding: c.id, canvas: o.canvas)
+            snapBaseBox = nil
+            snappedVertical = nil; snappedHorizontal = nil; redrawSnapLines()
+            return true
+        }
         let kind: DirectManipulation.Kind, name: String
         switch o.box.hitTest(p, radius: hitRadius(canvas: o.canvas)) {
         case .body: kind = .move; name = "プレビューで移動"
@@ -977,6 +1092,35 @@ final class PreviewCanvasView: NSView {
             c = cc
         } else if let wk = d.warp {
             c = WarpDrag.apply(wk, to: d.base, at: d.relTime, tolerance: m.keyTolerance, canvas: p, box: o.box)
+        } else if let tau = d.motionPath, let startPt = d.motionPathPoint {
+            // 経路の制御点: 開始時の制御点位置 + ポインタ移動量が目標点。
+            // 点のスナップは PreviewSnap.snapPoint(拡縮ドラッグと同じ入口)。
+            // 書き込みの意味論(事前補完・変わった軸だけ・実効 Ease の引き継ぎ)は
+            // Core の MotionPathEditing が担保する。
+            if o.canvas.width > 0, o.canvas.height > 0 {
+                var target = CGPoint(x: startPt.x + (p.x - d.start.x), y: startPt.y + (p.y - d.start.y))
+                var vLine: Double?, hLine: Double?
+                if PreviewSnapStore.current, !snapDisabled, let targets = snapTargets {
+                    let r = PreviewSnap.snapPoint(target, targets: targets, threshold: snapThreshold(canvas: o.canvas))
+                    target = r.point
+                    vLine = r.verticalLine; hLine = r.horizontalLine
+                }
+                snappedVertical = vLine; snappedHorizontal = hLine
+                redrawSnapLines()
+                let startPos = Animation.position(in: d.base, at: tau)
+                // 「値が変わった」判定の閾値: 画面の 1pt 相当を位置値の単位へ換算
+                // (1pt はキャンバス画素で canvas/frame、その割合は 1/frame の寸法)
+                let f = frameLayer.frame
+                let thX = (f.width > 0 ? 1 / Double(f.width) : 0) / cameraZoom
+                let thY = (f.height > 0 ? 1 / Double(f.height) : 0) / cameraZoom
+                c = MotionPathEditing.movedControlPoint(
+                    in: d.base, at: tau, start: startPos,
+                    toX: startPos.x + (target.x - startPt.x) / o.canvas.width,
+                    toY: startPos.y + (target.y - startPt.y) / o.canvas.height,
+                    thresholdX: thX, thresholdY: thY, tolerance: m.keyTolerance)
+            } else {
+                c = d.base
+            }
         } else {
             // スナップ: ポインタ位置を補正してから DirectManipulation.apply に渡す(設定 ON のときだけ。⌘ 押下中は一時無効)
             var vLine: Double?, hLine: Double?
