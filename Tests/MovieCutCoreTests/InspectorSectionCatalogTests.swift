@@ -23,7 +23,7 @@ final class InspectorSectionCatalogTests: XCTestCase {
             "inspector.place", "inspector.compound", "inspector.scene", "inspector.effect", "inspector.transition",
             "inspector.blur", "inspector.visualizer", "inspector.shape", "inspector.speed", "inspector.stabilize",
             "inspector.mask", "inspector.audio",
-            "inspector.tracking", "inspector.physics", "inspector.objectMask", "inspector.hslMask", "inspector.warpMesh", "inspector.warpPuppet", "inspector.camera",
+            "inspector.tracking", "inspector.physics", "inspector.cameraAnchor", "inspector.objectMask", "inspector.hslMask", "inspector.warpMesh", "inspector.warpPuppet", "inspector.camera",
             "inspector.audioFx.basic", "inspector.audioFx.eq", "inspector.audioFx.comp", "inspector.audioFx.reverb",
             "inspector.audioFx.delay", "inspector.audioFx.norm", "inspector.audioFx.duck", "inspector.audioFx.vst3",
             "inspector.place.position", "inspector.place.transform", "inspector.place.crop", "inspector.place.look",

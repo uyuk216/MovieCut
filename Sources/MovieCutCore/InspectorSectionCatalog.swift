@@ -63,7 +63,7 @@ public enum InspectorSectionCatalog {
         top("speed", "速度", false), top("stabilize", "手ぶれ補正", false), top("mask", "形のマスク", false),
         top("audio", "音声", true),
         // 最上位(今回追加。従来は常に表示だったので既定は開)
-        top("tracking", "トラッキング", true), top("physics", "物理演算", true), top("objectMask", "オブジェクトマスク", true), top("hslMask", "HSLマスク", true),
+        top("tracking", "トラッキング", true), top("physics", "物理演算", true), top("cameraAnchor", "カメラアンカー", true), top("objectMask", "オブジェクトマスク", true), top("hslMask", "HSLマスク", true),
         top("warpMesh", "メッシュ変形", true), top("warpPuppet", "パペット変形", true), top("camera", "カメラ", true),
         // 音声エフェクト(AudioFxPanel / AudioFxExtendedPanel / VST3Panel)。active 付きは「効いている節だけ開く」が未保存の既定
         sub("inspector.audioFx.basic", "基本調整"),

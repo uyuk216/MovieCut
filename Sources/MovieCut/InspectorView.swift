@@ -622,6 +622,7 @@ struct ClipInspector: View {
                 MulticamClipSection(model: model, clip: c)
                 TrackingSection(model: model, clip: c)
                 PhysicsSection(model: model, clip: c)
+                CameraAnchorSection(model: model, clip: c)
                 ScreenFitSection(model: model, clip: c)
                 if c.type == .voice { disclose("voice", "セリフ") { voiceSections(c) } }
                 if c.type == .text { disclose("text", "文字", hideHeader: true) { textSections(c) } }

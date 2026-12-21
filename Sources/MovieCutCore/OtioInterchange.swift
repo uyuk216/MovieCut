@@ -229,7 +229,7 @@ public enum OtioExporter {
     static let preservedClipKeys: Set<String> = [
         "id", "type", "start", "duration", "offset", "src", "srcDuration", "x", "y", "scale", "opacity", "volume", "blur", "rotation",
         "flipH", "flipV", "crop", "speed", "keepPitch", "rampKeepPitch", "frameBlend", "pan", "color", "locked", "muted", "disabled", "blendMode",
-        "inputColorSpace", "treatAsVoice", "audioCategory", "note", "group", "followsProjectEnd", "tracking", "follow", "positionPath", "physics", "faceCapture"]
+        "inputColorSpace", "treatAsVoice", "audioCategory", "note", "group", "followsProjectEnd", "tracking", "follow", "positionPath", "physics", "faceCapture", "cameraAnchor"]
     /// 保持できず、あれば droppedFeatures に載せる Clip の属性(網羅テスト用)。
     static let reportedClipKeys: Set<String> = [
         "keyframes", "transitionIn", "transitionOut", "effects", "fadeIn", "fadeOut", "speedRamp", "reverse", "freeze", "audioFx",
@@ -303,6 +303,7 @@ public enum OtioExporter {
         if let v = clip.tracking, let j = OtioJSON.encodeValue(v) { mc["tracking"] = j }
         if let v = clip.follow, let j = OtioJSON.encodeValue(v) { mc["follow"] = j }
         if let v = clip.physics, let j = OtioJSON.encodeValue(v) { mc["physics"] = j }
+        if let v = clip.cameraAnchor, let j = OtioJSON.encodeValue(v) { mc["cameraAnchor"] = j }
         if let v = clip.faceCapture, let j = OtioJSON.encodeValue(v) { mc["faceCapture"] = j }
         if let v = clip.positionPath { mc["positionPath"] = v }
         if let v = clip.scriptSentenceId { mc["scriptSentenceId"] = v }
@@ -669,6 +670,11 @@ public enum OtioImporter {
             if let v = OtioJSON.decodeValue(FaceCaptureTrack.self, mc["faceCapture"]) {
                 let n = v.normalized
                 clip.faceCapture = n.hasValidSamples ? n : nil
+            }
+            if let v = OtioJSON.decodeValue(ClipCameraAnchor.self, mc["cameraAnchor"]) {
+                // プロジェクト読み込みと同じ作法: まず範囲に収め、それでも無効なら採用しない。
+                let n = v.normalized
+                clip.cameraAnchor = n.hasValid ? n : nil
             }
             if let v = mc["positionPath"] as? String, v == "spline" { clip.positionPath = v }
             if let v = mc["scriptSentenceId"] as? String { clip.scriptSentenceId = v }

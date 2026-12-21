@@ -423,6 +423,8 @@ public enum ClipEditing {
         right.follow = nil
         // 物理演算: 適用前の控えは元のクリップ全体に対するものなので、右半分は適用情報だけ外す(焼き込み済みキーは残る)
         right.physics = nil
+        // カメラアンカー: 控えは元のクリップ全体に対するものなので、右半分は適用情報だけ外す(物理と同じ。焼き込み済みキーは残る)
+        right.cameraAnchor = nil
         // 擬似カメラロールのカメラキーフレームも頭基準の時刻なので同じく振り分ける
         if let pc = clip.pseudoCamera {
             let parts = pc.split(at: cut)

@@ -738,6 +738,8 @@ public struct Clip: Codable, Equatable, Identifiable {
     public var screenFitRegions: [ScreenFitRegion]? = nil
     /// 3D カメラトラッキング: カメラ姿勢の時系列と復元した 3 次元点。未設定は書かない。定義は `CameraTrack3D.swift`。
     public var cameraTrack3D: CameraTrack3D? = nil
+    /// カメラアンカー(3D カメラ フェーズ2-B)の適用情報。無いときはファイルに書かない。結果は `keyframes` にも焼き込まれている(再適用・解除の基準として保持する)。定義は `CameraAnchor.swift`。
+    public var cameraAnchor: ClipCameraAnchor? = nil
     /// 顔モーションキャプチャの軌跡(量子化済みの rig 上書き)。無いときはファイルに書かない。定義は `FaceCapture.swift`。
     public var faceCapture: FaceCaptureTrack? = nil
     /// 画面内文字検出(OCR)の結果。未設定は書かない。
@@ -750,7 +752,7 @@ public struct Clip: Codable, Equatable, Identifiable {
     /// B-1(案B): 読み込み時に退避した既知キーの記録(ファイルには書かない。等しさにも入れない)
     public var salvageTracker = ExtraSalvageTracker()
 
-    static let knownKeys: Set<String> = ["id", "type", "voicevoxAccent", "subtitleText", "tachieId", "mouthDrive", "speakingOnly", "followsProjectEnd", "playsAnimation", "start", "duration", "offset", "src", "srcDuration", "x", "y", "scale", "opacity", "volume", "blur", "text", "fontSize", "color", "outline", "font", "charId", "subtitle", "w", "h", "strength", "shape", "blurMode", "bokehShape", "mosaicSize", "rotation", "flipH", "flipV", "crop", "keyframes", "transitionIn", "transitionOut", "effects", "fadeIn", "fadeOut", "fadeCurve", "speed", "reverse", "keepPitch", "rampKeepPitch", "freeze", "speedRamp", "frameBlend", "frameFlow", "audioFx", "pan", "channelMode", "textStyle", "textAnim", "textAnimOut", "textAnimLoop", "bubble", "counter", "valueRef", "duck", "visualizer", "stabilize", "stabilizeRoll", "rollingShutter", "lensCorrection", "tracks", "sceneId", "mask", "meshWarp", "puppetWarp", "blendMode", "group", "ruby", "charDecor", "figure", "note", "locked", "muted", "disabled", "treatAsVoice", "audioCategory", "tracking", "pseudoCamera", "planarTrack", "screenFitRegions", "cameraTrack3D", "screenText", "objectMask", "hslMask", "inputColorSpace", "gradeNodes", "shotMatch", "follow", "positionPath", "physics", "faceCapture"]
+    static let knownKeys: Set<String> = ["id", "type", "voicevoxAccent", "subtitleText", "tachieId", "mouthDrive", "speakingOnly", "followsProjectEnd", "playsAnimation", "start", "duration", "offset", "src", "srcDuration", "x", "y", "scale", "opacity", "volume", "blur", "text", "fontSize", "color", "outline", "font", "charId", "subtitle", "w", "h", "strength", "shape", "blurMode", "bokehShape", "mosaicSize", "rotation", "flipH", "flipV", "crop", "keyframes", "transitionIn", "transitionOut", "effects", "fadeIn", "fadeOut", "fadeCurve", "speed", "reverse", "keepPitch", "rampKeepPitch", "freeze", "speedRamp", "frameBlend", "frameFlow", "audioFx", "pan", "channelMode", "textStyle", "textAnim", "textAnimOut", "textAnimLoop", "bubble", "counter", "valueRef", "duck", "visualizer", "stabilize", "stabilizeRoll", "rollingShutter", "lensCorrection", "tracks", "sceneId", "mask", "meshWarp", "puppetWarp", "blendMode", "group", "ruby", "charDecor", "figure", "note", "locked", "muted", "disabled", "treatAsVoice", "audioCategory", "tracking", "pseudoCamera", "planarTrack", "screenFitRegions", "cameraTrack3D", "screenText", "objectMask", "hslMask", "inputColorSpace", "gradeNodes", "shotMatch", "follow", "positionPath", "physics", "faceCapture", "cameraAnchor"]
 
     public init() {}
 
@@ -1007,6 +1009,13 @@ public struct Clip: Codable, Equatable, Identifiable {
                 if n.hasValid { physics = n } else { extra["physics"] = raw }
             } else { extra["physics"] = raw }
         }
+        // カメラアンカー: まず範囲に収めてから判定する。それでも無効なら生データを extra に温存する(physics と同じ作法)
+        if let raw: JSONValue = l.value("cameraAnchor") {
+            if let v: ClipCameraAnchor = l.value("cameraAnchor") {
+                let n = v.normalized
+                if n.hasValid { cameraAnchor = n } else { extra["cameraAnchor"] = raw }
+            } else { extra["cameraAnchor"] = raw }
+        }
         // 経路モード: "spline" だけを有効値として読む。それ以外(未知の値・型違い)は捨てずに書き戻す
         if let raw: JSONValue = l.value("positionPath") {
             if l.string("positionPath") == "spline" { positionPath = "spline" } else { extra["positionPath"] = raw }
@@ -1217,6 +1226,7 @@ public struct Clip: Codable, Equatable, Identifiable {
         if let tr = tracking, tr.hasValidSamples { try c.encode(tr, forKey: AnyKey("tracking")) }
         if let f = follow, f.hasValid { try c.encode(f, forKey: AnyKey("follow")) }
         if let p = physics, p.hasValid { try c.encode(p, forKey: AnyKey("physics")) }
+        if let a = cameraAnchor, a.hasValid { try c.encode(a, forKey: AnyKey("cameraAnchor")) }
         if positionPath == "spline" { try c.encode("spline", forKey: AnyKey("positionPath")) }
         if let pc = pseudoCamera { try c.encode(pc, forKey: AnyKey("pseudoCamera")) }
         if let pt = planarTrack, pt.hasValidSamples { try c.encode(pt, forKey: AnyKey("planarTrack")) }
