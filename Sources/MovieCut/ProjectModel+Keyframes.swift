@@ -41,6 +41,33 @@ extension ProjectModel {
         return changed
     }
 
+    /// この項目の全キーを消して、現在の見た目を静的値に戻す。
+    @discardableResult
+    func clearKeyframes(_ key: String, clipId: String) -> Bool {
+        guard !isLocked, let c = clip(clipId), Animation.isAnimated(key, in: c) else { return false }
+        let local = clipTime(c)
+        setClipProperty({ _ = KeyframeEditing.clear(&$0, key: key, at: local) },
+                        name: "キーフレームを固定", clipId: clipId)
+        return true
+    }
+
+    /// タイムラインから項目別にキーを追加/削除する。プロジェクト全体のフレームへ合わせる。
+    @discardableResult
+    func toggleKeyframeAtTimeline(_ key: String, projectTime: Double, clipId: String) -> Bool {
+        guard !isLocked, let c = clip(clipId), Animation.keys(for: c).contains(key) else { return false }
+        let local = min(max(projectTime - c.start, 0), c.duration)
+        let fps = max(1, project.fps)
+        let snappedProject = min(max((c.start + local) * fps,
+                                     c.start * fps),
+                                 (c.start + c.duration) * fps).rounded() / fps
+        let target = min(max(snappedProject - c.start, 0), c.duration)
+        let had = KeyframeEditing.keyIndex(c, key: key, at: target, tolerance: keyTolerance) != nil
+        focusedAnimatableKey = key
+        setClipProperty({ _ = KeyframeEditing.toggle(&$0, key: key, at: target, tolerance: keyTolerance) },
+                        name: had ? "キーフレームの削除" : "キーフレームの追加", clipId: clipId)
+        return true
+    }
+
     /// 「キーフレームを追加/削除」(⌥⌘K): 最後に触った項目、無ければ動いている全項目(1 つでもここにキーがあれば全部消す、無ければ全部に足す)。
     @discardableResult
     func toggleKeyframeFromMenu() -> Bool {
@@ -121,6 +148,26 @@ extension ProjectModel {
     func setKeyed(_ key: String, _ value: Double, clipId: String? = nil) {
         focusedAnimatableKey = key
         setClipProperty(keyedChange(key, value), name: Self.undoName(forKey: key), clipId: clipId)
+    }
+
+    /// インスペクタの区間値欄: 再生ヘッドを動かさず、指定した既存キーだけを編集する。
+    func setKeyframeValue(_ key: String, _ value: Double, at localTime: Double, clipId: String) {
+        guard !isLocked else { return }
+        focusedAnimatableKey = key
+        let tol = keyTolerance
+        setClipProperty({ KeyframeEditing.setValue(&$0, key: key, value,
+                                                     at: localTime, tolerance: tol) },
+                        name: Self.undoName(forKey: key), clipId: clipId)
+    }
+
+    /// インスペクタの区間値欄のステッパー連続編集: 指定した既存キーだけを編集し、Undo は 1 つにまとめる。
+    func coalescedKeyframeValue(_ key: String, _ value: Double, at localTime: Double, clipId: String) {
+        guard !isLocked else { return }
+        focusedAnimatableKey = key
+        let tol = keyTolerance
+        coalescedClipProperty({ KeyframeEditing.setValue(&$0, key: key, value,
+                                                         at: localTime, tolerance: tol) },
+                              name: Self.undoName(forKey: key), clipId: clipId)
     }
 
     /// ステッパーなどの連続編集。
@@ -223,7 +270,12 @@ extension ProjectModel {
         guard let loc = ClipEditing.locate(clipId, in: base) else { return nil }
         var p = base
         var c = p.tracks[loc.track].clips[loc.index]
-        guard KeyframeEditing.moveKeys(&c, from: from, to: to, maxT: c.duration, tolerance: 1e-6) else { return nil }
+        let fps = max(base.fps, 1)
+        let frameSnapped = (to * fps).rounded() / fps
+        // ドラッグで離れてから掴んだフレームへ戻したら、ドラッグ開始時の
+        // スナップショットを返してジェスチャ自体を巻き戻す。
+        if abs(frameSnapped - from) <= 1e-6 { return base }
+        guard KeyframeEditing.moveKeys(&c, from: from, to: frameSnapped, maxT: c.duration, tolerance: 1e-6) else { return nil }
         p.tracks[loc.track].clips[loc.index] = c
         return p
     }

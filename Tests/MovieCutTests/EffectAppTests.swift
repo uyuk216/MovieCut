@@ -157,7 +157,7 @@ final class EffectAppTests: XCTestCase {
         XCTAssertTrue(m.toggleKeyframe("fx.0.radius", clipId: "v"))
         XCTAssertEqual(m.keyState("fx.0.radius", of: m.clip("v")!), .onKey)
         m.setKeyed("fx.0.radius", 30, clipId: "v")
-        XCTAssertEqual(m.clip("v")!.keyframes["fx.0.radius"]!.first!.v, 30, accuracy: 1e-9)
+        XCTAssertEqual(m.clip("v")!.keyframes["fx.0.radius"]!.map(\.v), [8, 30])
         XCTAssertEqual(m.clip("v")!.effects[0].params["radius"], 8)
         // 並べ替えてもキーはついてくる
         m.addEffect(.sepia)
