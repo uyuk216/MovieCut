@@ -103,6 +103,29 @@ final class KeyframeAppTests: XCTestCase {
         XCTAssertEqual(m.effectiveUndoManager.undoActionName, "キーフレームの削除")
     }
 
+    func testTimelineKeyActionDoesNothingOnLockedTrack() {
+        let m = makeModel()
+        m.selectedClipId = "a"
+        let clickedProjectTime = 3.013
+        // ロックされていないときは従来どおり追加できる
+        XCTAssertTrue(m.toggleKeyframeAtTimeline("x", projectTime: clickedProjectTime, clipId: "a"))
+        XCTAssertEqual(m.clip("a")?.keyframes["x"]?.count, 2)
+        XCTAssertEqual(m.focusedAnimatableKey, "x")
+        // トラックをロックすると、削除も追加も起きない(Undo も積まれない、フォーカスも動かない)
+        m.project.tracks[0].locked = true
+        XCTAssertFalse(m.toggleKeyframeAtTimeline("x", projectTime: clickedProjectTime, clipId: "a"))
+        XCTAssertEqual(m.clip("a")?.keyframes["x"]?.count, 2)
+        XCTAssertFalse(m.toggleKeyframeAtTimeline("y", projectTime: 4, clipId: "a"))
+        XCTAssertNil(m.clip("a")?.keyframes["y"])
+        XCTAssertEqual(m.focusedAnimatableKey, "x")
+        XCTAssertEqual(m.effectiveUndoManager.undoActionName, "キーフレームの追加")
+        // ロックを外せばまた動く
+        m.project.tracks[0].locked = nil
+        XCTAssertTrue(m.toggleKeyframeAtTimeline("x", projectTime: clickedProjectTime, clipId: "a"))
+        XCTAssertEqual(m.clip("a")?.keyframes["x"]?.map(\.t), [0])
+        XCTAssertEqual(undoCount(m), 2)
+    }
+
     func testTimelineDoubleClickAddsFocusedKeyOnFrameGrid() {
         let m = makeModel()
         m.pps = 100
