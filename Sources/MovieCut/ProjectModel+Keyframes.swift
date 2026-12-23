@@ -151,24 +151,28 @@ extension ProjectModel {
     }
 
     /// インスペクタの区間値欄: 再生ヘッドを動かさず、指定した既存キーだけを編集する。
-    /// 対象はアニメーション中の項目だけ(既存キーの時刻しか渡らない前提)で、時刻はクリップ内に収める。
+    /// 対象はアニメーション中の項目だけ。トリムで範囲外(負の時刻・duration より後ろ)に
+    /// 残ったキーも編集できるよう、時刻は丸めず、その時刻にキーがあるときだけ値を変える
+    /// (キーが無ければ何もしない。キーが増えることはない)。
     func setKeyframeValue(_ key: String, _ value: Double, at localTime: Double, clipId: String) {
         guard !isLocked, let c = clip(clipId), Animation.isAnimated(key, in: c) else { return }
+        let tol = keyTolerance
+        guard KeyframeEditing.keyIndex(c, key: key, at: localTime, tolerance: tol) != nil else { return }
         focusedAnimatableKey = key
-        let t = min(max(localTime, 0), c.duration), tol = keyTolerance
         setClipProperty({ KeyframeEditing.setValue(&$0, key: key, value,
-                                                     at: t, tolerance: tol) },
+                                                     at: localTime, tolerance: tol) },
                         name: Self.undoName(forKey: key), clipId: clipId)
     }
 
     /// インスペクタの区間値欄のステッパー連続編集: 指定した既存キーだけを編集し、Undo は 1 つにまとめる。
-    /// ガードと時刻の収め方は setKeyframeValue と同じ。
+    /// ガードは setKeyframeValue と同じ。
     func coalescedKeyframeValue(_ key: String, _ value: Double, at localTime: Double, clipId: String) {
         guard !isLocked, let c = clip(clipId), Animation.isAnimated(key, in: c) else { return }
+        let tol = keyTolerance
+        guard KeyframeEditing.keyIndex(c, key: key, at: localTime, tolerance: tol) != nil else { return }
         focusedAnimatableKey = key
-        let t = min(max(localTime, 0), c.duration), tol = keyTolerance
         coalescedClipProperty({ KeyframeEditing.setValue(&$0, key: key, value,
-                                                         at: t, tolerance: tol) },
+                                                         at: localTime, tolerance: tol) },
                               name: Self.undoName(forKey: key), clipId: clipId)
     }
 
@@ -273,14 +277,19 @@ extension ProjectModel {
         var p = base
         var c = p.tracks[loc.track].clips[loc.index]
         let fps = max(base.fps, 1)
-        // 吸着はプロジェクト時刻の格子で行う(タイムラインでキーを足す
-        // toggleKeyframeAtTimeline と同じ格子)。クリップ内時刻だけで丸めると、
-        // 開始位置が格子からずれたクリップでは元のキーのフレームと一致しない。
-        let frameSnapped = ((c.start + to) * fps).rounded() / fps - c.start
+        // 行き先はまずクリップ範囲に収める。端のキーを範囲外まで引っぱって
+        // 戻した場合も、収めた時刻で判定しないと「元のフレームに戻った」と
+        // みなせず、途中の位置で止まって Undo に積まれてしまう。
+        let toC = min(max(to, 0), c.duration)
         // ドラッグで離れてから掴んだフレームへ戻したら、ドラッグ開始時の
         // スナップショットを返してジェスチャ自体を巻き戻す。判定はフレーム単位:
         // 元のキーが格子からずれていても、同じフレームに戻れば巻き戻す。
-        if ((c.start + to) * fps).rounded() == ((c.start + from) * fps).rounded() { return base }
+        if ((c.start + toC) * fps).rounded() == ((c.start + from) * fps).rounded() { return base }
+        // 吸着はプロジェクト時刻の格子で行う(タイムラインでキーを足す
+        // toggleKeyframeAtTimeline と同じ格子)。クリップ内時刻だけで丸めると、
+        // 開始位置が格子からずれたクリップでは元のキーのフレームと一致しない。
+        // 吸着後の時刻もクリップ範囲に収める。
+        let frameSnapped = min(max(((c.start + toC) * fps).rounded() / fps - c.start, 0), c.duration)
         guard KeyframeEditing.moveKeys(&c, from: from, to: frameSnapped, maxT: c.duration, tolerance: 1e-6) else { return nil }
         p.tracks[loc.track].clips[loc.index] = c
         return p

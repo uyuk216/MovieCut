@@ -150,6 +150,8 @@ enum L10nTable {
         "カスタム…": "Custom…",
         "キャラクターを追加": "Add Character",
         "キーフレームを追加/削除": "Add/Remove Keyframe",
+        "キーを追加: %@": "Add Key: %@",
+        "この時刻のキーを削除: %@": "Remove Key at This Time: %@",
         "キーボードショートカット一覧": "Keyboard Shortcuts",
         "クリップをコピー": "Copy Clips",
         "クリップを分割": "Split Clip",

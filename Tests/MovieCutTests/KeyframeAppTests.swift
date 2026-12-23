@@ -505,6 +505,89 @@ final class KeyframeAppTests: XCTestCase {
         XCTAssertEqual(undoCountSteps(m), steps, "行って戻しただけなら Undo に積まれない")
     }
 
+    func testKeyDragReleasePositionSnapsToProjectGridWithOffGridClipStart() {
+        // 開始が格子からずれたクリップ(start 2.005)では、離した位置もプロジェクト
+        // 時刻の格子に吸着すること。クリップ内時刻だけで丸めると 1.5 になってしまう。
+        let m = makeModel()
+        m.pps = 100; m.snapEnabled = false
+        m.selectedClipId = "a"
+        m.project.tracks[0].clips[0].start = 2.005
+        m.project.tracks[0].clips[0].keyframes["x"] = [Keyframe(t: 0.995, v: 0.5)]
+        let (canvas, window) = makeCanvas(m)
+        _ = window
+        let c = m.clip("a")!
+        let p = canvas.keyframeDiamondCenters(c, rect: canvas.geometry.clipRect(start: c.start, duration: c.duration, track: 0))[0].point
+        canvas.mouseDown(at: p)
+        canvas.mouseDragged(to: NSPoint(x: p.x + 50, y: p.y))   // +0.5 秒先で離す
+        canvas.mouseUp()
+        // プロジェクト時刻 3.5 秒 = クリップ内 1.495 秒(クリップ内丸めの 1.5 ではない)
+        XCTAssertEqual(m.clip("a")?.keyframes["x"]?.first?.t ?? -1, 1.495, accuracy: 1e-6)
+    }
+
+    func testKeyDragBeyondClipStartAndBackRegistersNothing() {
+        // 時刻 0 のキーを右へ動かしてから、クリップの頭より左まで行き過ぎて離しても、
+        // 元の位置に戻ったものとして扱い、キーも Undo も変わらないこと。
+        let m = makeModel()
+        m.pps = 100; m.snapEnabled = false
+        m.selectedClipId = "a"
+        m.project.tracks[0].clips[0].keyframes["x"] = [Keyframe(t: 0, v: 0.5)]
+        let (canvas, window) = makeCanvas(m)
+        _ = window
+        let c = m.clip("a")!
+        let p = canvas.keyframeDiamondCenters(c, rect: canvas.geometry.clipRect(start: c.start, duration: c.duration, track: 0))[0].point
+        let steps = undoCountSteps(m)
+        canvas.mouseDown(at: p)
+        canvas.mouseDragged(to: NSPoint(x: p.x + 50, y: p.y))    // 右へ 0.5 秒
+        canvas.mouseDragged(to: NSPoint(x: p.x - 100, y: p.y))   // 頭より左へ行き過ぎる
+        canvas.mouseUp()
+        XCTAssertEqual(m.clip("a")?.keyframes["x"]?.map(\.t), [0], "元の位置へ戻ればキーは動かない")
+        XCTAssertEqual(undoCountSteps(m), steps, "行って戻しただけなら Undo に積まれない")
+    }
+
+    func testKeyDragBeyondClipEndAndBackRegistersNothing() {
+        // duration のキーでも同じこと: 左へ動かしてから尻より右へ行き過ぎて離しても、
+        // 元の位置に戻ったものとして扱い、キーも Undo も変わらないこと。
+        let m = makeModel()
+        m.pps = 100; m.snapEnabled = false
+        m.selectedClipId = "a"
+        m.project.tracks[0].clips[0].keyframes["x"] = [Keyframe(t: 4, v: 0.5)]
+        let (canvas, window) = makeCanvas(m)
+        _ = window
+        let c = m.clip("a")!
+        let p = canvas.keyframeDiamondCenters(c, rect: canvas.geometry.clipRect(start: c.start, duration: c.duration, track: 0))[0].point
+        let steps = undoCountSteps(m)
+        canvas.mouseDown(at: p)
+        canvas.mouseDragged(to: NSPoint(x: p.x - 50, y: p.y))    // 左へ 0.5 秒
+        canvas.mouseDragged(to: NSPoint(x: p.x + 100, y: p.y))   // 尻より右へ行き過ぎる
+        canvas.mouseUp()
+        XCTAssertEqual(m.clip("a")?.keyframes["x"]?.map(\.t), [4], "元の位置へ戻ればキーは動かない")
+        XCTAssertEqual(undoCountSteps(m), steps, "行って戻しただけなら Undo に積まれない")
+    }
+
+    func testEndpointEditOnTrimmedClipEditsOutOfRangeKeyWithoutAddingKeys() {
+        // 尻を詰めたクリップではキーが duration の外に残る。そのキーを両端値の欄で
+        // 編集しても、キーは増えず、範囲外のキーの値だけが変わること。
+        let m = makeModel()
+        var c = clip("a", .image, start: 2, dur: 4)
+        c.keyframes["x"] = [Keyframe(t: 0, v: 0.2), Keyframe(t: 4, v: 0.8)]
+        c.duration = 3   // 尻を詰めた状態(時刻 4 のキーは範囲外に残る)
+        m.project.tracks[0].clips[0] = c
+        m.setKeyframeValue("x", 0.5, at: 4, clipId: "a")
+        XCTAssertEqual(m.clip("a")?.keyframes["x"]?.map(\.t), [0, 4], "キーは増えない")
+        XCTAssertEqual(m.clip("a")?.keyframes["x"]?.map(\.v), [0.2, 0.5], "範囲外のキーの値が変わる")
+        m.coalescedKeyframeValue("x", 0.6, at: 4, clipId: "a")
+        m.flushCoalesced()
+        XCTAssertEqual(m.clip("a")?.keyframes["x"]?.map(\.t), [0, 4], "ステッパー経由でもキーは増えない")
+        XCTAssertEqual(m.clip("a")?.keyframes["x"]?.map(\.v), [0.2, 0.6])
+        // 頭を詰めたクリップではキーが負の時刻に残る。そのキーも同じように編集できること。
+        var c2 = clip("a", .image, start: 2, dur: 4)
+        c2.keyframes["x"] = [Keyframe(t: -1, v: 0.3), Keyframe(t: 2, v: 0.7)]
+        m.project.tracks[0].clips[0] = c2
+        m.setKeyframeValue("x", 0.45, at: -1, clipId: "a")
+        XCTAssertEqual(m.clip("a")?.keyframes["x"]?.map(\.t), [-1, 2], "負の時刻のキーもキーは増えない")
+        XCTAssertEqual(m.clip("a")?.keyframes["x"]?.map(\.v), [0.45, 0.7], "負の時刻のキーの値が変わる")
+    }
+
     func testCoalescedKeyframeValueStepsMergeIntoOneUndoStep() {
         let m = makeModel()
         m.selectedClipId = "a"
