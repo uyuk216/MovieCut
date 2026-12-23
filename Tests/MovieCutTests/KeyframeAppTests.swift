@@ -588,6 +588,24 @@ final class KeyframeAppTests: XCTestCase {
         XCTAssertEqual(m.clip("a")?.keyframes["x"]?.map(\.v), [0.45, 0.7], "負の時刻のキーの値が変わる")
     }
 
+    func testEndpointEditAtTimeWithoutKeyDoesNothing() {
+        // 両端値の欄の編集は、その時刻にキーがあるときだけ値を変える。キーが無い時刻で
+        // 呼んでも、キーは増えず、既存キーの値も Undo も変わらないこと(ガードの守り)。
+        let m = makeModel()
+        var c = clip("a", .image, start: 2, dur: 4)
+        c.keyframes["x"] = [Keyframe(t: 0, v: 0.2), Keyframe(t: 4, v: 0.8)]
+        m.project.tracks[0].clips[0] = c
+        let steps = undoCountSteps(m)
+        m.setKeyframeValue("x", 0.9, at: 2, clipId: "a")
+        XCTAssertEqual(m.clip("a")?.keyframes["x"]?.map(\.t), [0, 4], "キーが無い時刻ではキーは増えない")
+        XCTAssertEqual(m.clip("a")?.keyframes["x"]?.map(\.v), [0.2, 0.8], "既存キーの値も変わらない")
+        m.coalescedKeyframeValue("x", 0.9, at: 2, clipId: "a")
+        m.flushCoalesced()
+        XCTAssertEqual(m.clip("a")?.keyframes["x"]?.map(\.t), [0, 4], "ステッパー経由でもキーは増えない")
+        XCTAssertEqual(m.clip("a")?.keyframes["x"]?.map(\.v), [0.2, 0.8])
+        XCTAssertEqual(undoCountSteps(m), steps, "何も起きなければ Undo にも積まれない")
+    }
+
     func testCoalescedKeyframeValueStepsMergeIntoOneUndoStep() {
         let m = makeModel()
         m.selectedClipId = "a"
