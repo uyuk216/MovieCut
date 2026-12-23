@@ -462,6 +462,49 @@ final class KeyframeAppTests: XCTestCase {
         XCTAssertEqual(undoCountSteps(m), steps)
     }
 
+    func testKeyDragThereAndBackWithOffGridClipStartRegistersNothing() {
+        // クリップの開始位置がフレーム格子からずれている(start 2.005、60fps)。
+        // タイムラインで足したキーはプロジェクト格子に乗るので、クリップ内では
+        // 0.995 秒(プロジェクト 3.0 秒)のように格子からずれた位置になる。
+        // 吸着はプロジェクト時刻の格子で行い、掴んだフレームへ戻せば巻き戻ること。
+        let m = makeModel()
+        m.pps = 100; m.snapEnabled = false
+        m.selectedClipId = "a"
+        m.project.tracks[0].clips[0].start = 2.005
+        m.project.tracks[0].clips[0].keyframes["x"] = [Keyframe(t: 0.995, v: 0.5)]
+        let (canvas, window) = makeCanvas(m)
+        _ = window
+        let c = m.clip("a")!
+        let p = canvas.keyframeDiamondCenters(c, rect: canvas.geometry.clipRect(start: c.start, duration: c.duration, track: 0))[0].point
+        let steps = undoCountSteps(m)
+        canvas.mouseDown(at: p)
+        canvas.mouseDragged(to: NSPoint(x: p.x + 50, y: p.y))
+        canvas.mouseDragged(to: p)
+        canvas.mouseUp()
+        XCTAssertEqual(m.clip("a")?.keyframes["x"]?.map(\.t), [0.995], "元のフレームへ戻せばキーは動かない")
+        XCTAssertEqual(undoCountSteps(m), steps, "行って戻しただけなら Undo に積まれない")
+    }
+
+    func testKeyDragThereAndBackWithOffGridKeyRegistersNothing() {
+        // キー自体が格子からずれている(クリップ内 1.005 秒 = プロジェクト 3.005 秒)。
+        // 同じフレームへ戻せば、キーが格子へ吸着してずれたり Undo に積まれたりしないこと。
+        let m = makeModel()
+        m.pps = 100; m.snapEnabled = false
+        m.selectedClipId = "a"
+        m.project.tracks[0].clips[0].keyframes["x"] = [Keyframe(t: 1.005, v: 0.5)]
+        let (canvas, window) = makeCanvas(m)
+        _ = window
+        let c = m.clip("a")!
+        let p = canvas.keyframeDiamondCenters(c, rect: canvas.geometry.clipRect(start: c.start, duration: c.duration, track: 0))[0].point
+        let steps = undoCountSteps(m)
+        canvas.mouseDown(at: p)
+        canvas.mouseDragged(to: NSPoint(x: p.x + 50, y: p.y))
+        canvas.mouseDragged(to: p)
+        canvas.mouseUp()
+        XCTAssertEqual(m.clip("a")?.keyframes["x"]?.map(\.t), [1.005], "格子からずれたキーも元の位置のまま")
+        XCTAssertEqual(undoCountSteps(m), steps, "行って戻しただけなら Undo に積まれない")
+    }
+
     func testCoalescedKeyframeValueStepsMergeIntoOneUndoStep() {
         let m = makeModel()
         m.selectedClipId = "a"

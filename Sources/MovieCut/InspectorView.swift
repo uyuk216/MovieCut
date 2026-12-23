@@ -222,7 +222,7 @@ struct InspectorField<Content: View>: View {
                 }
                 if let endpoints = key.endpoints {
                     HStack(spacing: 4) {
-                        Text("前のキー \(endpoints.startTime, format: .number.precision(.fractionLength(2)))秒")
+                        Text(String(format: L10n.t("前のキー %.2f秒"), endpoints.startTime))
                             .font(MCDesign.Font.badge).foregroundStyle(.secondary)
                         NumField(value: endpoints.startValue, step: 0.01, decimals: 3,
                                  clamp: key.clampValue, onCommit: key.setStartValue,
@@ -230,7 +230,7 @@ struct InspectorField<Content: View>: View {
                         .frame(width: 72)
                     }
                     HStack(spacing: 4) {
-                        Text("次のキー \(endpoints.endTime, format: .number.precision(.fractionLength(2)))秒")
+                        Text(String(format: L10n.t("次のキー %.2f秒"), endpoints.endTime))
                             .font(MCDesign.Font.badge).foregroundStyle(.secondary)
                         NumField(value: endpoints.endValue, step: 0.01, decimals: 3,
                                  clamp: key.clampValue, onCommit: key.setEndValue,
@@ -238,7 +238,7 @@ struct InspectorField<Content: View>: View {
                         .frame(width: 72)
                     }
                 } else if key.state == .none {
-                    Text("◇でキーフレームを開始")
+                    Text(L10n.t("◇でキーフレームを開始"))
                         .font(.caption2)
                         .foregroundStyle(.tertiary)
                 }

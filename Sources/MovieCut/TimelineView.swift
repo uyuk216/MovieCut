@@ -2262,7 +2262,10 @@ final class TimelineCanvas: NSView {
             let local = min(max(projectTime - c.start, 0), c.duration)
             let hasKey = KeyframeEditing.keyIndex(c, key: key, at: local,
                                                    tolerance: m.keyTolerance) != nil
-            let title = hasKey ? "この時刻のキーを削除: \(key)" : "キーを追加: \(key)"
+            // エフェクトの引数はインスペクタと同じ表示名(EffectParamSpec.label)で出す。
+            // それ以外の項目には一元的な表示名の仕組みが無いので、従来どおりキー名のまま。
+            let name = EffectKey.spec(key, in: c)?.label ?? key
+            let title = hasKey ? "この時刻のキーを削除: \(name)" : "キーを追加: \(name)"
             let item = NSMenuItem(title: title, action: #selector(MenuAction.run), keyEquivalent: "")
             let action = MenuAction { [weak m] in
                 _ = m?.toggleKeyframeAtTimeline(key, projectTime: projectTime, clipId: clipId)
