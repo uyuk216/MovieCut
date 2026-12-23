@@ -476,10 +476,12 @@ final class AudioFxTests: XCTestCase {
         XCTAssertTrue(Animation.keys(for: { var i = Clip(); i.type = .image; return i }()).allSatisfy { $0 != "volume" })
         c.volume = 0.8
         XCTAssertTrue(KeyframeEditing.toggle(&c, key: "volume", at: 1, tolerance: 0.01))
-        XCTAssertEqual(c.keyframes["volume"]?.first?.v, 0.8)
+        XCTAssertEqual(c.keyframes["volume"]?.map(\.v), [0.8, 0.8])
         KeyframeEditing.setValue(&c, key: "volume", 5, at: 1, tolerance: 0.01)
-        XCTAssertEqual(c.keyframes["volume"]?.first?.v, 2)                         // 範囲 0〜2 に収める
-        XCTAssertTrue(KeyframeEditing.toggle(&c, key: "volume", at: 1, tolerance: 0.01))   // 最後の 1 つを消すと設定値に戻る
-        XCTAssertNil(c.keyframes["volume"]); XCTAssertEqual(c.volume, 2)
+        XCTAssertEqual(c.keyframes["volume"]?.map(\.v), [0.8, 2])                         // 範囲 0〜2 に収める
+        XCTAssertTrue(KeyframeEditing.toggle(&c, key: "volume", at: 1, tolerance: 0.01))   // 先頭キーが残る
+        XCTAssertEqual(c.keyframes["volume"]?.map(\.t), [0])
+        XCTAssertTrue(KeyframeEditing.toggle(&c, key: "volume", at: 0, tolerance: 0.01))
+        XCTAssertNil(c.keyframes["volume"]); XCTAssertEqual(c.volume, 0.8)
     }
 }

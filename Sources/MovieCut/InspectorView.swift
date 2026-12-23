@@ -125,6 +125,13 @@ struct InspectorGuideCard: View {
 }
 
 /// 項目のキーフレームの操作(◇ と ◀ ▶)に必要なもの。
+struct KeyframeEndpointValues {
+    var startTime: Double
+    var startValue: Double
+    var endTime: Double
+    var endValue: Double
+}
+
 struct KeyframeControl {
     var state: KeyframeEditing.KeyState
     var canPrev: Bool
@@ -135,12 +142,24 @@ struct KeyframeControl {
     /// ここのキーから次のキーまでのイージング(ここにキーがあり、次のキーもあるときだけ)。曲線エディタを出す。
     var ease: Ease? = nil
     var setEase: (Ease) -> Void = { _ in }
+    /// 再生ヘッドを動かさずに編集できる、現在区間の両端キー。
+    var endpoints: KeyframeEndpointValues? = nil
+    var clampValue: (Double) -> Double = { $0 }
+    var setStartValue: (Double) -> Void = { _ in }
+    var setEndValue: (Double) -> Void = { _ in }
+    /// ステッパーの連続押し用(Undo を 1 つにまとめる)。nil なら setStartValue/setEndValue を使う。
+    var stepStartValue: ((Double) -> Void)? = nil
+    var stepEndValue: ((Double) -> Void)? = nil
+    var canReset: Bool = false
+    var reset: () -> Void = {}
 }
 
 /// ◇(キーなし)/ ◆(ここにキーがある)/ 半塗り(動く項目だが、ここにキーは無い)。
 struct KeyframeDiamond: View {
     let state: KeyframeEditing.KeyState
     let action: () -> Void
+    var canReset: Bool = false
+    var reset: () -> Void = {}
 
     static func symbol(_ s: KeyframeEditing.KeyState) -> String {
         switch s {
@@ -150,7 +169,18 @@ struct KeyframeDiamond: View {
         }
     }
 
+    @ViewBuilder
     var body: some View {
+        if canReset && state != .none {
+            diamond.contextMenu {
+                Button(L10n.t("キーフレームを固定値に戻す"), action: reset)
+            }
+        } else {
+            diamond
+        }
+    }
+
+    private var diamond: some View {
         Button(action: action) {
             Image(systemName: Self.symbol(state))
                 .font(MCDesign.Font.body)
@@ -159,7 +189,7 @@ struct KeyframeDiamond: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(L10n.t(state == .onKey ? "ここのキーフレームを消す" : "ここにキーフレームを足す"))
+        .help(L10n.t(state == .onKey ? "アニメーションのキーを消す" : "アニメーションのキーを打つ"))
         .accessibilityLabel(L10n.t(state == .onKey ? "キーフレームを消す" : "キーフレームを追加"))
     }
 }
@@ -187,7 +217,30 @@ struct InspectorField<Content: View>: View {
                 HStack(spacing: 2) {
                     content
                     if let ease = key.ease { EaseCurveButton(ease: ease, onCommit: key.setEase) }
-                    KeyframeDiamond(state: key.state, action: key.toggle)
+                    KeyframeDiamond(state: key.state, action: key.toggle,
+                                    canReset: key.canReset, reset: key.reset)
+                }
+                if let endpoints = key.endpoints {
+                    HStack(spacing: 4) {
+                        Text(String(format: L10n.t("前のキー %.2f秒"), endpoints.startTime))
+                            .font(MCDesign.Font.badge).foregroundStyle(.secondary)
+                        NumField(value: endpoints.startValue, step: 0.01, decimals: 3,
+                                 clamp: key.clampValue, onCommit: key.setStartValue,
+                                 onStep: key.stepStartValue ?? key.setStartValue)
+                        .frame(width: 72)
+                    }
+                    HStack(spacing: 4) {
+                        Text(String(format: L10n.t("次のキー %.2f秒"), endpoints.endTime))
+                            .font(MCDesign.Font.badge).foregroundStyle(.secondary)
+                        NumField(value: endpoints.endValue, step: 0.01, decimals: 3,
+                                 clamp: key.clampValue, onCommit: key.setEndValue,
+                                 onStep: key.stepEndValue ?? key.setEndValue)
+                        .frame(width: 72)
+                    }
+                } else if key.state == .none {
+                    Text(L10n.t("◇でキーフレームを開始"))
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
                 }
             } else {
                 content
@@ -487,6 +540,22 @@ struct ClipInspector: View {
     private func keyControl(_ key: String?) -> KeyframeControl? {
         guard let key, let c = clip, Animation.keys(for: c).contains(key) else { return nil }
         let rel = model.currentTime - c.start, tol = model.keyTolerance
+        let keys = c.keyframes[key] ?? []
+        let endpoints: KeyframeEndpointValues? = {
+            guard keys.count >= 2 else { return nil }
+            let startIndex: Int
+            if let exact = keys.firstIndex(where: { abs($0.t - rel) <= tol }) {
+                startIndex = exact < keys.count - 1 ? exact : exact - 1
+            } else if let next = keys.firstIndex(where: { $0.t > rel }) {
+                startIndex = max(0, next - 1)
+            } else {
+                startIndex = keys.count - 2
+            }
+            let start = keys[startIndex]
+            let end = keys[startIndex + 1]
+            return KeyframeEndpointValues(startTime: start.t, startValue: start.v,
+                                          endTime: end.t, endValue: end.v)
+        }()
         return KeyframeControl(
             state: model.keyState(key, of: c),
             canPrev: KeyframeEditing.previousKeyTime(c, key: key, before: rel, tolerance: tol) != nil,
@@ -495,7 +564,15 @@ struct ClipInspector: View {
             prev: { model.seekKeyframe(forward: false, key: key) },
             next: { model.seekKeyframe(forward: true, key: key) },
             ease: KeyframeEditing.segmentEase(c, key: key, at: rel, tolerance: tol),
-            setEase: { model.setKeyEase(key, $0, clipId: clipId) })
+            setEase: { model.setKeyEase(key, $0, clipId: clipId) },
+            endpoints: endpoints,
+            clampValue: { Animation.clamp(key, $0, type: c.type) },
+            setStartValue: { model.setKeyframeValue(key, $0, at: endpoints?.startTime ?? rel, clipId: clipId) },
+            setEndValue: { model.setKeyframeValue(key, $0, at: endpoints?.endTime ?? rel, clipId: clipId) },
+            stepStartValue: { model.coalescedKeyframeValue(key, $0, at: endpoints?.startTime ?? rel, clipId: clipId) },
+            stepEndValue: { model.coalescedKeyframeValue(key, $0, at: endpoints?.endTime ?? rel, clipId: clipId) },
+            canReset: true,
+            reset: { _ = model.clearKeyframes(key, clipId: clipId) })
     }
 
     /// 項目の、再生ヘッドでの値(キーがあれば補間後)。

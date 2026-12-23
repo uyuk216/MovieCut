@@ -1364,13 +1364,30 @@ final class TimelineCanvas: NSView {
 
     private func drawKeyframeDiamonds(_ c: Clip, rect r: CGRect, ctx: CGContext) {
         let h = Self.diamondHalf
+        let focus = model?.focusedAnimatableKey
+        let entries = c.keyframes.flatMap { key, keys in
+            keys.filter { $0.t >= -1e-9 && $0.t <= c.duration + 1e-9 }
+                .map { (key: key, time: $0.t) }
+        }
+        let ordered: [(key: String, time: Double)]
+        if let focus {
+            ordered = entries.filter { $0.key != focus } + entries.filter { $0.key == focus }
+        } else {
+            ordered = entries
+        }
         ctx.saveGState()
         ctx.clip(to: r.insetBy(dx: 0, dy: 0))
-        for (_, pt) in keyframeDiamondCenters(c, rect: r) {
+        for entry in ordered {
+            let pt = NSPoint(x: r.minX + CGFloat(entry.time * geometry.pps), y: r.maxY - 7)
             let d = NSBezierPath()
             d.move(to: NSPoint(x: pt.x, y: pt.y - h)); d.line(to: NSPoint(x: pt.x + h, y: pt.y))
             d.line(to: NSPoint(x: pt.x, y: pt.y + h)); d.line(to: NSPoint(x: pt.x - h, y: pt.y)); d.close()
-            NSColor.white.setFill(); d.fill()
+            if focus == nil || entry.key == focus {
+                NSColor.controlAccentColor.setFill()
+            } else {
+                NSColor.white.withAlphaComponent(0.30).setFill()
+            }
+            d.fill()
             d.lineWidth = 1
             NSColor(white: 0, alpha: 0.65).setStroke(); d.stroke()
         }
@@ -1388,6 +1405,13 @@ final class TimelineCanvas: NSView {
             if best == nil || d < best!.1 { best = (t, d) }
         }
         return best.map { (id, $0.0) }
+    }
+
+    func keyframeRowHit(clipId: String, at p: NSPoint) -> Bool {
+        guard let loc = ClipEditing.locate(clipId, in: project) else { return false }
+        let c = project.tracks[loc.track].clips[loc.index]
+        let r = geometry.clipRect(start: c.start, duration: c.duration, track: loc.track)
+        return r.minX <= p.x && p.x <= r.maxX && p.y >= r.maxY - 14 && p.y <= r.maxY
     }
 
     // MARK: 音量包絡線(選択クリップの内側)
@@ -1519,6 +1543,23 @@ final class TimelineCanvas: NSView {
         // 菱形(下端)と包絡線の点(音量 0 のとき下端近く)は重なることがあるので、両方に当たるときは中心に近い方を選ぶ
         let kHit = keyframeHit(at: p)
         let vHit = volumePointHit(at: p)
+        if clickCount >= 2, kHit == nil, vHit == nil,
+           let id = clipId(at: p), keyframeRowHit(clipId: id, at: p),
+           let m = model, !m.isLocked,
+           let loc = ClipEditing.locate(id, in: m.project),
+           !m.project.tracks[loc.track].isLocked {
+            if !m.selectedClipIDs.contains(id) { m.selectOnly(id) }
+            let projectTime = geometry.time(forX: p.x)
+            let local = min(max(projectTime - m.clip(id)!.start, 0), m.clip(id)!.duration)
+            if let key = m.keyframeTargetKey,
+               !(m.clip(id)!.keyframes[key] ?? []).contains(where: { abs($0.t - local) <= m.keyTolerance }) {
+                _ = m.toggleKeyframeAtTimeline(key, projectTime: projectTime, clipId: id)
+            } else if let menu = keyframeContextMenu(clipId: id, projectTime: projectTime) {
+                menu.popUp(positioning: nil, at: p, in: self)
+            }
+            needsDisplay = true
+            return
+        }
         var useVolume = false
         if let vh = vHit, let m = model, !m.isLocked {
             useVolume = true
@@ -1646,8 +1687,6 @@ final class TimelineCanvas: NSView {
             let target = kd.time + geometry.time(forX: p.x) - kd.downTime
             if let moved = model?.projectMovingKeys(base: kd.base, clipId: kd.clipId, from: kd.time, to: target) {
                 model?.updateGesture(moved)
-            } else if let m = model {
-                m.updateGesture(kd.base)       // 動かせない(元の位置に戻した)
             }
             syncFromModel()
             needsDisplay = true
@@ -2215,6 +2254,30 @@ final class TimelineCanvas: NSView {
         return menu
     }
 
+    /// キーフレーム行の右クリックメニュー。追加先/削除対象をプロパティ名で示す。
+    func keyframeContextMenu(clipId: String, projectTime: Double) -> NSMenu? {
+        guard let m = model, let c = m.clip(clipId) else { return nil }
+        let menu = NSMenu()
+        for key in Animation.keys(for: c) {
+            let local = min(max(projectTime - c.start, 0), c.duration)
+            let hasKey = KeyframeEditing.keyIndex(c, key: key, at: local,
+                                                   tolerance: m.keyTolerance) != nil
+            // エフェクトの引数はインスペクタと同じ表示名(EffectParamSpec.label)で出す。
+            // それ以外の項目には一元的な表示名の仕組みが無いので、従来どおりキー名のまま。
+            let name = EffectKey.spec(key, in: c)?.label ?? key
+            let title = hasKey ? String(format: L10n.t("この時刻のキーを削除: %@"), name)
+                               : String(format: L10n.t("キーを追加: %@"), name)
+            let item = NSMenuItem(title: title, action: #selector(MenuAction.run), keyEquivalent: "")
+            let action = MenuAction { [weak m] in
+                _ = m?.toggleKeyframeAtTimeline(key, projectTime: projectTime, clipId: clipId)
+            }
+            item.target = action
+            item.representedObject = action
+            menu.addItem(item)
+        }
+        return menu.items.isEmpty ? nil : menu
+    }
+
     /// クリップの右クリックのメニュー。
     func clipContextMenu() -> NSMenu? {
         guard let m = model else { return nil }
@@ -2265,6 +2328,9 @@ final class TimelineCanvas: NSView {
             guard let i = geometry.rowIndex(forY: p.y, rowCount: project.tracks.count) else { return nil }
             m.selectLayer(i)
             return layerContextMenu(row: i)
+        }
+        if let id = clipId(at: p), keyframeRowHit(clipId: id, at: p) {
+            return keyframeContextMenu(clipId: id, projectTime: geometry.time(forX: p.x))
         }
         if let id = clipId(at: p) {
             if !m.selectedClipIDs.contains(id) { m.selectExpandingGroup(id) }      // 選択の外を右クリックしたら、それを選ぶ(グループなら全員)

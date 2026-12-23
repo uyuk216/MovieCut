@@ -18,21 +18,29 @@ final class KeyframeEditingTests: XCTestCase {
         var c = imageClip(); c.x = 0.3
         XCTAssertEqual(KeyframeEditing.state(c, key: "x", at: 1, tolerance: tol), .none)
         XCTAssertTrue(KeyframeEditing.toggle(&c, key: "x", at: 1, tolerance: tol))
-        XCTAssertEqual(c.keyframes["x"], [Keyframe(t: 1, v: 0.3)])          // いまの値で足す(最初のキーだけ = 一定)
+        XCTAssertEqual(c.keyframes["x"], [Keyframe(t: 0, v: 0.3), Keyframe(t: 1, v: 0.3)]) // 先頭値を種まき
         XCTAssertEqual(KeyframeEditing.state(c, key: "x", at: 1, tolerance: tol), .onKey)
         XCTAssertEqual(KeyframeEditing.state(c, key: "x", at: 1.0 + tol * 0.9, tolerance: tol), .onKey)
         XCTAssertEqual(KeyframeEditing.state(c, key: "x", at: 1.0 + tol * 1.1, tolerance: tol), .between)   // 半塗り
         // もう 1 つ足す: 2 つ目のキーの値は評価値(= 0.3)
         KeyframeEditing.toggle(&c, key: "x", at: 3, tolerance: tol)
-        XCTAssertEqual(c.keyframes["x"]!.map(\.t), [1, 3])
+        XCTAssertEqual(c.keyframes["x"]!.map(\.t), [0, 1, 3])
         // 消す: 残りがあるので設定値は変わらない
         KeyframeEditing.toggle(&c, key: "x", at: 3.001, tolerance: tol)
-        XCTAssertEqual(c.keyframes["x"]!.map(\.t), [1])
+        XCTAssertEqual(c.keyframes["x"]!.map(\.t), [0, 1])
         // 最後の 1 つを消すと、その値が設定値になり、キーの表が消える
         c.keyframes["x"]![0].v = 0.9
         KeyframeEditing.toggle(&c, key: "x", at: 1, tolerance: tol)
+        XCTAssertEqual(c.keyframes["x"]?.map(\.t), [0])
+        KeyframeEditing.toggle(&c, key: "x", at: 0, tolerance: tol)
         XCTAssertNil(c.keyframes["x"]); XCTAssertEqual(c.x, 0.9)
         XCTAssertTrue(c.keyframes.isEmpty)
+    }
+
+    func testFirstKeyAtClipStartDoesNotSeedDuplicate() {
+        var c = imageClip(); c.x = 0.4
+        XCTAssertTrue(KeyframeEditing.toggle(&c, key: "x", at: 0, tolerance: tol))
+        XCTAssertEqual(c.keyframes["x"], [Keyframe(t: 0, v: 0.4)])
     }
 
     func testToggleIgnoresKeysTheTypeLacks() {
@@ -77,8 +85,8 @@ final class KeyframeEditingTests: XCTestCase {
 
     func testNavigationBetweenKeys() {
         var c = imageClip()
-        for t in [1.0, 2.0, 3.5] { KeyframeEditing.toggle(&c, key: "x", at: t, tolerance: tol) }
-        KeyframeEditing.toggle(&c, key: "y", at: 2.5, tolerance: tol)
+        c.keyframes["x"] = [Keyframe(t: 1, v: 0.1), Keyframe(t: 2, v: 0.2), Keyframe(t: 3.5, v: 0.3)]
+        c.keyframes["y"] = [Keyframe(t: 2.5, v: 0.4)]
         XCTAssertEqual(KeyframeEditing.nextKeyTime(c, key: "x", after: 1, tolerance: tol), 2)
         XCTAssertEqual(KeyframeEditing.nextKeyTime(c, key: "x", after: 3.5, tolerance: tol), nil)
         XCTAssertEqual(KeyframeEditing.previousKeyTime(c, key: "x", before: 2, tolerance: tol), 1)
@@ -95,7 +103,7 @@ final class KeyframeEditingTests: XCTestCase {
         KeyframeEditing.toggle(&c, key: "x", at: 0, tolerance: tol)
         KeyframeEditing.setValue(&c, key: "x", 0.2, at: 0, tolerance: tol)
         KeyframeEditing.setValue(&c, key: "x", 0.8, at: 4, tolerance: tol)
-        KeyframeEditing.toggle(&c, key: "opacity", at: 4, tolerance: tol)
+        c.keyframes["opacity"] = [Keyframe(t: 4, v: 0.6)]
         XCTAssertEqual(KeyframeEditing.removeKeys(&c, at: 4, tolerance: tol), 2)
         XCTAssertEqual(c.keyframes["x"]!.map(\.t), [0]); XCTAssertNil(c.keyframes["opacity"])
         // すべて消す: 見た目が変わらないよう、その時刻の値が設定値になる
@@ -106,22 +114,38 @@ final class KeyframeEditingTests: XCTestCase {
         XCTAssertEqual(KeyframeEditing.clearAll(&c, at: 2), 0)
     }
 
+    func testClearOnePropertyBakesCurrentValueAndKeepsOtherKeys() {
+        var c = imageClip()
+        c.keyframes["x"] = [Keyframe(t: 0, v: 0.1), Keyframe(t: 4, v: 0.9)]
+        c.keyframes["y"] = [Keyframe(t: 2, v: 0.7)]
+        let at = Animation.value(of: "x", in: c, at: 2)
+        XCTAssertTrue(KeyframeEditing.clear(&c, key: "x", at: 2))
+        XCTAssertNil(c.keyframes["x"])
+        XCTAssertEqual(c.x!, at, accuracy: 1e-12)
+        XCTAssertEqual(c.keyframes["y"]?.map(\.t), [2])
+        XCTAssertFalse(KeyframeEditing.clear(&c, key: "x", at: 2))
+    }
+
     func testMoveKeys() {
         var c = imageClip()
-        KeyframeEditing.toggle(&c, key: "x", at: 1, tolerance: tol)
-        KeyframeEditing.toggle(&c, key: "y", at: 1, tolerance: tol)
-        KeyframeEditing.toggle(&c, key: "x", at: 3, tolerance: tol)
+        c.keyframes["x"] = [Keyframe(t: 1, v: 0.1), Keyframe(t: 3, v: 0.3)]
+        c.keyframes["y"] = [Keyframe(t: 1, v: 0.4)]
         XCTAssertTrue(KeyframeEditing.moveKeys(&c, from: 1, to: 2, maxT: 4, tolerance: tol))
         XCTAssertEqual(c.keyframes["x"]!.map(\.t), [2, 3]); XCTAssertEqual(c.keyframes["y"]!.map(\.t), [2])
-        // 行き先に別のキーがあれば置き換える
-        XCTAssertTrue(KeyframeEditing.moveKeys(&c, from: 2, to: 3, maxT: 4, tolerance: tol))
-        XCTAssertEqual(c.keyframes["x"]!.map(\.t), [3])
-        // クリップの外へは出ない
+        // 既存キーへの衝突は置換・吸着せず、全項目をそのままにする。
+        let beforeCollision = c
+        XCTAssertFalse(KeyframeEditing.moveKeys(&c, from: 2, to: 3, maxT: 4, tolerance: tol))
+        XCTAssertEqual(c, beforeCollision)
+        // 既存キーを飛び越す順序逆転も拒否する。
+        XCTAssertFalse(KeyframeEditing.moveKeys(&c, from: 2, to: 3.5, maxT: 4, tolerance: tol))
+        XCTAssertEqual(c, beforeCollision)
+        // ほかのキーに当たらない範囲ではクリップ端まで動ける。
         XCTAssertTrue(KeyframeEditing.moveKeys(&c, from: 3, to: 99, maxT: 4, tolerance: tol))
-        XCTAssertEqual(c.keyframes["x"]!.map(\.t), [4])
-        XCTAssertTrue(KeyframeEditing.moveKeys(&c, from: 4, to: -5, maxT: 4, tolerance: tol))
-        XCTAssertEqual(c.keyframes["x"]!.map(\.t), [0])
-        XCTAssertFalse(KeyframeEditing.moveKeys(&c, from: 2, to: 3, maxT: 4, tolerance: tol))      // そこにキーが無い
+        XCTAssertEqual(c.keyframes["x"]!.map(\.t), [2, 4])
+        // 左端を越える要求は端へ収める。
+        XCTAssertTrue(KeyframeEditing.moveKeys(&c, from: 2, to: -5, maxT: 4, tolerance: tol))
+        XCTAssertEqual(c.keyframes["x"]!.map(\.t), [0, 4]); XCTAssertEqual(c.keyframes["y"]!.map(\.t), [0])
+        XCTAssertFalse(KeyframeEditing.moveKeys(&c, from: 8, to: 3, maxT: 4, tolerance: tol))     // そこにキーが無い
     }
 
     func testResetTransform() {

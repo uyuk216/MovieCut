@@ -154,14 +154,17 @@ final class WarpKeyframeDragTests: XCTestCase {
         var c = meshedClip()
         let tol = KeyframeEditing.tolerance(fps: 30)
         XCTAssertTrue(KeyframeEditing.toggle(&c, key: "mesh.4.x", at: 1, tolerance: tol))
-        XCTAssertEqual(c.keyframes["mesh.4.x"]?.count, 1)
+        XCTAssertEqual(c.keyframes["mesh.4.x"]?.count, 2)
         XCTAssertEqual(c.keyframes["mesh.4.x"]?.first?.v ?? -1, 0.5, accuracy: 1e-9, "いまの値でキーを足す")
         KeyframeEditing.setValue(&c, key: "mesh.4.x", 0.9, at: 1, tolerance: tol)
         XCTAssertEqual(c.meshWarp(at: 1)?.points[4].x ?? -1, 0.9, accuracy: 1e-9)
         XCTAssertEqual(c.meshWarp?.points[4].x ?? -1, 0.5, accuracy: 1e-9, "静的な値はまだ元の位置")
         XCTAssertTrue(KeyframeEditing.toggle(&c, key: "mesh.4.x", at: 1, tolerance: tol))
-        XCTAssertNil(c.keyframes["mesh.4.x"], "最後のキーを消すと項目は消える")
-        XCTAssertEqual(c.meshWarp?.points[4].x ?? -1, 0.9, accuracy: 1e-9, "消したキーの値が静的な値へ焼き込まれる")
+        XCTAssertEqual(c.keyframes["mesh.4.x"]?.map(\.t), [0], "途中のキーを消すと開始値の種キーが残る")
+        XCTAssertEqual(c.meshWarp?.points[4].x ?? -1, 0.5, accuracy: 1e-9, "静的値は元の開始値")
+        XCTAssertTrue(KeyframeEditing.toggle(&c, key: "mesh.4.x", at: 0, tolerance: tol))
+        XCTAssertNil(c.keyframes["mesh.4.x"])
+        XCTAssertEqual(c.meshWarp?.points[4].x ?? -1, 0.5, accuracy: 1e-9, "種キーを消すと開始値へ戻る")
     }
 
     func testKeyedSettersRoutePerAxis() {

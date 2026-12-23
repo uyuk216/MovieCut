@@ -65,7 +65,9 @@ struct AudioFxPanel: View {
                 prev: { model.seekKeyframe(forward: false, key: key) },
                 next: { model.seekKeyframe(forward: true, key: key) },
                 ease: KeyframeEditing.segmentEase(c, key: key, at: rel, tolerance: tol),
-                setEase: { model.setKeyEase(key, $0, clipId: clipId) })
+                setEase: { model.setKeyEase(key, $0, clipId: clipId) },
+                canReset: true,
+                reset: { _ = model.clearKeyframes(key, clipId: clipId) })
             : nil
         return LiveSlider(label: "パン", key: control, value: model.animatedValue(key, of: c), range: -1...1, step: 0.01, format: Self.panText,
                           begin: { model.beginGesture() },

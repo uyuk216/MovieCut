@@ -42,7 +42,7 @@ final class KeyframeAppTests: XCTestCase {
         m.selectedClipId = "a"
         m.currentTime = 3                                   // クリップの頭から 1 秒
         XCTAssertTrue(m.toggleKeyframe("x"))
-        XCTAssertEqual(m.clip("a")?.keyframes["x"], [Keyframe(t: 1, v: 0.5)])
+        XCTAssertEqual(m.clip("a")?.keyframes["x"], [Keyframe(t: 0, v: 0.5), Keyframe(t: 1, v: 0.5)])
         XCTAssertEqual(u.undoActionName, "キーフレームの追加")
         XCTAssertEqual(m.focusedAnimatableKey, "x")
         XCTAssertEqual(m.keyState("x", of: m.clip("a")!), .onKey)
@@ -51,7 +51,7 @@ final class KeyframeAppTests: XCTestCase {
         XCTAssertEqual(m.keyState("x", of: m.clip("a")!), .between)
         m.currentTime = 3
         XCTAssertTrue(m.toggleKeyframe("x"))
-        XCTAssertNil(m.clip("a")?.keyframes["x"])
+        XCTAssertEqual(m.clip("a")?.keyframes["x"], [Keyframe(t: 0, v: 0.5)])
         XCTAssertEqual(u.undoActionName, "キーフレームの削除")
         XCTAssertEqual(undoCount(m), 2)
         XCTAssertTrue(m.clip("a")!.keyframes.isEmpty)
@@ -81,6 +81,85 @@ final class KeyframeAppTests: XCTestCase {
         XCTAssertEqual(m.clip("a")?.rotation, 45)
         m.setKeyed("rotation", 0)
         XCTAssertNil(m.clip("a")?.rotation)
+    }
+
+    func testTimelineKeyActionSnapsAddsAndRemovesOneProperty() {
+        let m = makeModel()
+        m.selectedClipId = "a"
+        m.currentTime = 3.5
+        let clickedProjectTime = 3.013
+        XCTAssertTrue(m.toggleKeyframeAtTimeline("x", projectTime: clickedProjectTime, clipId: "a"))
+        let snappedLocal = (round(clickedProjectTime * m.project.fps) / m.project.fps) - 2
+        let keyTimes = m.clip("a")?.keyframes["x"]?.map(\.t)
+        XCTAssertEqual(keyTimes?.count, 2)
+        XCTAssertEqual(keyTimes?.first ?? -1, 0, accuracy: 1e-9)
+        XCTAssertEqual(keyTimes?.last ?? -1, snappedLocal, accuracy: 1e-6)
+        XCTAssertNil(m.clip("a")?.keyframes["y"])
+        XCTAssertEqual(m.focusedAnimatableKey, "x")
+        XCTAssertEqual(m.currentTime, 3.5, accuracy: 1e-9)
+        XCTAssertEqual(m.effectiveUndoManager.undoActionName, "キーフレームの追加")
+        XCTAssertTrue(m.toggleKeyframeAtTimeline("x", projectTime: clickedProjectTime, clipId: "a"))
+        XCTAssertEqual(m.clip("a")?.keyframes["x"]?.map(\.t), [0])
+        XCTAssertEqual(m.effectiveUndoManager.undoActionName, "キーフレームの削除")
+    }
+
+    func testTimelineDoubleClickAddsFocusedKeyOnFrameGrid() {
+        let m = makeModel()
+        m.pps = 100
+        m.snapEnabled = false
+        m.selectedClipId = "a"
+        m.focusedAnimatableKey = "x"
+        m.currentTime = 3.5
+        let (canvas, window) = makeCanvas(m)
+        _ = window
+        let c = m.clip("a")!
+        let rect = canvas.geometry.clipRect(start: c.start, duration: c.duration, track: 0)
+        let local = 1.26
+        let point = NSPoint(x: rect.minX + CGFloat(local * canvas.geometry.pps), y: rect.maxY - 7)
+        canvas.mouseDown(at: point, clickCount: 2)
+        canvas.mouseUp()
+        let times = m.clip("a")?.keyframes["x"]?.map(\.t)
+        let snapped = (round((c.start + local) * m.project.fps) / m.project.fps) - c.start
+        XCTAssertEqual(times?.count, 2)
+        XCTAssertEqual(times?.first ?? -1, 0, accuracy: 1e-9)
+        XCTAssertEqual(times?.last ?? -1, snapped, accuracy: 1e-6)
+        XCTAssertNil(m.clip("a")?.keyframes["y"])
+        XCTAssertEqual(m.currentTime, 3.5, accuracy: 1e-9)
+    }
+
+    func testEndpointValueEditDoesNotMovePlayhead() {
+        let m = makeModel()
+        var c = clip("a", .image, start: 2, dur: 4)
+        c.keyframes["x"] = [Keyframe(t: 1, v: 0.2), Keyframe(t: 4, v: 0.8)]
+        m.project.tracks[0].clips[0] = c
+        m.currentTime = 3.5
+        m.setKeyframeValue("x", 0.9, at: 4, clipId: "a")
+        XCTAssertEqual(m.currentTime, 3.5, accuracy: 1e-9)
+        XCTAssertEqual(m.clip("a")?.keyframes["x"]?.map(\.t), [1, 4])
+        XCTAssertEqual(m.clip("a")?.keyframes["x"]?.map(\.v), [0.2, 0.9])
+        XCTAssertEqual(m.effectiveUndoManager.undoActionName, "位置の変更")
+    }
+
+    func testClearOnePropertyKeepsOtherKeysAndUndoRestoresIt() {
+        let m = makeModel()
+        var c = clip("a", .image, start: 2, dur: 4)
+        c.keyframes["x"] = [Keyframe(t: 0, v: 0.2), Keyframe(t: 4, v: 0.8)]
+        c.keyframes["y"] = [Keyframe(t: 2, v: 0.6)]
+        m.project.tracks[0].clips[0] = c
+        m.currentTime = 5
+        let valueAtPlayhead = Animation.value(of: "x", in: c, at: 3)
+
+        XCTAssertTrue(m.clearKeyframes("x", clipId: "a"))
+        XCTAssertNil(m.clip("a")?.keyframes["x"])
+        XCTAssertEqual(m.clip("a")?.x ?? -1, valueAtPlayhead, accuracy: 1e-12)
+        XCTAssertEqual(m.clip("a")?.keyframes["y"]?.map(\.t), [2])
+        XCTAssertEqual(m.currentTime, 5, accuracy: 1e-9)
+        XCTAssertEqual(m.effectiveUndoManager.undoActionName, "キーフレームを固定")
+
+        m.effectiveUndoManager.undo()
+        XCTAssertEqual(m.clip("a")?.keyframes["x"]?.map(\.t), [0, 4])
+        XCTAssertEqual(m.clip("a")?.x, c.x)
+        XCTAssertEqual(m.clip("a")?.keyframes["y"]?.map(\.t), [2])
     }
 
     func testNoOpEditsRegisterNothing() {
@@ -122,9 +201,9 @@ final class KeyframeAppTests: XCTestCase {
     func testSeekKeyframeFocusedKeyAndAllKeys() {
         let m = makeModel()
         m.selectedClipId = "a"
-        m.currentTime = 3; m.toggleKeyframe("x")
-        m.currentTime = 4; m.toggleKeyframe("x")
-        m.currentTime = 5; m.toggleKeyframe("y")
+        m.project.tracks[0].clips[0].keyframes["x"] = [Keyframe(t: 1, v: 0.2), Keyframe(t: 2, v: 0.4)]
+        m.project.tracks[0].clips[0].keyframes["y"] = [Keyframe(t: 3, v: 0.6)]
+        m.focusedAnimatableKey = "y"
         m.currentTime = 2
         XCTAssertEqual(m.focusedAnimatableKey, "y")
         // 最後に触った項目は y: 前後は y のキーだけ
@@ -152,15 +231,15 @@ final class KeyframeAppTests: XCTestCase {
         m.currentTime = 4
         m.selectedClipId = "b"; m.selectedClipId = "a"       // 触った項目を忘れる
         XCTAssertTrue(m.toggleKeyframeFromMenu())             // 動いている全項目(x, y)にキー
-        XCTAssertEqual(m.clip("a")?.keyframes["x"]?.map(\.t), [1, 2]); XCTAssertEqual(m.clip("a")?.keyframes["y"]?.map(\.t), [1, 2])
+        XCTAssertEqual(m.clip("a")?.keyframes["x"]?.map(\.t), [0, 1, 2]); XCTAssertEqual(m.clip("a")?.keyframes["y"]?.map(\.t), [0, 1, 2])
         XCTAssertEqual(m.effectiveUndoManager.undoActionName, "キーフレームの追加")
         XCTAssertTrue(m.toggleKeyframeFromMenu())             // ここにキーがあるので全部消す
-        XCTAssertEqual(m.clip("a")?.keyframes["x"]?.map(\.t), [1])
+        XCTAssertEqual(m.clip("a")?.keyframes["x"]?.map(\.t), [0, 1])
         // 触った項目があればそれだけ
         m.focusedAnimatableKey = "x"
         m.currentTime = 5
         XCTAssertTrue(m.toggleKeyframeFromMenu())
-        XCTAssertEqual(m.clip("a")?.keyframes["x"]?.map(\.t), [1, 3]); XCTAssertEqual(m.clip("a")?.keyframes["y"]?.map(\.t), [1])
+        XCTAssertEqual(m.clip("a")?.keyframes["x"]?.map(\.t), [0, 1, 3]); XCTAssertEqual(m.clip("a")?.keyframes["y"]?.map(\.t), [0, 1])
     }
 
     func testFlipCropResetAndClearAreOneUndoStepEach() {
@@ -274,7 +353,7 @@ final class KeyframeAppTests: XCTestCase {
         m.selectedClipId = "a"; m.currentTime = 3
         m.focusedAnimatableKey = "x"
         AppMenu.perform(.toggleKeyframe, model: m)
-        XCTAssertEqual(m.clip("a")?.keyframes["x"]?.count, 1)
+        XCTAssertEqual(m.clip("a")?.keyframes["x"]?.count, 2)
         m.currentTime = 5
         AppMenu.perform(.toggleKeyframe, model: m)
         m.currentTime = 4
@@ -299,8 +378,8 @@ final class KeyframeAppTests: XCTestCase {
         let m = makeModel()
         m.pps = 100; m.snapEnabled = false
         m.selectedClipId = "a"
-        m.currentTime = 3; m.toggleKeyframe("x"); m.toggleKeyframe("y")      // 頭から 1 秒に 2 項目
-        m.currentTime = 5; m.toggleKeyframe("x")                              // 頭から 3 秒
+        m.project.tracks[0].clips[0].keyframes["x"] = [Keyframe(t: 1, v: 0.2), Keyframe(t: 3, v: 0.8)]
+        m.project.tracks[0].clips[0].keyframes["y"] = [Keyframe(t: 1, v: 0.5)]
         let (canvas, window) = makeCanvas(m)
         _ = window
         let c = m.clip("a")!
@@ -334,7 +413,7 @@ final class KeyframeAppTests: XCTestCase {
         let m = makeModel()
         m.pps = 100; m.snapEnabled = false
         m.selectedClipId = "a"
-        m.currentTime = 3; m.toggleKeyframe("x")
+        m.project.tracks[0].clips[0].keyframes["x"] = [Keyframe(t: 1, v: 0.5)]
         let (canvas, window) = makeCanvas(m)
         _ = window
         let c = m.clip("a")!
@@ -348,6 +427,198 @@ final class KeyframeAppTests: XCTestCase {
         canvas.mouseDragged(to: NSPoint(x: p.x + 900, y: p.y))
         canvas.mouseUp()
         XCTAssertEqual(m.clip("a")?.keyframes["x"]?.map(\.t), [4], "クリップの終わりまで")
+    }
+
+    func testKeyDragSnapsToFrameGrid() {
+        let m = makeModel()
+        m.pps = 100; m.snapEnabled = false
+        m.selectedClipId = "a"
+        m.project.tracks[0].clips[0].keyframes["x"] = [Keyframe(t: 1, v: 0.5)]
+        let (canvas, window) = makeCanvas(m)
+        _ = window
+        let c = m.clip("a")!
+        let p = canvas.keyframeDiamondCenters(c, rect: canvas.geometry.clipRect(start: c.start, duration: c.duration, track: 0))[0].point
+        canvas.mouseDown(at: p)
+        canvas.mouseDragged(to: NSPoint(x: p.x + 53, y: p.y))   // 0.53 秒先 = フレーム境界の外
+        canvas.mouseUp()
+        // 60fps のフレーム格子へ吸着する(92/60 秒)
+        XCTAssertEqual(m.clip("a")?.keyframes["x"]?.first?.t ?? -1, 92.0 / 60.0, accuracy: 1e-6)
+    }
+
+    func testKeyDragOntoExistingKeyIsRejected() {
+        let m = makeModel()
+        m.pps = 100; m.snapEnabled = false
+        m.selectedClipId = "a"
+        m.project.tracks[0].clips[0].keyframes["x"] = [Keyframe(t: 1, v: 0.2), Keyframe(t: 3, v: 0.8)]
+        let (canvas, window) = makeCanvas(m)
+        _ = window
+        let c = m.clip("a")!
+        let p = canvas.keyframeDiamondCenters(c, rect: canvas.geometry.clipRect(start: c.start, duration: c.duration, track: 0))[0].point
+        let steps = undoCountSteps(m)
+        canvas.mouseDown(at: p)
+        canvas.mouseDragged(to: NSPoint(x: p.x + 200, y: p.y))   // 既存キー(3 秒)の真上へ
+        canvas.mouseUp()
+        XCTAssertEqual(m.clip("a")?.keyframes["x"]?.map(\.t), [1, 3], "衝突するドラッグは置き換えず両方残す")
+        XCTAssertEqual(undoCountSteps(m), steps)
+    }
+
+    func testKeyDragThereAndBackWithOffGridClipStartRegistersNothing() {
+        // クリップの開始位置がフレーム格子からずれている(start 2.005、60fps)。
+        // タイムラインで足したキーはプロジェクト格子に乗るので、クリップ内では
+        // 0.995 秒(プロジェクト 3.0 秒)のように格子からずれた位置になる。
+        // 吸着はプロジェクト時刻の格子で行い、掴んだフレームへ戻せば巻き戻ること。
+        let m = makeModel()
+        m.pps = 100; m.snapEnabled = false
+        m.selectedClipId = "a"
+        m.project.tracks[0].clips[0].start = 2.005
+        m.project.tracks[0].clips[0].keyframes["x"] = [Keyframe(t: 0.995, v: 0.5)]
+        let (canvas, window) = makeCanvas(m)
+        _ = window
+        let c = m.clip("a")!
+        let p = canvas.keyframeDiamondCenters(c, rect: canvas.geometry.clipRect(start: c.start, duration: c.duration, track: 0))[0].point
+        let steps = undoCountSteps(m)
+        canvas.mouseDown(at: p)
+        canvas.mouseDragged(to: NSPoint(x: p.x + 50, y: p.y))
+        canvas.mouseDragged(to: p)
+        canvas.mouseUp()
+        XCTAssertEqual(m.clip("a")?.keyframes["x"]?.map(\.t), [0.995], "元のフレームへ戻せばキーは動かない")
+        XCTAssertEqual(undoCountSteps(m), steps, "行って戻しただけなら Undo に積まれない")
+    }
+
+    func testKeyDragThereAndBackWithOffGridKeyRegistersNothing() {
+        // キー自体が格子からずれている(クリップ内 1.005 秒 = プロジェクト 3.005 秒)。
+        // 同じフレームへ戻せば、キーが格子へ吸着してずれたり Undo に積まれたりしないこと。
+        let m = makeModel()
+        m.pps = 100; m.snapEnabled = false
+        m.selectedClipId = "a"
+        m.project.tracks[0].clips[0].keyframes["x"] = [Keyframe(t: 1.005, v: 0.5)]
+        let (canvas, window) = makeCanvas(m)
+        _ = window
+        let c = m.clip("a")!
+        let p = canvas.keyframeDiamondCenters(c, rect: canvas.geometry.clipRect(start: c.start, duration: c.duration, track: 0))[0].point
+        let steps = undoCountSteps(m)
+        canvas.mouseDown(at: p)
+        canvas.mouseDragged(to: NSPoint(x: p.x + 50, y: p.y))
+        canvas.mouseDragged(to: p)
+        canvas.mouseUp()
+        XCTAssertEqual(m.clip("a")?.keyframes["x"]?.map(\.t), [1.005], "格子からずれたキーも元の位置のまま")
+        XCTAssertEqual(undoCountSteps(m), steps, "行って戻しただけなら Undo に積まれない")
+    }
+
+    func testKeyDragReleasePositionSnapsToProjectGridWithOffGridClipStart() {
+        // 開始が格子からずれたクリップ(start 2.005)では、離した位置もプロジェクト
+        // 時刻の格子に吸着すること。クリップ内時刻だけで丸めると 1.5 になってしまう。
+        let m = makeModel()
+        m.pps = 100; m.snapEnabled = false
+        m.selectedClipId = "a"
+        m.project.tracks[0].clips[0].start = 2.005
+        m.project.tracks[0].clips[0].keyframes["x"] = [Keyframe(t: 0.995, v: 0.5)]
+        let (canvas, window) = makeCanvas(m)
+        _ = window
+        let c = m.clip("a")!
+        let p = canvas.keyframeDiamondCenters(c, rect: canvas.geometry.clipRect(start: c.start, duration: c.duration, track: 0))[0].point
+        canvas.mouseDown(at: p)
+        canvas.mouseDragged(to: NSPoint(x: p.x + 50, y: p.y))   // +0.5 秒先で離す
+        canvas.mouseUp()
+        // プロジェクト時刻 3.5 秒 = クリップ内 1.495 秒(クリップ内丸めの 1.5 ではない)
+        XCTAssertEqual(m.clip("a")?.keyframes["x"]?.first?.t ?? -1, 1.495, accuracy: 1e-6)
+    }
+
+    func testKeyDragBeyondClipStartAndBackRegistersNothing() {
+        // 時刻 0 のキーを右へ動かしてから、クリップの頭より左まで行き過ぎて離しても、
+        // 元の位置に戻ったものとして扱い、キーも Undo も変わらないこと。
+        let m = makeModel()
+        m.pps = 100; m.snapEnabled = false
+        m.selectedClipId = "a"
+        m.project.tracks[0].clips[0].keyframes["x"] = [Keyframe(t: 0, v: 0.5)]
+        let (canvas, window) = makeCanvas(m)
+        _ = window
+        let c = m.clip("a")!
+        let p = canvas.keyframeDiamondCenters(c, rect: canvas.geometry.clipRect(start: c.start, duration: c.duration, track: 0))[0].point
+        let steps = undoCountSteps(m)
+        canvas.mouseDown(at: p)
+        canvas.mouseDragged(to: NSPoint(x: p.x + 50, y: p.y))    // 右へ 0.5 秒
+        canvas.mouseDragged(to: NSPoint(x: p.x - 100, y: p.y))   // 頭より左へ行き過ぎる
+        canvas.mouseUp()
+        XCTAssertEqual(m.clip("a")?.keyframes["x"]?.map(\.t), [0], "元の位置へ戻ればキーは動かない")
+        XCTAssertEqual(undoCountSteps(m), steps, "行って戻しただけなら Undo に積まれない")
+    }
+
+    func testKeyDragBeyondClipEndAndBackRegistersNothing() {
+        // duration のキーでも同じこと: 左へ動かしてから尻より右へ行き過ぎて離しても、
+        // 元の位置に戻ったものとして扱い、キーも Undo も変わらないこと。
+        let m = makeModel()
+        m.pps = 100; m.snapEnabled = false
+        m.selectedClipId = "a"
+        m.project.tracks[0].clips[0].keyframes["x"] = [Keyframe(t: 4, v: 0.5)]
+        let (canvas, window) = makeCanvas(m)
+        _ = window
+        let c = m.clip("a")!
+        let p = canvas.keyframeDiamondCenters(c, rect: canvas.geometry.clipRect(start: c.start, duration: c.duration, track: 0))[0].point
+        let steps = undoCountSteps(m)
+        canvas.mouseDown(at: p)
+        canvas.mouseDragged(to: NSPoint(x: p.x - 50, y: p.y))    // 左へ 0.5 秒
+        canvas.mouseDragged(to: NSPoint(x: p.x + 100, y: p.y))   // 尻より右へ行き過ぎる
+        canvas.mouseUp()
+        XCTAssertEqual(m.clip("a")?.keyframes["x"]?.map(\.t), [4], "元の位置へ戻ればキーは動かない")
+        XCTAssertEqual(undoCountSteps(m), steps, "行って戻しただけなら Undo に積まれない")
+    }
+
+    func testEndpointEditOnTrimmedClipEditsOutOfRangeKeyWithoutAddingKeys() {
+        // 尻を詰めたクリップではキーが duration の外に残る。そのキーを両端値の欄で
+        // 編集しても、キーは増えず、範囲外のキーの値だけが変わること。
+        let m = makeModel()
+        var c = clip("a", .image, start: 2, dur: 4)
+        c.keyframes["x"] = [Keyframe(t: 0, v: 0.2), Keyframe(t: 4, v: 0.8)]
+        c.duration = 3   // 尻を詰めた状態(時刻 4 のキーは範囲外に残る)
+        m.project.tracks[0].clips[0] = c
+        m.setKeyframeValue("x", 0.5, at: 4, clipId: "a")
+        XCTAssertEqual(m.clip("a")?.keyframes["x"]?.map(\.t), [0, 4], "キーは増えない")
+        XCTAssertEqual(m.clip("a")?.keyframes["x"]?.map(\.v), [0.2, 0.5], "範囲外のキーの値が変わる")
+        m.coalescedKeyframeValue("x", 0.6, at: 4, clipId: "a")
+        m.flushCoalesced()
+        XCTAssertEqual(m.clip("a")?.keyframes["x"]?.map(\.t), [0, 4], "ステッパー経由でもキーは増えない")
+        XCTAssertEqual(m.clip("a")?.keyframes["x"]?.map(\.v), [0.2, 0.6])
+        // 頭を詰めたクリップではキーが負の時刻に残る。そのキーも同じように編集できること。
+        var c2 = clip("a", .image, start: 2, dur: 4)
+        c2.keyframes["x"] = [Keyframe(t: -1, v: 0.3), Keyframe(t: 2, v: 0.7)]
+        m.project.tracks[0].clips[0] = c2
+        m.setKeyframeValue("x", 0.45, at: -1, clipId: "a")
+        XCTAssertEqual(m.clip("a")?.keyframes["x"]?.map(\.t), [-1, 2], "負の時刻のキーもキーは増えない")
+        XCTAssertEqual(m.clip("a")?.keyframes["x"]?.map(\.v), [0.45, 0.7], "負の時刻のキーの値が変わる")
+    }
+
+    func testEndpointEditAtTimeWithoutKeyDoesNothing() {
+        // 両端値の欄の編集は、その時刻にキーがあるときだけ値を変える。キーが無い時刻で
+        // 呼んでも、キーは増えず、既存キーの値も Undo も変わらないこと(ガードの守り)。
+        let m = makeModel()
+        var c = clip("a", .image, start: 2, dur: 4)
+        c.keyframes["x"] = [Keyframe(t: 0, v: 0.2), Keyframe(t: 4, v: 0.8)]
+        m.project.tracks[0].clips[0] = c
+        let steps = undoCountSteps(m)
+        m.setKeyframeValue("x", 0.9, at: 2, clipId: "a")
+        XCTAssertEqual(m.clip("a")?.keyframes["x"]?.map(\.t), [0, 4], "キーが無い時刻ではキーは増えない")
+        XCTAssertEqual(m.clip("a")?.keyframes["x"]?.map(\.v), [0.2, 0.8], "既存キーの値も変わらない")
+        m.coalescedKeyframeValue("x", 0.9, at: 2, clipId: "a")
+        m.flushCoalesced()
+        XCTAssertEqual(m.clip("a")?.keyframes["x"]?.map(\.t), [0, 4], "ステッパー経由でもキーは増えない")
+        XCTAssertEqual(m.clip("a")?.keyframes["x"]?.map(\.v), [0.2, 0.8])
+        XCTAssertEqual(undoCountSteps(m), steps, "何も起きなければ Undo にも積まれない")
+    }
+
+    func testCoalescedKeyframeValueStepsMergeIntoOneUndoStep() {
+        let m = makeModel()
+        m.selectedClipId = "a"
+        m.project.tracks[0].clips[0].keyframes["x"] = [Keyframe(t: 1, v: 0.2), Keyframe(t: 4, v: 0.8)]
+        let steps = undoCountSteps(m)
+        m.coalescedKeyframeValue("x", 0.3, at: 4, clipId: "a")
+        m.coalescedKeyframeValue("x", 0.4, at: 4, clipId: "a")
+        m.coalescedKeyframeValue("x", 0.5, at: 4, clipId: "a")
+        m.flushCoalesced()
+        XCTAssertEqual(m.clip("a")?.keyframes["x"]?.map(\.v), [0.2, 0.5])
+        XCTAssertEqual(undoCountSteps(m), steps + 1)
+        m.effectiveUndoManager.undo()
+        XCTAssertEqual(m.clip("a")?.keyframes["x"]?.map(\.v), [0.2, 0.8])
     }
 
     // MARK: プレビューの直接操作

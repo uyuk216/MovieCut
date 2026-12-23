@@ -48,7 +48,15 @@ public enum KeyframeEditing {
                 clip.setStaticValue(Animation.clamp(key, removed.v, in: clip), of: key)
             }
         } else {
+            let wasAnimated = Animation.isAnimated(key, in: clip)
             let v = Animation.value(of: key, in: clip, at: t)
+            if !wasAnimated && t > tol {
+                // 初回キーが途中に置かれたときは、従来の静的値を
+                // t=0 に種まきしてから現在値を追加する(呼び出し側の
+                // 1 回のプロジェクト編集/Undoにまとめる)。
+                let initial = Animation.value(of: key, in: clip, at: 0)
+                insert(&clip, key: key, Keyframe(t: 0, v: initial))
+            }
             insert(&clip, key: key, Keyframe(t: round6(t), v: v))
         }
         return true
@@ -115,6 +123,16 @@ public enum KeyframeEditing {
         return n
     }
 
+    /// 1 項目のキーだけを消し、現在の見た目をその項目の静的値にする。
+    @discardableResult
+    public static func clear(_ clip: inout Clip, key: String, at t: Double) -> Bool {
+        guard Animation.isAnimated(key, in: clip) else { return false }
+        let value = Animation.value(of: key, in: clip, at: t)
+        clip.keyframes[key] = nil
+        clip.setStaticValue(Animation.clamp(key, value, in: clip), of: key)
+        return true
+    }
+
     /// すべてのキーを消す。見た目が変わらないよう、時刻 `t` の値を設定値にする。消した項目の数を返す。
     @discardableResult
     public static func clearAll(_ clip: inout Clip, at t: Double) -> Int {
@@ -129,24 +147,34 @@ public enum KeyframeEditing {
         return keys.count
     }
 
-    /// 時刻 `from` にある全項目のキーを `to` へ動かす(0〜`maxT` に収める)。行き先に別のキーがあれば置き換える。動いたら true。
+    /// 時刻 `from` にある全項目のキーを `to` へ動かす(0〜`maxT` に収める)。
+    /// 行き先が既存キーと衝突する、または同じ項目内で順序が入れ替わる場合は
+    /// 何も変更せず false。ドラッグ中に最後の有効位置を保持できるよう、入力 clip は変えない。
     @discardableResult
     public static func moveKeys(_ clip: inout Clip, from: Double, to: Double, maxT: Double, tolerance tol: Double) -> Bool {
         let dest = round6(min(max(to, 0), max(0, maxT)))
-        var moved = false
-        for key in Array(clip.keyframes.keys) {
-            guard let i = keyIndex(clip, key: key, at: from, tolerance: tol) else { continue }
-            var list = clip.keyframes[key]!
-            var k = list.remove(at: i)
-            if abs(k.t - dest) < 1e-9 { clip.keyframes[key] = list + [k]; clip.keyframes[key]!.sort { $0.t < $1.t }; continue }
-            k.t = dest
-            list.removeAll { abs($0.t - dest) < 1e-9 }
-            list.append(k)
+        let moving = clip.keyframes.compactMap { key, list -> (String, Int, [Keyframe])? in
+            guard let i = keyIndex(clip, key: key, at: from, tolerance: tol) else { return nil }
+            return (key, i, list)
+        }
+        guard !moving.isEmpty else { return false }
+        let sourceTime = moving[0].2[moving[0].1].t
+        guard abs(dest - sourceTime) > 1e-9 else { return false }
+        for (_, i, list) in moving {
+            let source = list[i].t
+            for (j, other) in list.enumerated() where j != i {
+                if abs(other.t - dest) <= tol { return false }
+                if source < dest, other.t > source, other.t < dest { return false }
+                if source > dest, other.t < source, other.t > dest { return false }
+            }
+        }
+        for (key, i, original) in moving {
+            var list = original
+            list[i].t = dest
             list.sort { $0.t < $1.t }
             clip.keyframes[key] = list
-            moved = true
         }
-        return moved
+        return true
     }
 
     /// 見せる値(◇ の右の欄用): そのクリップ・時刻での値。

@@ -90,12 +90,14 @@ final class PanAutomationTests: XCTestCase {
         // ◇ でキーを足すと、いまの値のキーができる。以降の編集はキーへ入る
         c.pan = 0.3
         XCTAssertTrue(KeyframeEditing.toggle(&c, key: "pan", at: 1, tolerance: 0.01))
-        XCTAssertEqual(c.keyframes["pan"]?.map(\.v), [0.3])
+        XCTAssertEqual(c.keyframes["pan"]?.map(\.v), [0.3, 0.3])
         KeyframeEditing.setValue(&c, key: "pan", -9, at: 1, tolerance: 0.01)
-        XCTAssertEqual(c.keyframes["pan"]?.map(\.v), [-1])
+        XCTAssertEqual(c.keyframes["pan"]?.map(\.v), [0.3, -1])
         // 最後のキーを消すと、その値が設定値に戻る
         XCTAssertTrue(KeyframeEditing.toggle(&c, key: "pan", at: 1, tolerance: 0.01))
-        XCTAssertNil(c.keyframes["pan"]); XCTAssertEqual(c.pan, -1)
+        XCTAssertEqual(c.keyframes["pan"]?.map(\.t), [0])
+        XCTAssertTrue(KeyframeEditing.toggle(&c, key: "pan", at: 0, tolerance: 0.01))
+        XCTAssertNil(c.keyframes["pan"]); XCTAssertEqual(c.pan, 0.3)
     }
 
     // MARK: ミキサー
