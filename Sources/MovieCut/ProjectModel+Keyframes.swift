@@ -52,9 +52,11 @@ extension ProjectModel {
     }
 
     /// タイムラインから項目別にキーを追加/削除する。プロジェクト全体のフレームへ合わせる。
+    /// トラックがロックされているときは何もしない(ダブルクリック経路と同じ作法。右クリック経路もここで一括に守る)。
     @discardableResult
     func toggleKeyframeAtTimeline(_ key: String, projectTime: Double, clipId: String) -> Bool {
-        guard !isLocked, let c = clip(clipId), Animation.keys(for: c).contains(key) else { return false }
+        guard !isLocked, let c = clip(clipId), Animation.keys(for: c).contains(key),
+              let loc = ClipEditing.locate(clipId, in: project), !project.tracks[loc.track].isLocked else { return false }
         let local = min(max(projectTime - c.start, 0), c.duration)
         let fps = max(1, project.fps)
         let snappedProject = min(max((c.start + local) * fps,
